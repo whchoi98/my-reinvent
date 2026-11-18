@@ -80,7 +80,7 @@ export const ko = {
   agendaLead: "담은 세션과 추천 세션으로 날짜별 일정을 만듭니다. 시각은 라스베이거스 현지 시각이고 이동 시간은 추정값입니다.",
   watchTitle: "시청 목록",
   watchLead: "담은 영상과 추천 영상입니다.",
-  watchTotal: (count: number, hours: number, minutes: number) => `영상 ${count}개, 모두 ${hours}시간 ${minutes}분`,
+  watchTotal: (count: number, hours: number, minutes: number) => `영상 ${count}개, 모두 ${hours ? `${hours}시간 ` : ""}${minutes}분`,
   fillLabel: "추천 세션으로 빈 시간 채우기",
   exportIcs: "달력 파일(.ics) 내려받기",
   badgeMine: "담음",
@@ -93,6 +93,9 @@ export const ko = {
   agendaEmptyBody: "세션을 담거나 맞춤 설정을 고르면 일정을 만듭니다.",
   findSessions: "세션 찾기",
   prefsTitle: "맞춤 설정",
+  watchEmptyTitle: "아직 볼 영상이 없습니다",
+  watchEmptyBody: "영상을 담거나 맞춤 설정을 고르면 목록을 만듭니다.",
+  watchFillLabel: "목록에 추천 영상 더하기",
   // What's New
   newsLead: (from: string, count: number) => `${from}부터 ${count}건`,
   newsShown: (shown: number) => `${shown}건 표시`,
