@@ -5,7 +5,7 @@ export const en: Text = {
   navSessions: "Sessions", navAgenda: "My agenda", navNews: "What's New",
   toDark: "Dark mode", toLight: "Light mode", langLabel: "Language", yearLabel: "Year",
   skipToContent: "Skip to content", city: "LAS VEGAS",
-  h1_2026: "Pick your sessions for the five days",
+  h1_2026: "Choose your sessions and experience AI innovation in 2026",
   lead_2026: (n: string) => `Filter ${n} sessions by topic, level and role, then turn them into a day-by-day plan.`,
   h1_2025: "Catch up on last year's sessions",
   lead_2025: (n: string, h: string) => `${n} videos, ${h} hours, each with a short summary and a full write-up.`,

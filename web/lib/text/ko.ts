@@ -4,7 +4,7 @@ export const ko = {
   navSessions: "세션", navAgenda: "내 일정", navNews: "What's New",
   toDark: "다크 모드", toLight: "라이트 모드", langLabel: "언어", yearLabel: "연도",
   skipToContent: "본문으로 건너뛰기", city: "LAS VEGAS",
-  h1_2026: "닷새 동안 들을 세션을 고르세요",
+  h1_2026: "2026년 AI 혁신을 경험할 세션을 선택하세요",
   lead_2026: (n: string) => `세션 ${n}개를 주제와 수준, 직군으로 걸러 보고 날짜별 일정으로 만듭니다.`,
   h1_2025: "지난 세션을 영상과 정리로 다시 보세요",
   lead_2025: (n: string, h: string) => `영상 ${n}개, ${h}시간 분량에 간단한 요약과 상세 정리를 붙입니다.`,
