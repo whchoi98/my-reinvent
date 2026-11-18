@@ -109,6 +109,9 @@ def test_a_bad_answer_is_asked_again_once(tmp_path):
     assert result.written == 1 and model.calls == ["facts", "write", "write", "verify"]
     assert (result.usage.input_tokens, result.usage.output_tokens) == (4000, 400)
     assert any("2025-CMP307: written" in line and "retried after: write-up: detail.ko is too short" in line for line in logs)
+    assert "앞선 답은 다음 문제로 쓰지 못했다: detail.ko is too short" in model.prompts[2]
+    assert "앞선 답" not in model.prompts[1]
+    assert store.read_json("work/rejected/2025/2025-CMP307-write.json")["detail"]["ko"] == "짧습니다."
 
 
 def test_a_session_written_at_the_first_try_logs_no_retry(tmp_path):

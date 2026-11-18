@@ -13,6 +13,7 @@ class CollectError(ReinventError):
 class GenerateError(ReinventError):
     """A model call failed or its answer cannot be used."""
 
-    def __init__(self, message: str, usage=None) -> None:
+    def __init__(self, message: str, usage=None, answer=None) -> None:
         super().__init__(message)
         self.usage = usage  # tokens spent on an answer that was thrown away, if known
+        self.answer = answer  # that answer, when there was one: kept for diagnosis

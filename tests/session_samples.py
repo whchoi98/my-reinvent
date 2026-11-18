@@ -71,12 +71,14 @@ class ScriptedModel:
     def __init__(self, **replies):
         self.replies = {"facts": [facts_answer()], "write": [write_answer()], "verify": [{"unsupported": []}], **replies}
         self.calls = []
+        self.prompts = []
         self._lock = threading.Lock()
 
     def complete(self, prompt, schema, max_tokens, system=None):
         task = next(name for marker, name in self._TASKS if marker in prompt)
         with self._lock:
             self.calls.append(task)
+            self.prompts.append(prompt)
             queue = self.replies[task]
             reply = queue.pop(0) if len(queue) > 1 else queue[0]
         if isinstance(reply, Exception):

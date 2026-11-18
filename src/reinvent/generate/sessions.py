@@ -21,24 +21,32 @@ from reinvent.transcript import caption_key, paragraphs, render, source_hash
 T = TypeVar("T")
 
 
-def _attempt(call: Callable[[], tuple[T, Usage]], usage: Usage, retried: list[str]) -> T:
+def _attempt(
+    call: Callable[[str | None], tuple[T, Usage]],
+    usage: Usage,
+    retried: list[str],
+    keep: Callable[[dict], None] | None = None,
+) -> T:
     """Run one model step, and once more when it fails.
 
-    The tokens of failed tries are counted too, and their reasons are added to `retried`.
+    The step is told why its last try failed. The tokens of failed tries are counted too, their
+    reasons are added to `retried`, and a rejected answer is handed to `keep` for diagnosis.
     """
-    failure = "no attempt was made"
+    failure: str | None = None
     for _ in range(ATTEMPTS):
         try:
-            value, spent = call()
+            value, spent = call(failure)
         except GenerateError as error:
             if error.usage is not None:
                 usage.add(error.usage)
+            if keep is not None and error.answer is not None:
+                keep(error.answer)
             failure = str(error)
             retried.append(failure)
             continue
         usage.add(spent)
         return value
-    raise GenerateError(failure)
+    raise GenerateError(failure or "no attempt was made")
 
 
 def _read(store: LocalStore, key: str) -> dict | None:
@@ -68,14 +76,17 @@ def write_session(
     if written_from(record, source, FACTS_VERSION):
         facts = record["facts"]
     else:
-        facts = _attempt(lambda: extract_facts(model, session, transcript, vocabulary), usage, retried)
+        facts = _attempt(lambda _why: extract_facts(model, session, transcript, vocabulary), usage, retried)
         store.write_json(facts_key(year, key), {
             "key": key, "inputHash": source, "promptVersion": FACTS_VERSION,
             "model": model.model, "at": clock(), "facts": facts,
         })
 
-    texts = _attempt(lambda: write_up(model, session, transcript, facts), usage, retried)
-    reported = _attempt(lambda: find_unsupported(model, session, transcript, texts), usage, retried)
+    texts = _attempt(
+        lambda why: write_up(model, session, transcript, facts, previous=why), usage, retried,
+        keep=lambda answer: store.write_json(f"work/rejected/{year}/{key}-write.json", answer),
+    )
+    reported = _attempt(lambda _why: find_unsupported(model, session, transcript, texts), usage, retried)
     texts, removed, unresolved = remove_unsupported(texts, reported)
     if unresolved:
         first = unresolved[0]
@@ -86,7 +97,7 @@ def write_session(
     style_fixed = bool(korean_problems(texts))
     if style_fixed:
         checked = texts
-        texts = _attempt(lambda: fix_style(model, checked, duration), usage, retried)
+        texts = _attempt(lambda _why: fix_style(model, checked, duration), usage, retried)
     store.write_json(detail_key(year, key), {
         "key": key, "inputHash": source, "promptVersion": WRITE_VERSION, "factsVersion": FACTS_VERSION,
         "model": model.model, "at": clock(), **texts, "removed": removed, "styleFixed": style_fixed,

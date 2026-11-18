@@ -8,7 +8,7 @@ from reinvent.generate.bedrock import Usage
 from reinvent.generate.session_prompt import SYSTEM
 from reinvent.generate.writeup import (
     assemble, find_unsupported, fix_style, korean_problems, length_targets, link_problems, marked_lines,
-    remove_unsupported, write_up, writeup_problems,
+    remove_unsupported, write_task, write_up, writeup_problems,
 )
 from reinvent.normalize.model import Session, Video
 
@@ -451,3 +451,24 @@ def test_short_fields_carry_no_links_or_addresses(field, make):
     bad = answer()
     make(bad)
     assert any(f"{field}." in problem and "has a link or an address" in problem for problem in writeup_problems(bad, FACTS, 2649))
+
+
+def test_write_up_tells_the_model_what_was_wrong_with_the_last_answer():
+    model = FakeModel(answer())
+    write_up(model, session(), "[00:00] Hello.", FACTS, previous="write-up: detail.en is too short")
+    write_up(model, session(), "[00:00] Hello.", FACTS, previous="model call failed: ThrottlingException")
+    write_up(model, session(), "[00:00] Hello.", FACTS)
+    first, second, third = (call["prompt"] for call in model.calls)
+    assert "앞선 답은 다음 문제로 쓰지 못했다: detail.en is too short" in first
+    assert "앞선 답" not in second and "앞선 답" not in third
+
+
+def test_a_rejected_write_up_carries_the_answer_for_diagnosis():
+    reply = answer(detail={"ko": "짧습니다.", "en": EN_DETAIL})
+    with pytest.raises(GenerateError) as raised:
+        write_up(FakeModel(reply), session(), "[00:00] Hello.", FACTS)
+    assert raised.value.answer["detail"]["ko"] == "짧습니다."
+
+
+def test_the_write_task_forbids_e_mail_addresses():
+    assert "전자우편 주소도 쓰지 않는다" in write_task(2649)

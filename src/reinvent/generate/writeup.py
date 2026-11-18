@@ -68,7 +68,7 @@ _WRITE_TASK = """\
   - 장마다 "## 장 제목" 소제목을 두고, 소제목 바로 아래 줄에 그 장의 시작 시각 링크를 [mm:ss](#t=초) 모양으로 쓴다. 예: [09:45](#t=585). 한 시간이 넘는 시각은 [1:02:05](#t=3725)처럼 쓴다.
   - 장 안에서는 발표자가 설명한 배경, 구조, 동작 방식, 권고, 사례, 수치를 문단으로 풀어 쓴다. 나열이 자연스러운 곳만 목록을 쓴다.
   - 비교가 있으면 표를 쓴다. 코드나 명령은 대본에 나온 것만 쓴다.
-  - 시각 링크 말고는 링크를 쓰지 않는다. 웹 주소(URL)와 그림도 쓰지 않는다.
+  - 시각 링크 말고는 링크를 쓰지 않는다. 웹 주소(URL)와 그림도 쓰지 않는다. 전자우편 주소도 쓰지 않는다. 발표자가 연락처를 불러 주었으면 주소를 옮기지 말고 연락처를 안내했다고만 쓴다.
   - 마지막에 "## 정리"(영어는 "## Takeaways")를 두고 발표의 핵심을 3개에서 5개로 간추린다(10분 이하의 발표는 2개에서 3개). 발표자가 실제로 말한 사실과 권고만 쓴다. 발표자가 하지 않은 권고나 행동 지침을 만들지 않는다. 이 소제목에는 시각 링크를 달지 않는다.
   - 발표자의 이름, 직함, 소속은 추출 결과에 있는 것만 쓴다.
   - 분량은 한국어 {ko}자 안팎, 영어 {en}단어 안팎.
@@ -229,15 +229,30 @@ def assemble(answer: dict) -> dict:
     }
 
 
-def write_up(model: JsonModel, session: Session, transcript: str, facts: dict) -> tuple[dict, Usage]:
-    """Call 2: the one-line intro, the short summary and the full write-up in both languages."""
+# Added to the prompt of a second try. The same prompt tends to bring the same unusable answer back.
+RETRY_NOTE = (
+    "\n\n다시 쓰는 답이다. 앞선 답은 다음 문제로 쓰지 못했다: {problems}. "
+    "이 문제를 고쳐 전체를 처음부터 다시 쓴다. detail.ko와 detail.en은 각각 그 언어의 상세 정리 전체이고 "
+    "같은 구성으로 끝까지 쓴다. 주소는 쓰지 않는다."
+)
+
+
+def write_up(
+    model: JsonModel, session: Session, transcript: str, facts: dict, previous: str | None = None
+) -> tuple[dict, Usage]:
+    """Call 2: the one-line intro, the short summary and the full write-up in both languages.
+
+    `previous` is the reason an earlier try of this call was rejected, if that is why it runs again.
+    """
     duration = session.video.duration_sec if session.video else 0
     given = {name: facts[name] for name in _WRITING_FACTS}
     prompt = source_block(session, transcript) + "\n\n" + write_task(duration) + json.dumps(given, ensure_ascii=False)
+    if previous and previous.startswith("write-up: "):
+        prompt += RETRY_NOTE.replace("{problems}", previous.removeprefix("write-up: "))
     answer, usage = model.complete(prompt, WRITE_SCHEMA, WRITE_MAX_TOKENS, system=SYSTEM)
     problems = writeup_problems(answer, facts, duration)
     if problems:
-        raise GenerateError("write-up: " + "; ".join(problems[:4]), usage)
+        raise GenerateError("write-up: " + "; ".join(problems[:4]), usage, answer)
     return assemble(answer), usage
 
 
