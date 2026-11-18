@@ -4283,7 +4283,7 @@ for page in /ko/2025 /ko/2026/sessions /en/2025/sessions /ko/2026/sessions/2026-
   check "page $page" "$(curl -s -o /dev/null -w '%{http_code}' "$BASE$page")" "200"
 done
 check "unknown year" "$(curl -s -o /dev/null -w '%{http_code}' "$BASE/ko/2027/sessions")" "404"
-check "bad session key" "$(curl -s -o /dev/null -w '%{http_code}' "$BASE/ko/2026/sessions/..%2Fx")" "404"
+check "session key of another year" "$(curl -s -o /dev/null -w '%{http_code}' "$BASE/ko/2026/sessions/2025-CMP307")" "404"
 
 headers="$(curl -s -o /dev/null -D - "$BASE/ko" | tr -d '\r' | tr 'A-Z' 'a-z')"
 for header in "content-security-policy: default-src 'self'" "strict-transport-security: max-age=31536000" \
