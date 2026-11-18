@@ -30,3 +30,27 @@ def fresh(record: dict | None, session: Session, prompt_version: str | None = No
     if not record or record.get("inputHash") != input_hash(session):
         return False
     return prompt_version is None or record.get("promptVersion") == prompt_version
+
+
+def facts_key(year: int, key: str) -> str:
+    return f"work/facts/{year}/{key}.json"
+
+
+def detail_key(year: int, key: str) -> str:
+    return f"work/detail/{year}/{key}.json"
+
+
+def load_records(store: LocalStore, folder: str) -> dict[str, dict]:
+    """The records of one work folder, by session key."""
+    found: dict[str, dict] = {}
+    for key in store.list(folder):
+        record = store.read_json(key)
+        found[record["key"]] = record
+    return found
+
+
+def written_from(record: dict | None, source: str, prompt_version: str | None = None) -> bool:
+    """True when the record was written from this source (see transcript.source_hash)."""
+    if not record or record.get("inputHash") != source:
+        return False
+    return prompt_version is None or record.get("promptVersion") == prompt_version

@@ -8,18 +8,32 @@ from reinvent.generate.bedrock import BedrockJson
 SCHEMA = {"type": "object"}
 
 
+class FakeStream:
+    def __init__(self, response):
+        self.response = response
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *error):
+        return False
+
+    def get_final_message(self):
+        return self.response
+
+
 class FakeClient:
     def __init__(self, response=None, error=None):
         self.calls = []
         self.response = response
         self.error = error
-        self.messages = SimpleNamespace(create=self.create)
+        self.messages = SimpleNamespace(stream=self.stream)
 
-    def create(self, **kwargs):
+    def stream(self, **kwargs):
         self.calls.append(kwargs)
         if self.error:
             raise self.error
-        return self.response
+        return FakeStream(self.response)
 
 
 def reply(text, stop_reason="end_turn"):
@@ -58,3 +72,12 @@ def test_an_answer_that_is_not_json_reports_its_tokens():
     with pytest.raises(GenerateError, match="not JSON") as raised:
         model.complete("hello", SCHEMA, 99)
     assert raised.value.usage.input_tokens == 11
+
+
+def test_a_system_prompt_is_sent_only_when_given():
+    client = FakeClient(reply("{}"))
+    model = BedrockJson("m", "r", client=client)
+    model.complete("hello", SCHEMA, 99, system="rules")
+    model.complete("hello", SCHEMA, 99)
+    assert client.calls[0]["system"] == "rules"
+    assert "system" not in client.calls[1]

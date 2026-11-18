@@ -20,7 +20,9 @@ class Usage:
 class JsonModel(Protocol):
     model: str
 
-    def complete(self, prompt: str, schema: dict, max_tokens: int) -> tuple[dict, Usage]: ...
+    def complete(
+        self, prompt: str, schema: dict, max_tokens: int, system: str | None = None
+    ) -> tuple[dict, Usage]: ...
 
 
 class BedrockJson:
@@ -39,14 +41,21 @@ class BedrockJson:
             client = AnthropicBedrock(aws_region=region)
         self._client = client
 
-    def complete(self, prompt: str, schema: dict, max_tokens: int) -> tuple[dict, Usage]:
+    def complete(
+        self, prompt: str, schema: dict, max_tokens: int, system: str | None = None
+    ) -> tuple[dict, Usage]:
+        request: dict = {
+            "model": self.model,
+            "max_tokens": max_tokens,
+            "messages": [{"role": "user", "content": prompt}],
+            "output_config": {"effort": self._effort, "format": {"type": "json_schema", "schema": schema}},
+        }
+        if system:
+            request["system"] = system
         try:
-            response = self._client.messages.create(
-                model=self.model,
-                max_tokens=max_tokens,
-                messages=[{"role": "user", "content": prompt}],
-                output_config={"effort": self._effort, "format": {"type": "json_schema", "schema": schema}},
-            )
+            # Streamed: a long answer would otherwise run into the request timeout.
+            with self._client.messages.stream(**request) as stream:
+                response = stream.get_final_message()
         except Exception as error:
             raise GenerateError(f"model call failed: {type(error).__name__}: {error}") from None
         usage = Usage(response.usage.input_tokens, response.usage.output_tokens)

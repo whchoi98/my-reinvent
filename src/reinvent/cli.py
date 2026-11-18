@@ -115,7 +115,7 @@ def report(result) -> None:
         raise ReinventError(f"nothing was written; first failures: {', '.join(result.failed[:5])}")
 
 
-MAX_ABSTRACT_BATCH = 25  # larger answers exceed the non-streaming output limit
+MAX_ABSTRACT_BATCH = 25  # a larger batch risks a cut-off answer, which wastes the whole batch
 MAX_WHATSNEW_BATCH = 30
 
 
