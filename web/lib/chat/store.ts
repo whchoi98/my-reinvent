@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, createHmac } from "node:crypto";
 
 import { GetCommand, PutCommand, UpdateCommand, type DynamoDBDocumentClient } from "@aws-sdk/lib-dynamodb";
 
@@ -13,17 +13,23 @@ const SPEND_TTL_SEC = 2 * 24 * 60 * 60;
 
 const sha256 = (text: string): string => createHash("sha256").update(text).digest("hex");
 
-/** A per-day pseudonym for a visitor. The address itself is never stored. */
-export const visitorId = (ip: string, day: string): string => sha256(`${ip}|${day}`).slice(0, 32);
+/** A per-day pseudonym for a visitor, keyed with a secret (an empty secret is for local development only). The address itself is never stored. */
+export function visitorId(ip: string, day: string, secret: string): string {
+  const input = `${ip}|${day}`;
+  const digest = secret ? createHmac("sha256", secret).update(input).digest("hex") : sha256(input);
+  return digest.slice(0, 32);
+}
 
 /** Cache key for a question: case, spacing and trailing punctuation do not matter. */
 export function answerKey(lang: Lang, question: string): string {
-  const normal = question.toLowerCase().trim().replace(/\s+/g, " ").replace(/[?!.。\s]+$/u, "");
+  const normal = question.toLowerCase().trim().replace(/\s+/g, " ").replace(/[?!.。？！\s]+$/u, "");
   return sha256(`${lang}|${normal}`).slice(0, 40);
 }
 
-export const microUsd = (inputTokens: number, outputTokens: number): number =>
-  Math.ceil(inputTokens * INPUT_MICRO_USD_PER_TOKEN + outputTokens * OUTPUT_MICRO_USD_PER_TOKEN);
+export function microUsd(inputTokens: number, outputTokens: number): number {
+  if (![inputTokens, outputTokens].every((n) => Number.isFinite(n) && n >= 0)) return 0;
+  return Math.ceil(inputTokens * INPUT_MICRO_USD_PER_TOKEN + outputTokens * OUTPUT_MICRO_USD_PER_TOKEN);
+}
 
 const nowSec = (now: () => number): number => Math.floor(now() / 1000);
 
@@ -55,7 +61,7 @@ export class MemoryStore implements ChatStore {
   async cachedAnswer(key: string): Promise<string | null> {
     const entry = this.answers.get(key);
     if (!entry) return null;
-    if (entry.expiresAt <= nowSec(this.now)) {
+    if (!(entry.expiresAt > nowSec(this.now))) {
       this.answers.delete(key);
       return null;
     }
@@ -85,7 +91,9 @@ export class DynamoStore implements ChatStore {
         ReturnValues: "UPDATED_NEW",
       }),
     );
-    return Number(result.Attributes?.n ?? 1);
+    const count = Number(result.Attributes?.n);
+    if (!Number.isFinite(count)) throw new Error("countRequest: the update returned no count");
+    return count;
   }
 
   async spentToday(day: string): Promise<number> {
@@ -108,7 +116,7 @@ export class DynamoStore implements ChatStore {
     const result = await this.client.send(new GetCommand({ TableName: this.table, Key: { pk: `answer#${key}` } }));
     const item = result.Item;
     if (!item || typeof item.answer !== "string") return null;
-    if (Number(item.expiresAt) <= nowSec(this.now)) return null;
+    if (typeof item.expiresAt !== "number" || !(item.expiresAt > nowSec(this.now))) return null;
     return item.answer;
   }
 

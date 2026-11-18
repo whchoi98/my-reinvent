@@ -92,7 +92,60 @@ describe("parseChatRequest", () => {
   });
 });
 
+describe("parseChatRequest fixes", () => {
+  it("drops every leading assistant message", () => {
+    const request = parseChatRequest(body({ lang: "en", messages: [assistant("a"), assistant("b"), user("q")] }));
+    expect(request?.messages).toEqual([{ role: "user", content: "q" }]);
+  });
+
+  it("gives undefined prefs for missing, wrong-typed or empty prefs", () => {
+    for (const prefs of ["oops", [], {}, 5, { a: { b: { c: { d: [[[[1]]]] } } } }, { topics: [], interests: [] }]) {
+      const request = parseChatRequest(body({ lang: "ko", messages: [user("a")], prefs }));
+      expect(request).not.toBeNull();
+      expect(request?.prefs).toBeUndefined();
+    }
+    const nested = "[".repeat(1500) + "]".repeat(1500);
+    const deep = parseChatRequest(`{"lang":"ko","messages":[{"role":"user","content":"a"}],"prefs":${nested}}`);
+    expect(deep?.prefs).toBeUndefined();
+  });
+
+  it("keeps valid prefs", () => {
+    const request = parseChatRequest(body({ lang: "ko", messages: [user("a")], prefs: { role: "SA" } }));
+    expect(request?.prefs?.role).toBe("SA");
+  });
+
+  it("does not split a surrogate pair when cutting", () => {
+    const text = "x".repeat(MAX_USER_CHARS - 1) + "😀" + "tail";
+    const content = parseChatRequest(body({ lang: "ko", messages: [user(text)] }))?.messages[0].content ?? "";
+    expect(Array.from(content)).toHaveLength(MAX_USER_CHARS);
+    expect(content.endsWith("😀")).toBe(true);
+    expect(/[\ud800-\udbff]$/.test(content)).toBe(false);
+  });
+
+  it("treats zero-width-only text as empty", () => {
+    expect(parseChatRequest(body({ lang: "ko", messages: [user("\u200b \u200c\u200d\ufeff ")] }))).toBeNull();
+    const ok = parseChatRequest(body({ lang: "ko", messages: [user(" a\u200b ")] }));
+    expect(ok?.messages[0].content).toBe("a\u200b");
+  });
+});
+
 describe("clientIp", () => {
+  it("reduces IPv6 to its /64 prefix", () => {
+    expect(clientIp("2001:db8:1:2:aaaa:bbbb:cccc:dddd, 10.0.0.1")).toBe("2001:db8:1:2");
+    expect(clientIp("2001:db8::1, 10.0.0.1")).toBe("2001:db8:0:0");
+    expect(clientIp("2001:DB8:1:2::5, 10.0.0.1")).toBe("2001:db8:1:2");
+    expect(clientIp("::1, 10.0.0.1")).toBe("0:0:0:0");
+    expect(clientIp("2001:db8:1:2:3:4:5:6")).toBe("2001:db8:1:2");
+  });
+
+  it("trims whitespace and skips empty entries", () => {
+    expect(clientIp("  1.1.1.1 ,  2.2.2.2  ")).toBe("1.1.1.1");
+    expect(clientIp("9.9.9.9,,1.1.1.1, ,2.2.2.2")).toBe("1.1.1.1");
+    expect(clientIp(" , ")).toBe("unknown");
+  });
+});
+
+describe("clientIp (original)", () => {
   it("takes the second value from the end", () => {
     expect(clientIp("1.1.1.1, 2.2.2.2")).toBe("1.1.1.1");
     expect(clientIp("9.9.9.9, 1.1.1.1, 2.2.2.2")).toBe("1.1.1.1");

@@ -1,19 +1,35 @@
+import { createHash } from "node:crypto";
+
 import { describe, expect, it } from "vitest";
 
 import { DynamoStore, MemoryStore, answerKey, microUsd, visitorId } from "./store";
 
 describe("visitorId", () => {
   it("changes with the day and does not contain the address", () => {
-    const a = visitorId("203.0.113.9", "2026-11-18");
+    const a = visitorId("203.0.113.9", "2026-11-18", "");
     expect(a).toMatch(/^[0-9a-f]{32}$/);
     expect(a).not.toContain("203.0.113.9");
-    expect(a).not.toBe(visitorId("203.0.113.9", "2026-11-19"));
-    expect(a).toBe(visitorId("203.0.113.9", "2026-11-18"));
-    expect(a).not.toBe(visitorId("203.0.113.10", "2026-11-18"));
+    expect(a).not.toBe(visitorId("203.0.113.9", "2026-11-19", ""));
+    expect(a).toBe(visitorId("203.0.113.9", "2026-11-18", ""));
+    expect(a).not.toBe(visitorId("203.0.113.10", "2026-11-18", ""));
+  });
+});
+
+describe("keyed visitorId", () => {
+  it("depends on the secret and falls back to plain sha256 without one", () => {
+    const a = visitorId("1.2.3.4", "2026-11-18", "s1");
+    expect(a).toMatch(/^[0-9a-f]{32}$/);
+    expect(a).not.toBe(visitorId("1.2.3.4", "2026-11-18", "s2"));
+    expect(a).toBe(visitorId("1.2.3.4", "2026-11-18", "s1"));
+    expect(visitorId("1.2.3.4", "2026-11-18", "")).toBe(createHash("sha256").update("1.2.3.4|2026-11-18").digest("hex").slice(0, 32));
   });
 });
 
 describe("answerKey", () => {
+  it("strips full-width question and exclamation marks", () => {
+    expect(answerKey("ko", "뭐야？！")).toBe(answerKey("ko", "뭐야"));
+  });
+
   it("ignores case, spacing and trailing punctuation", () => {
     const key = answerKey("en", "What is  Bedrock");
     expect(key).toMatch(/^[0-9a-f]{40}$/);
@@ -33,6 +49,15 @@ describe("microUsd", () => {
     expect(microUsd(15000, 600)).toBe(1800);
     expect(microUsd(1, 0)).toBe(1);
     expect(microUsd(0, 0)).toBe(0);
+  });
+});
+
+describe("microUsd guards", () => {
+  it("returns 0 for non-finite or negative counts", () => {
+    expect(microUsd(Number.NaN, 10)).toBe(0);
+    expect(microUsd(10, Infinity)).toBe(0);
+    expect(microUsd(-1, 10)).toBe(0);
+    expect(microUsd(10, -1)).toBe(0);
   });
 });
 
@@ -127,5 +152,18 @@ describe("DynamoStore", () => {
     expect(sent[1].input).toMatchObject({ Key: { pk: "answer#k" } });
     expect(await store.cachedAnswer("k")).toBeNull();
     expect(await store.cachedAnswer("missing")).toBeNull();
+  });
+
+  it("throws when the update returns no count", async () => {
+    const { client } = fake([{}]);
+    await expect(new DynamoStore(client, "t", now).countRequest("v", 1, 60)).rejects.toThrow();
+  });
+
+  it("treats an item without a usable expiresAt as expired", async () => {
+    const { client } = fake([{ Item: { answer: "x" } }, { Item: { answer: "x", expiresAt: "soon" } }, { Item: { answer: "x", expiresAt: Number.NaN } }]);
+    const store = new DynamoStore(client, "t", now);
+    expect(await store.cachedAnswer("k")).toBeNull();
+    expect(await store.cachedAnswer("k")).toBeNull();
+    expect(await store.cachedAnswer("k")).toBeNull();
   });
 });

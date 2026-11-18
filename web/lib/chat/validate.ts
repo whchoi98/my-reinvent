@@ -1,3 +1,4 @@
+import type { Prefs } from "@/lib/recommend";
 import { parsePrefs } from "@/lib/stored";
 import { isLang } from "@/lib/site";
 
@@ -7,6 +8,20 @@ export const MAX_BODY_BYTES = 7000;
 export const MAX_MESSAGES = 8;
 export const MAX_USER_CHARS = 1000;
 export const MAX_ASSISTANT_CHARS = 1500;
+
+const INVISIBLE = /[\s\u200b\u200c\u200d\ufeff]/gu;
+
+/** Prefs that are missing, malformed or empty after filtering count as not set. */
+function readPrefs(value: unknown): Prefs | undefined {
+  if (value === undefined || value === null || typeof value !== "object" || Array.isArray(value)) return undefined;
+  try {
+    const prefs = parsePrefs(JSON.stringify(value));
+    const empty = !prefs.position && !prefs.role && !prefs.industry && prefs.topics.length === 0 && prefs.interests.length === 0;
+    return empty ? undefined : prefs;
+  } catch {
+    return undefined;
+  }
+}
 
 /** Validates the request body text. Returns null when the shape is wrong or the body is too large. */
 export function parseChatRequest(raw: string): ChatRequest | null {
@@ -28,19 +43,18 @@ export function parseChatRequest(raw: string): ChatRequest | null {
     const { role, content } = item as Record<string, unknown>;
     if ((role !== "user" && role !== "assistant") || typeof content !== "string") return null;
     const trimmed = content.trim();
-    if (trimmed.length === 0) return null;
-    messages.push({ role, content: trimmed.slice(0, role === "user" ? MAX_USER_CHARS : MAX_ASSISTANT_CHARS) });
+    if (trimmed.replace(INVISIBLE, "").length === 0) return null;
+    const limit = role === "user" ? MAX_USER_CHARS : MAX_ASSISTANT_CHARS;
+    messages.push({ role, content: Array.from(trimmed).slice(0, limit).join("") });
   }
   if (messages[messages.length - 1].role !== "user") return null;
 
   let kept = messages.slice(-MAX_MESSAGES);
-  if (kept[0].role === "assistant") kept = kept.slice(1);
+  while (kept.length > 0 && kept[0].role === "assistant") kept = kept.slice(1);
 
   const request: ChatRequest = { lang: body.lang, messages: kept };
-  if (body.prefs !== undefined && body.prefs !== null) {
-    const prefs = parsePrefs(JSON.stringify(body.prefs));
-    request.prefs = prefs;
-  }
+  const prefs = readPrefs(body.prefs);
+  if (prefs) request.prefs = prefs;
   return request;
 }
 
@@ -54,5 +68,16 @@ export function clientIp(forwardedFor: string | null): string {
     .map((part) => part.trim())
     .filter(Boolean);
   if (parts.length === 0) return "unknown";
-  return parts.length === 1 ? parts[0] : parts[parts.length - 2];
+  return ipv6Prefix(parts.length === 1 ? parts[0] : parts[parts.length - 2]);
+}
+
+/** IPv6 addresses collapse to their /64 prefix (first four groups) so rotating inside one prefix does not help. */
+function ipv6Prefix(address: string): string {
+  if (!address.includes(":")) return address;
+  const [head, tail] = address.toLowerCase().split("::");
+  const front = head ? head.split(":") : [];
+  const back = tail ? tail.split(":") : [];
+  const groups = tail === undefined ? front : [...front, ...Array<string>(Math.max(0, 8 - front.length - back.length)).fill("0"), ...back];
+  if (groups.length < 4) return address;
+  return groups.slice(0, 4).map((group) => group.replace(/^0+(?=.)/, "")).join(":");
 }
