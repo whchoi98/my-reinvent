@@ -71,7 +71,13 @@ def write_session(
 
     texts = _attempt(lambda: write_up(model, session, transcript, facts), usage)
     reported = _attempt(lambda: find_unsupported(model, session, transcript, texts), usage)
-    texts, removed = remove_unsupported(texts, reported)
+    texts, removed, unresolved = remove_unsupported(texts, reported)
+    if unresolved:
+        first = unresolved[0]
+        raise GenerateError(
+            f"verification left {len(unresolved)} flagged sentence(s) in place "
+            f"({first['field']}.{first['lang']}: {first['reason']})"
+        )
     style_fixed = bool(korean_problems(texts))
     if style_fixed:
         checked = texts

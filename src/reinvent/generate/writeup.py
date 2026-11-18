@@ -17,11 +17,17 @@ FIX_MAX_TOKENS = 16000
 LANGS = ("ko", "en")
 MAX_REMOVED_SHARE = 0.3  # a write-up that loses more than this to verification is not trusted
 
-_LINK = re.compile(r"\[[^\]]*\]\(([^)]*)\)")
+_TARGET = re.compile(r"\]\(([^)]*)\)")
+_IMAGE = re.compile(r"!\[[^\]]*\]\([^)]*\)")
+_REFERENCE = re.compile(r"(?m)^[ \t]{0,3}\[[^\]]+\]:")
+_ADDRESS = re.compile(r"<[A-Za-z][A-Za-z0-9+.-]{1,31}:[^\s>]+>|\w@\w")
+_SETEXT = re.compile(r"(?m)^.*\S.*\n=+[ \t]*$")
 _TIME_TARGET = re.compile(r"^#t=(\d+)$")
 _TIME_LINK_LINE = re.compile(r"^\[[0-9:]+\]\(#t=\d+\)$")
-_WEB_ADDRESS = re.compile(r"https?://|www\.")
-_EMPTY_BULLET = re.compile(r"(?m)^[ \t]*[-*][ \t]*$\n?")
+_WEB_ADDRESS = re.compile(r"https?://|www\.", re.IGNORECASE)
+_EMPTY_BULLET = re.compile(r"(?m)^[ \t]*(?:[-*+]|\d+[.)])[ \t]*$\n?")
+_HEADING_LINE = re.compile(r"(?m)^#")
+_TIME_TARGETS = re.compile(r"\(#t=(\d+)\)")
 _WRITING_FACTS = ("chapters", "claims", "services", "customers", "numbers", "demos", "speakers")
 
 _TEXT = {"type": "string"}
@@ -119,19 +125,30 @@ def write_task(duration_sec: int) -> str:
 
 
 def link_problems(markdown: str, duration_sec: int) -> list[str]:
-    """What a write-up may not contain: links other than time links, web addresses, a top-level heading."""
+    """What a write-up may not contain: anything that renders as a link but a time link, a top-level heading."""
     problems: list[str] = []
-    for target in _LINK.findall(markdown):
+    if "![" in markdown:
+        problems.append("has an image")
+    plain = _IMAGE.sub("", markdown)
+    for target in _TARGET.findall(plain):
         match = _TIME_TARGET.match(target.strip())
         if not match:
             problems.append(f"link to {target.strip()[:40]}")
         elif duration_sec and int(match[1]) > duration_sec:
             problems.append(f"time link past the end ({match[1]}s)")
-    if _WEB_ADDRESS.search(_LINK.sub("", markdown)):
+    if _WEB_ADDRESS.search(_TARGET.sub("", plain)):
         problems.append("mentions a web address")
-    if re.search(r"(?m)^# ", markdown):
+    if _REFERENCE.search(markdown):
+        problems.append("has a reference-style link")
+    if _ADDRESS.search(markdown):
+        problems.append("has an address")
+    if re.search(r"(?m)^# ", markdown) or _SETEXT.search(markdown):
         problems.append("has a top-level heading")
     return problems
+
+
+def _one_line_unusable(korean_line: str) -> bool:
+    return not has_hangul(korean_line) or not 10 <= len(korean_line) <= 80 or korean_line.endswith(".")
 
 
 def writeup_problems(answer: dict, facts: dict, duration_sec: int) -> list[str]:
@@ -139,7 +156,7 @@ def writeup_problems(answer: dict, facts: dict, duration_sec: int) -> list[str]:
     problems: list[str] = []
     one_line, summary, detail = answer.get("oneLine") or {}, answer.get("summary") or {}, answer.get("detail") or {}
     korean_line = (one_line.get("ko") or "").strip()
-    if not has_hangul(korean_line) or not 10 <= len(korean_line) <= 80 or korean_line.endswith("."):
+    if _one_line_unusable(korean_line):
         problems.append("oneLine.ko is unusable")
     if not (one_line.get("en") or "").strip():
         problems.append("oneLine.en is empty")
@@ -204,10 +221,23 @@ def find_unsupported(model: JsonModel, session: Session, transcript: str, texts:
     return [row for row in answer.get("unsupported") or [] if isinstance(row, dict)], usage
 
 
-def _cut(text: str, sentence: str) -> str:
-    """The text without the sentence and without the space that separated it from its neighbour."""
-    at = text.find(sentence)
-    before, after = text[:at], text[at + len(sentence):]
+def _tidy(text: str) -> str:
+    """Close the gaps a removed sentence leaves: an empty list item, a run of blank lines."""
+    return re.sub(r"\n{3,}", "\n\n", _EMPTY_BULLET.sub("", text)).strip()
+
+
+def _cut_all(text: str, sentence: str) -> str | None:
+    """The text without every whole occurrence of the sentence, or None when it does not occur."""
+    spans = [m.span() for m in re.finditer(r"(?<!\S)" + re.escape(sentence) + r"(?!\S)", text)]
+    if not spans:
+        return None
+    for start, end in reversed(spans):
+        text = _cut_span(text, start, end)
+    return text
+
+
+def _cut_span(text: str, start: int, end: int) -> str:
+    before, after = text[:start], text[end:]
     if before.endswith(" ") and (not after or after[0] in " \n"):
         before = before[:-1]
     elif after.startswith(" ") and (not before or before.endswith("\n")):
@@ -215,39 +245,62 @@ def _cut(text: str, sentence: str) -> str:
     return before + after
 
 
-def _tidy(text: str) -> str:
-    """Close the gaps a removed sentence leaves: an empty list item, a run of blank lines."""
-    return re.sub(r"\n{3,}", "\n\n", _EMPTY_BULLET.sub("", text)).strip()
-
-
-def remove_unsupported(texts: dict, unsupported: list[dict]) -> tuple[dict, list[dict]]:
+def remove_unsupported(texts: dict, unsupported: list[dict]) -> tuple[dict, list[dict], list[dict]]:
     """Take the reported sentences out of the summaries and the write-ups.
 
-    Headings, time links and one-line intros stay: removing them would break the page, not fix a claim.
+    Returns the cleaned texts, the rows applied and the rows that name a claim but could not be applied.
+    Headings, time links and table rows are skipped: they are structure, not claims.
     """
     result = copy.deepcopy(texts)
     removed: list[dict] = []
+    unresolved: list[dict] = []
     for row in unsupported:
         lang, field, sentence = row.get("lang"), row.get("field"), str(row.get("sentence") or "").strip()
-        structural = "\n" in sentence or sentence.startswith("#") or bool(_TIME_LINK_LINE.match(sentence))
-        if lang not in LANGS or not sentence or structural or field not in ("detail", "summary"):
+        if (lang not in LANGS or not sentence or "\n" in sentence or sentence.startswith("#")
+                or _TIME_LINK_LINE.match(sentence) or "|" in sentence):
             continue
-        current = result["detail"][lang] if field == "detail" else result["summary"][lang]["text"]
-        if sentence not in current:
+
+        def fail(reason: str) -> None:
+            unresolved.append({"lang": lang, "field": field, "sentence": sentence, "reason": reason})
+
+        if field == "oneLine":
+            fail("the one-line intro cannot be cut")
             continue
-        cut = _tidy(_cut(current, sentence))
-        if field == "summary":
-            if not cut:
-                continue  # a summary keeps its last sentence
-            result["summary"][lang]["text"] = cut
+        if field not in ("detail", "summary"):
+            continue
+        if len(sentence) < 8:
+            fail("too short to match safely")
+            continue
+        if field == "detail":
+            cut = _cut_all(result["detail"][lang], sentence)
+            if cut is None:
+                fail("not found in the text")
+                continue
+            result["detail"][lang] = _tidy(cut)
         else:
-            result["detail"][lang] = cut
+            summary = result["summary"][lang]
+            cut = _cut_all(summary["text"], sentence)
+            if cut is not None:
+                if not _tidy(cut):
+                    fail("the summary needs its last sentence")
+                    continue
+                summary["text"] = _tidy(cut)
+            else:
+                points = summary["points"]
+                matches = [point for point in points if point.strip() == sentence]
+                if not matches:
+                    fail("not found in the text")
+                    continue
+                if len(points) <= 2:
+                    fail("the summary needs its points")
+                    continue
+                summary["points"] = [point for point in points if point.strip() != sentence]
         removed.append({"lang": lang, "field": field, "sentence": sentence, "reason": str(row.get("reason") or "")})
     for lang in LANGS:
         before, after = len(texts["detail"][lang]), len(result["detail"][lang])
         if before and (before - after) / before > MAX_REMOVED_SHARE:
             raise GenerateError(f"verification removed {before - after} of {before} characters of detail.{lang}")
-    return result, removed
+    return result, removed, unresolved
 
 
 def korean_problems(texts: dict) -> list[str]:
@@ -283,6 +336,12 @@ def fix_style(model: JsonModel, texts: dict, duration_sec: int) -> tuple[dict, U
     problems = korean_problems(fixed) + link_problems(detail, duration_sec)
     if len(detail) < 0.8 * len(korean["detail"]):
         problems.append("the fix shortened the write-up")
+    if len(_HEADING_LINE.findall(detail)) != len(_HEADING_LINE.findall(korean["detail"])):
+        problems.append("the fix changed the headings")
+    if sorted(_TIME_TARGETS.findall(detail)) != sorted(_TIME_TARGETS.findall(korean["detail"])):
+        problems.append("the fix changed the time links")
+    if _one_line_unusable(fixed["oneLine"]["ko"]):
+        problems.append("oneLine.ko is unusable")
     if problems:
         raise GenerateError("style fix: " + "; ".join(problems[:4]), usage)
     return fixed, usage

@@ -126,6 +126,16 @@ def test_reported_sentences_are_removed_and_marks_are_fixed(tmp_path):
     assert "→" not in detail["detail"]["ko"] and "근거 없는 문장입니다." not in detail["detail"]["ko"]
 
 
+def test_a_flagged_sentence_that_cannot_be_cut_fails_the_session(tmp_path):
+    store = make_store(tmp_path)
+    flagged = {"unsupported": [{"lang": "ko", "field": "oneLine", "sentence": write_answer()["oneLine"]["ko"], "reason": "x"}]}
+    model = ScriptedModel(verify=[flagged])
+    result, logs = run(store, model, keys=["2025-CMP307"], concurrency=1)
+    assert result.written == 0 and result.failed == ["2025-CMP307"]
+    assert any("verification left 1 flagged sentence(s) in place (oneLine.ko: the one-line intro cannot be cut)" in line for line in logs)
+    assert store.exists(facts_key(2025, "2025-CMP307")) and not store.exists(detail_key(2025, "2025-CMP307"))
+
+
 def test_unknown_keys_are_refused(tmp_path):
     with pytest.raises(ReinventError, match="2025-NOPE"):
         run(make_store(tmp_path), ScriptedModel(), keys=["2025-NOPE"])

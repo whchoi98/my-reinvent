@@ -81,7 +81,14 @@ def test_a_good_answer_has_no_problems():
 
 @pytest.mark.parametrize("markdown, problem", [
     ("See [the docs](https://example.com/x).", "link to https://example.com/x"),
-    ("![chart](/img/x.png)", "link to /img/x.png"),
+    ("![chart](/img/x.png)", "has an image"),
+    ("![x](#t=5)", "has an image"),
+    ("[a [b]](/evil)", "link to /evil"),
+    ("Visit HTTPS://x.y or WWW.x.y", "mentions a web address"),
+    ("[ref]: /somewhere", "has a reference-style link"),
+    ("See <mailto:a@b.c> now.", "has an address"),
+    ("write to ana@example.com", "has an address"),
+    ("Title\n=====\n\nText.", "has a top-level heading"),
     ("[50:00](#t=3000)", "time link past the end (3000s)"),
     ("# Title\n\nText.", "has a top-level heading"),
     ("Visit www.example.com for more.", "mentions a web address"),
@@ -154,8 +161,10 @@ def test_remove_unsupported_takes_sentences_out_and_leaves_the_structure():
         {"lang": "ko", "field": "oneLine", "sentence": "Graviton으로 옮길 때 먼저 확인할 것", "reason": "intro"},
         {"lang": "ko", "field": "detail", "sentence": "글에 없는 문장입니다.", "reason": "not found"},
     ]
-    cleaned, removed = remove_unsupported(texts, reported)
+    cleaned, removed, unresolved = remove_unsupported(texts, reported)
     assert [row["reason"] for row in removed] == ["r1", "r2", "r3", "r4"]
+    assert [(row["field"], row["reason"]) for row in unresolved] == [
+        ("oneLine", "the one-line intro cannot be cut"), ("detail", "not found in the text")]
     ko = cleaned["detail"]["ko"]
     assert "40% 좋아졌다고 합니다.\n\n## 성능\n[10:00](#t=600)\n\n- 벤치마크 결과를 보여 줍니다.\n\n## 정리" in ko
     assert "Benchmarks are shown.\n\n## Takeaways" in cleaned["detail"]["en"]
@@ -167,8 +176,10 @@ def test_remove_unsupported_takes_sentences_out_and_leaves_the_structure():
 def test_a_summary_keeps_its_last_sentence():
     texts = assemble(answer())
     texts["summary"]["en"]["text"] = "Only sentence."
-    cleaned, removed = remove_unsupported(texts, [{"lang": "en", "field": "summary", "sentence": "Only sentence.", "reason": "r"}])
+    cleaned, removed, unresolved = remove_unsupported(
+        texts, [{"lang": "en", "field": "summary", "sentence": "Only sentence.", "reason": "r"}])
     assert cleaned["summary"]["en"]["text"] == "Only sentence." and removed == []
+    assert [row["reason"] for row in unresolved] == ["the summary needs its last sentence"]
 
 
 def test_removing_too_much_fails_the_session():
@@ -176,6 +187,58 @@ def test_removing_too_much_fails_the_session():
     texts["detail"]["en"] = "First claim that is long enough. Second claim."
     with pytest.raises(GenerateError, match="verification removed"):
         remove_unsupported(texts, [{"lang": "en", "field": "detail", "sentence": "First claim that is long enough.", "reason": "r"}])
+
+
+def row(sentence, field="detail", lang="ko", reason="r"):
+    return {"lang": lang, "field": field, "sentence": sentence, "reason": reason}
+
+
+def test_the_tail_of_a_longer_sentence_is_not_cut():
+    texts = assemble(answer())
+    texts["detail"]["ko"] = texts["detail"]["ko"].replace("근거 없는 문장입니다.", "전체비용이 줄어듭니다. 다른 말입니다.")
+    cleaned, removed, unresolved = remove_unsupported(texts, [row("비용이 줄어듭니다.")])
+    assert cleaned == texts and removed == []
+    assert [item["reason"] for item in unresolved] == ["not found in the text"]
+
+
+def test_a_sentence_that_appears_twice_is_cut_twice():
+    texts = assemble(answer())
+    texts["detail"]["en"] = EN_DETAIL.strip().replace("Benchmarks are shown.", "Costs fall by half. Benchmarks are shown. Costs fall by half.")
+    cleaned, removed, unresolved = remove_unsupported(texts, [row("Costs fall by half.", lang="en")])
+    assert "Costs fall" not in cleaned["detail"]["en"] and len(removed) == 1 and unresolved == []
+
+
+def test_a_short_sentence_is_unresolved():
+    texts = assemble(answer())
+    cleaned, removed, unresolved = remove_unsupported(texts, [row("Start.", lang="en")])
+    assert cleaned == texts and removed == []
+    assert [item["reason"] for item in unresolved] == ["too short to match safely"]
+
+
+def test_a_table_row_is_skipped_and_the_table_stays():
+    texts = assemble(answer())
+    table = "| 항목 | 값 |\n| --- | --- |\n| 비용 | 40% 절감 |"
+    texts["detail"]["ko"] += "\n\n" + table
+    cleaned, removed, unresolved = remove_unsupported(texts, [row("| 비용 | 40% 절감 |")])
+    assert cleaned == texts and removed == [] and unresolved == []
+
+
+def test_a_point_is_dropped_when_three_exist_and_kept_when_two_exist():
+    texts = assemble(answer())
+    cleaned, removed, unresolved = remove_unsupported(texts, [row("컴파일 옵션 확인", field="summary")])
+    assert cleaned["summary"]["ko"]["points"] == ["작은 워크로드부터 이전", "측정 뒤 확대"]
+    assert len(removed) == 1 and unresolved == []
+    texts["summary"]["ko"]["points"] = ["작은 워크로드부터 이전", "컴파일 옵션 확인"]
+    cleaned, removed, unresolved = remove_unsupported(texts, [row("컴파일 옵션 확인", field="summary")])
+    assert cleaned == texts and removed == []
+    assert [item["reason"] for item in unresolved] == ["the summary needs its points"]
+
+
+def test_an_emptied_ordered_list_item_disappears():
+    texts = assemble(answer())
+    texts["detail"]["en"] = EN_DETAIL.strip() + "\n1. First step is clear.\n2. An invented step.\n3. Third step is clear.\n"
+    cleaned, removed, _ = remove_unsupported(texts, [row("An invented step.", lang="en")])
+    assert "1. First step is clear.\n3. Third step is clear." in cleaned["detail"]["en"] and len(removed) == 1
 
 
 def test_korean_problems_look_at_every_korean_text():
@@ -218,3 +281,19 @@ def test_fix_style_rejects_a_fix_that_breaks_the_text(changes, message):
     with pytest.raises(GenerateError, match=message) as raised:
         fix_style(FakeModel(fixed_reply(texts, **changes)), texts, 2649)
     assert raised.value.usage.output_tokens == 900
+
+
+@pytest.mark.parametrize("make, message", [
+    (lambda ko: ko.replace("## 성능", "성능"), "changed the headings"),
+    (lambda ko: ko.replace("(#t=600)", "(#t=601)"), "changed the time links"),
+])
+def test_fix_style_keeps_headings_and_time_links(make, message):
+    texts = assemble(answer())
+    with pytest.raises(GenerateError, match=message):
+        fix_style(FakeModel(fixed_reply(texts, detail=make(texts["detail"]["ko"]))), texts, 2649)
+
+
+def test_fix_style_keeps_a_usable_one_line_intro():
+    texts = assemble(answer())
+    with pytest.raises(GenerateError, match="oneLine.ko is unusable"):
+        fix_style(FakeModel(fixed_reply(texts, oneLine="Now only English.")), texts, 2649)
