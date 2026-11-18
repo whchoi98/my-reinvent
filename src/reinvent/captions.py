@@ -63,7 +63,7 @@ def parse_track(name: str, data: bytes) -> Track | None:
         return None
     try:
         events = json.loads(data.decode("utf-8")).get("events")
-    except (ValueError, AttributeError):
+    except (ValueError, AttributeError, RecursionError):
         return None
     if not isinstance(events, list):
         return None
@@ -71,7 +71,7 @@ def parse_track(name: str, data: bytes) -> Track | None:
         segment
         for event in events
         if isinstance(event, dict)
-        for segment in (event.get("segs") or [])
+        for segment in (event.get("segs") if isinstance(event.get("segs"), list) else [])
         if isinstance(segment, dict)
     ]
     spoken = [segment for segment in segments if str(segment.get("utf8") or "").strip()]

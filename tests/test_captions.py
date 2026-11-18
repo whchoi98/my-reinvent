@@ -39,6 +39,9 @@ def test_parse_track_reads_name_and_content():
         ("AAAAAAAAAA1.en.json3", b"not json"),
         ("AAAAAAAAAA1.en.json3", b"[]"),
         ("AAAAAAAAAA1.en.json3", json.dumps({"events": [{"segs": [{"utf8": "\n"}]}]}).encode()),
+        ("AAAAAAAAAA1.en.json3", json.dumps({"events": [{"segs": 5}]}).encode()),
+        ("AAAAAAAAAA1.en.json3", json.dumps({"events": [{"segs": {"utf8": "x"}}]}).encode()),
+        ("AAAAAAAAAA1.en.json3", b"[" * 100000),
     ],
 )
 def test_parse_track_rejects_unusable_files(name, data):
