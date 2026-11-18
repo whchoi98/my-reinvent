@@ -109,7 +109,10 @@ def test_both_languages_need_the_same_number_of_groups():
 
 def test_korean_text_needs_hangul_and_english_text_must_have_none():
     assert "ko.lead[0]: no Korean" in problems(changed(("ko", "lead", 0), "Transit Gateway supports endpoints."))
-    assert "ko.headline: no Korean" in problems(changed(("ko", "headline"), "AWS Transit Gateway endpoints"))
+    assert "ko.takeaway[0]: no Korean" in problems(changed(("ko", "takeaway", 0), "Transit Gateway now manages the endpoints."))
+    # A headline or a benefit may consist of product names alone.
+    assert problems(changed(("ko", "headline"), "Amazon EC2 M8g")) == []
+    assert problems(changed(("ko", "benefit"), "AWS Lambda")) == []
     assert "en.oneLine: has Korean" in problems(changed(("en", "oneLine"), "Transit Gateway 지원 Endpoint"))
     assert "en.features[0].title: has Korean" in problems(changed(("en", "features", 0, "title"), "엔드포인트 연결"))
 
@@ -265,6 +268,7 @@ def test_a_bad_first_answer_is_retried_with_the_reason(tmp_path):
     assert model.prompts[1].endswith("같은 문제가 없도록 처음부터 다시 쓴다.")
     assert "앞선 답은" not in model.prompts[0]
     assert (result.usage.input_tokens, result.usage.output_tokens) == (200, 100)
+    assert not store.exists("work/rejected/insights/2026/a.json")
 
 
 def test_two_bad_answers_fail_and_the_last_one_is_kept(tmp_path):
@@ -330,3 +334,12 @@ def test_load_insights_skips_files_it_cannot_read(tmp_path):
     assert sorted(loaded) == ["a", "b"]
     assert loaded["a"]["ko"] == KO
     assert load_insights(store, 2025) == {}
+
+
+def test_an_unexpected_error_stops_the_run_without_starting_queued_work(tmp_path):
+    store = LocalStore(tmp_path)
+    model = Scripted(RuntimeError("the network went away"))
+    with pytest.raises(RuntimeError):
+        run(store, [entry("a"), entry("b"), entry("c")], model, concurrency=1)
+    assert len(model.prompts) == 1
+    assert store.list("work/insights/2026") == []

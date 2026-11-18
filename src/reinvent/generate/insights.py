@@ -184,7 +184,7 @@ def _language_problems(lang: str, insight: object, known: set[str]) -> list[str]
         problems.extend(_text_problems(f"{lang}.{field}", lang, value, bounds, known, hangul))
 
     for field in ("headline", "benefit"):
-        text(field, insight.get(field), LENGTHS[field][lang], hangul=True)
+        text(field, insight.get(field), LENGTHS[field][lang])
     text("regions", insight.get("regions"), LINE_LENGTH)
     text("pricing", insight.get("pricing"), LINE_LENGTH)
     text("oneLine", insight.get("oneLine"), ONE_LINE_LENGTH, hangul=True)
@@ -263,6 +263,8 @@ def write_insight(
         "inputHash": insight_hash(entry), "promptVersion": INSIGHT_VERSION,
         "model": model.model, "at": clock(), "ko": answer["ko"], "en": answer["en"],
     })
+    # A first try that was rejected is of no use once the second one is stored.
+    store.delete(f"work/rejected/insights/{year}/{public}.json")
 
 
 def generate_insights(
