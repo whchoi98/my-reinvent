@@ -94,7 +94,9 @@ export async function handleChat(
 
   // A cache hit costs nothing, so it is answered even when the budget is used up.
   if (!hit) {
-    const spent = (await lenient("budget", () => deps.store.spentToday(day))) ?? localSpendOn(day);
+    // The larger of the two: what the store says and what this process spent itself (a failed write is in neither store nor reply).
+    const stored = (await lenient("budget", () => deps.store.spentToday(day))) ?? 0;
+    const spent = Math.max(stored, localSpendOn(day));
     if (spent >= limits.dailyUsd * 1_000_000) return { status: 503, code: "budget" };
   }
 

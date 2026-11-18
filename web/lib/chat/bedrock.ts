@@ -4,6 +4,7 @@ import type { MessageParam, Tool } from "@anthropic-ai/sdk/resources/messages";
 import type { ChatModel } from "./agent";
 
 export const CHAT_MODEL = "global.anthropic.claude-haiku-5-5";
+const MAX_OUTPUT_TOKENS = 1500;
 
 /** The spend is computed with Haiku 5.5 prices, so only a Haiku 5.5 model id may replace the default. */
 export function chatModelFromEnv(value: string | undefined): string {
@@ -24,7 +25,7 @@ export function bedrockModel(region: string, model: string = CHAT_MODEL, client?
       const stream = made.messages.stream(
         {
           model,
-          max_tokens: 1500,
+          max_tokens: MAX_OUTPUT_TOKENS,
           system,
           messages: messages as MessageParam[],
           tools: tools as Tool[],
@@ -34,7 +35,16 @@ export function bedrockModel(region: string, model: string = CHAT_MODEL, client?
         },
         { signal },
       );
-      stream.on("text", (text: string) => onText(text));
+      // The API states the output tokens only when a message ends. Until then the characters produced
+      // stand in for them (one token per character, a deliberate over-estimate, never above the turn's limit).
+      let produced = 0;
+      stream.on("text", (text: string) => {
+        produced += text.length;
+        onText(text);
+      });
+      stream.on("inputJson", (partial: string) => {
+        produced += partial.length;
+      });
       // Usage is reported while the stream runs, so a call that is cut off is still counted.
       let inputSeen = 0;
       stream.on("streamEvent", (event) => {
@@ -51,7 +61,9 @@ export function bedrockModel(region: string, model: string = CHAT_MODEL, client?
         message = await stream.finalMessage();
       } catch (error) {
         const usage = stream.currentMessage?.usage;
-        if (usage) onUsage?.(usage.input_tokens, usage.output_tokens);
+        const input = usage?.input_tokens ?? inputSeen;
+        const output = Math.max(usage?.output_tokens ?? 0, Math.min(MAX_OUTPUT_TOKENS, produced));
+        if (usage || input > 0 || output > 0) onUsage?.(input, output);
         throw error;
       }
       const toolCalls = message.content.flatMap((block) =>

@@ -88,6 +88,15 @@ describe("cachedContent", () => {
   });
 });
 
+describe("a session file S3 refuses to show", () => {
+  it("counts as missing, while a list that is refused still fails", async () => {
+    const denied = Object.assign(new Error("Access Denied"), { name: "AccessDenied", $metadata: { httpStatusCode: 403 } });
+    const content = cachedContent(async () => { throw denied; });
+    expect(await content.session(2025, "2025-ZZZ999")).toBeNull();
+    await expect(content.index(2025, "ko")).rejects.toThrow("Access Denied");
+  });
+});
+
 describe("s3Reader", () => {
   it("reads under public/ and turns NoSuchKey into null", async () => {
     const send = vi.fn(async (command: { input: { Bucket: string; Key: string } }) => {

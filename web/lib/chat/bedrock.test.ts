@@ -70,13 +70,14 @@ describe("chatModelFromEnv", () => {
 });
 
 describe("bedrockModel usage reporting", () => {
-  function eventClient(events: object[], outcome: "ok" | "throw", current?: object) {
+  function eventClient(events: object[], outcome: "ok" | "throw", current?: object, texts: string[] = []) {
     const handlers: Record<string, (...a: never[]) => void> = {};
     const stream = {
       on: (event: string, fn: (...a: never[]) => void) => { handlers[event] = fn; },
       get currentMessage() { return current; },
       finalMessage: async () => {
         events.forEach((e) => handlers.streamEvent?.(e as never, {} as never));
+        texts.forEach((text) => handlers.text?.(text as never));
         if (outcome === "throw") throw new Error("aborted");
         return base;
       },
@@ -97,5 +98,20 @@ describe("bedrockModel usage reporting", () => {
     const client = eventClient([start], "throw", { usage: { input_tokens: 4000, output_tokens: 77 } });
     await expect(bedrockModel("r", undefined, client).turn({ ...args, allowTools: true, onText: () => undefined, onUsage })).rejects.toThrow("aborted");
     expect(onUsage.mock.calls.at(-1)).toEqual([4000, 77]);
+  });
+
+  it("counts the text already streamed when a turn is cut off before its output count arrives", async () => {
+    // The API tells the output tokens only at the end of a message; a visitor who leaves earlier still got the text.
+    const onUsage = vi.fn();
+    const client = eventClient([start], "throw", { usage: { input_tokens: 4000, output_tokens: 1 } }, ["가".repeat(200), "나".repeat(100)]);
+    await expect(bedrockModel("r", undefined, client).turn({ ...args, allowTools: true, onText: () => undefined, onUsage })).rejects.toThrow("aborted");
+    expect(onUsage.mock.calls.at(-1)).toEqual([4000, 300]);
+  });
+
+  it("never counts more output than a turn may produce", async () => {
+    const onUsage = vi.fn();
+    const client = eventClient([start], "throw", { usage: { input_tokens: 4000, output_tokens: 1 } }, ["x".repeat(9000)]);
+    await expect(bedrockModel("r", undefined, client).turn({ ...args, allowTools: true, onText: () => undefined, onUsage })).rejects.toThrow("aborted");
+    expect(onUsage.mock.calls.at(-1)).toEqual([4000, 1500]);
   });
 });

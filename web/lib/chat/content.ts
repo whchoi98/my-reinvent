@@ -52,7 +52,15 @@ export function cachedContent(read: ReadFile, now: () => number = Date.now): Con
       const hit = sessions.get(key);
       if (hit && now() - hit.at < LIST_TTL_MS) return hit.value;
       // Stored before it is awaited, so concurrent calls share one read. A miss (null) is kept too.
-      const value = read(`data/${year}/sessions/${key}.json`).then((text) => (text === null ? null : (JSON.parse(text) as SessionDetail)));
+      const value = read(`data/${year}/sessions/${key}.json`)
+        .catch((error: unknown) => {
+          // Without list permission S3 answers "denied" for a key that does not exist. For one session file
+          // that means "not found"; the lists above still fail loudly when access is really missing.
+          const failure = error as { name?: string; $metadata?: { httpStatusCode?: number } };
+          if (failure?.name === "AccessDenied" || failure?.$metadata?.httpStatusCode === 403) return null;
+          throw error;
+        })
+        .then((text) => (text === null ? null : (JSON.parse(text) as SessionDetail)));
       sessions.delete(key);
       sessions.set(key, { at: now(), value });
       while (sessions.size > MAX_SESSIONS) sessions.delete(sessions.keys().next().value as string);
