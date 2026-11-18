@@ -33,6 +33,20 @@ describe("SessionRow", () => {
     expect(html).toContain("<b>관심사</b> 에이전트형 AI");
   });
 
+  it("shows the slot of the given day instead of the earliest one", () => {
+    const html = renderToStaticMarkup(<SessionRow lang="ko" year={2026} label={label} t={text("ko")} day="2026-12-02"
+      session={session("AIM331", { times: [slot("2026-11-30", "16:00", "17:00"), slot("2026-12-02", "09:00", "10:00")] })} />);
+    expect(html).toContain("12.02 (수) 09:00");
+    expect(html).not.toContain("11.30 (월) 16:00");
+  });
+
+  it("draws the pin button with the title in its name", () => {
+    const html = renderToStaticMarkup(<SessionRow lang="ko" year={2026} label={label} t={text("ko")} pin session={session("AIM331")} />);
+    expect(html).toMatch(/<button type="button" class="pin" aria-pressed="false"[^>]*>/);
+    expect(html).toContain('<span class="sr">Title AIM331 </span>담기');
+    expect(html).not.toContain("aria-label=\"Title AIM331");
+  });
+
   it("uses the type as the chip of a session without a code and shows the video length", () => {
     const html = renderToStaticMarkup(<SessionRow lang="ko" year={2025} label={label} t={text("ko")}
       session={session("x", { key: "2025-yt-abc", code: null, type: "keynote", level: null, video: { id: "abc", durationSec: 7325 } })} />);

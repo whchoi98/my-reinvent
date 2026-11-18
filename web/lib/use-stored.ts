@@ -7,7 +7,10 @@ import type { Year } from "./site";
 import { parsePins, parsePrefs } from "./stored";
 
 const CHANGED = "ri:store";
-const memory = new Map<string, string>();  // used when the browser blocks storage
+// Values whose last write to storage failed, read only while storage is failing. A later write that
+// succeeds drops the value, so whenever storage works the page sees exactly what storage holds.
+const memory = new Map<string, string>();
+let failing = false;
 
 function subscribe(listener: () => void): () => void {
   window.addEventListener("storage", listener);
@@ -19,19 +22,23 @@ function subscribe(listener: () => void): () => void {
 }
 
 function read(key: string): string | null {
+  if (failing && memory.has(key)) return memory.get(key) ?? null;
   try {
-    return window.localStorage.getItem(key) ?? memory.get(key) ?? null;
+    return window.localStorage.getItem(key);
   } catch {
+    failing = true;
     return memory.get(key) ?? null;
   }
 }
 
 function write(key: string, value: string): void {
-  memory.set(key, value);
   try {
     window.localStorage.setItem(key, value);
+    memory.delete(key);
   } catch {
-    // storage may be blocked; the value stays in memory for this visit
+    // Storage may be blocked or full; the value then lasts in memory for this visit.
+    failing = true;
+    memory.set(key, value);
   }
   window.dispatchEvent(new Event(CHANGED));
 }

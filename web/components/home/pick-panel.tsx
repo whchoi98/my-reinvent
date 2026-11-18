@@ -6,6 +6,7 @@ import { useMemo } from "react";
 import { PrefsForm } from "@/components/prefs-form";
 import { SessionRow } from "@/components/session-row";
 import type { Labels } from "@/lib/labels";
+import { listHref } from "@/lib/links";
 import { sectionHref } from "@/lib/nav";
 import { rank } from "@/lib/recommend";
 import type { Lang, Year } from "@/lib/site";
@@ -35,7 +36,7 @@ export function PickPanel({ index, lang, year, label }: { index: IndexFile; lang
               <div className="foot-row">
                 <span>{t.pickCount(ranked.length)}</span>
                 <span className="phead-actions">
-                  <Link className="btn" href={`${sectionHref(lang, year, "sessions")}?sort=match`}>{t.pickAll}</Link>
+                  <Link className="btn" href={listHref(lang, year, { sort: "match" })}>{t.pickAll}</Link>
                   <Link className="btn btn-primary" href={sectionHref(lang, year, "agenda")}>{t.makeAgenda}</Link>
                 </span>
               </div>
