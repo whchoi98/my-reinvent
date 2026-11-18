@@ -1,0 +1,181 @@
+from __future__ import annotations
+
+from datetime import date
+
+# Korean display names by dimension and slug. Product, service and venue names stay in English.
+KO: dict[str, dict[str, str]] = {
+    "type": {
+        "chalk-talk": "초크 토크",
+        "breakout-session": "브레이크아웃 세션",
+        "workshop": "워크숍",
+        "lightning-talk": "라이트닝 토크",
+        "builders-session": "빌더스 세션",
+        "code-talk": "코드 토크",
+        "featured-experience": "특별 체험",
+        "meetup": "밋업",
+        "lab": "실습 랩",
+        "gamified-learning": "게임형 학습",
+        "mainstage": "메인 스테이지",
+        "bootcamp": "부트캠프",
+        "expo": "엑스포",
+        "event-service": "행사 서비스",
+        "exam-prep": "자격증 시험 준비",
+        "keynote": "키노트",
+        "innovation-talk": "Innovation Talk",
+        "partner-session": "파트너 세션",
+        "keynote-customer-segment": "키노트 고객 발표",
+    },
+    "topic": {
+        "artificial-intelligence": "인공 지능",
+        "security-identity": "보안 및 자격 증명",
+        "cloud-operations": "클라우드 운영",
+        "architecture": "아키텍처",
+        "business-agents": "비즈니스 에이전트",
+        "migration-modernization": "마이그레이션 및 현대화",
+        "developer-tools": "개발자 도구",
+        "industry-solutions": "산업 솔루션",
+        "compute": "컴퓨팅",
+        "serverless": "서버리스",
+        "analytics": "분석",
+        "databases": "데이터베이스",
+        "containers": "컨테이너",
+        "storage": "스토리지",
+        "networking-content-delivery": "네트워킹 및 콘텐츠 전송",
+        "application-integration": "애플리케이션 통합",
+        "hybrid-cloud-multicloud": "하이브리드 클라우드 및 멀티클라우드",
+        "open-source": "오픈 소스",
+        "business-applications": "비즈니스 애플리케이션",
+    },
+    "role": {
+        "developer-engineer": "개발자, 엔지니어",
+        "solution-systems-architect": "솔루션 및 시스템 아키텍트",
+        "it-professional-technical-manager": "IT 전문가, 기술 관리자",
+        "devops-engineer": "DevOps 엔지니어",
+        "it-executive": "IT 임원",
+        "business-executive": "비즈니스 임원",
+        "cloud-security-specialist": "클라우드 보안 전문가",
+        "data-engineer": "데이터 엔지니어",
+        "it-administrator": "IT 관리자",
+        "academic-researcher": "학계, 연구원",
+        "data-scientist": "데이터 사이언티스트",
+        "system-administrator": "시스템 관리자",
+        "advisor-consultant": "자문, 컨설턴트",
+        "entrepreneur-founder-co-founder": "창업자",
+        "tech-explorer": "기술 탐색자",
+        "sales-marketing": "영업, 마케팅",
+        "student": "학생",
+        "venture-capitalist": "벤처 투자자",
+        "press-media-analyst": "언론, 미디어 분석가",
+    },
+    "industry": {
+        "financial-services": "금융 서비스",
+        "media-entertainment": "미디어 및 엔터테인먼트",
+        "government": "정부",
+        "healthcare-life-sciences": "헬스케어 및 생명 과학",
+        "retail-consumer-goods": "리테일 및 소비재",
+        "automotive": "자동차",
+        "telecommunications": "통신",
+        "manufacturing-industrial": "제조 및 산업",
+        "advertising-marketing": "광고 및 마케팅",
+        "games": "게임",
+        "software-internet": "소프트웨어 및 인터넷",
+        "education": "교육",
+        "energy-utilities": "에너지 및 유틸리티",
+        "sports": "스포츠",
+        "travel-hospitality": "여행 및 숙박",
+        "nonprofit": "비영리",
+        "professional-services": "전문 서비스",
+    },
+    "interest": {
+        "agentic-ai": "에이전틱 AI",
+        "generative-ai": "생성형 AI",
+        "innovation-transformation": "혁신 및 전환",
+        "cost-optimization": "비용 최적화",
+        "devops": "DevOps",
+        "automation": "자동화",
+        "monitoring-observability": "모니터링 및 관측성",
+        "governance-risk-compliance": "거버넌스, 위험 및 규정 준수",
+        "resilience": "복원력",
+        "global-infrastructure": "글로벌 인프라",
+        "application-security": "애플리케이션 보안",
+        "machine-learning": "기계 학습",
+        "lambda-based-applications": "Lambda 기반 애플리케이션",
+        "identity-access-management": "자격 증명 및 액세스 관리",
+        "devsecops": "DevSecOps",
+        "network-infrastructure-security": "네트워크 및 인프라 보안",
+        "training-certification": "교육 및 자격증",
+        "event-driven-architecture": "이벤트 기반 아키텍처",
+        "well-architected-framework": "Well-Architected Framework",
+        "data-protection": "데이터 보호",
+        "threat-detection-incident-response": "위협 탐지 및 사고 대응",
+        "management-governance": "관리 및 거버넌스",
+        "kubernetes": "Kubernetes",
+        "responsible-ai": "책임 있는 AI",
+        "partner-enablement": "파트너 지원",
+        "edge-computing": "엣지 컴퓨팅",
+        "amazon-builds-on-aws": "Amazon의 AWS 활용",
+        "disaster-response-recovery": "재해 대응 및 복구",
+        "customer-enablement": "고객 지원",
+        "business-intelligence": "비즈니스 인텔리전스",
+        "tech-for-impact": "사회적 영향을 위한 기술",
+        "open-data": "오픈 데이터",
+        "vmware": "VMware",
+        "culture-of-security": "보안 문화",
+        "microsoft-net": "Microsoft 및 .NET",
+        "front-end-web-mobile": "프런트엔드 웹 및 모바일",
+        "saas": "SaaS",
+        "cryptography-and-post-quantum": "암호화 및 양자 내성",
+        "digital-sovereignty": "디지털 주권",
+        "workforce-development": "인력 개발",
+        "zero-trust": "제로 트러스트",
+        "sap": "SAP",
+        "robotics": "로보틱스",
+        "threat-intelligence": "위협 인텔리전스",
+        "internet-of-things": "사물 인터넷",
+        "sustainability": "지속 가능성",
+        "oracle": "Oracle",
+        "quantum-technologies": "양자 기술",
+        "blockchain": "블록체인",
+        "inclusion": "포용성",
+        "privacy": "개인 정보 보호",
+    },
+    "feature": {
+        "discussion": "토론형",
+        "lecture-style": "강의형",
+        "hands-on": "실습형",
+        "aws-partners": "AWS 파트너",
+        "peer-networking": "동료 네트워킹",
+        "customer-story": "고객 사례",
+        "community-led": "커뮤니티 주도",
+        "self-paced": "자기 주도형",
+    },
+    "venue": {
+        "various-locations": "여러 장소",
+    },
+}
+
+LEVEL_LABELS: dict[int, dict[str, str]] = {
+    100: {"en": "100 – Foundational", "ko": "100 – 기초"},
+    200: {"en": "200 – Intermediate", "ko": "200 – 중급"},
+    300: {"en": "300 – Advanced", "ko": "300 – 고급"},
+    400: {"en": "400 – Expert", "ko": "400 – 전문가"},
+    500: {"en": "500 – Distinguished", "ko": "500 – 최상급"},
+}
+
+_KOREAN_WEEKDAYS = "월화수목금토일"
+_ENGLISH_WEEKDAYS = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
+_ENGLISH_MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+
+
+def label(dimension: str, slug: str, english: str, lang: str) -> str:
+    """The display name of a tag value. Korean falls back to the English name."""
+    if lang == "ko":
+        return KO.get(dimension, {}).get(slug, english)
+    return english
+
+
+def day_label(iso_date: str, lang: str) -> str:
+    day = date.fromisoformat(iso_date)
+    if lang == "ko":
+        return f"{day.month}월 {day.day}일 ({_KOREAN_WEEKDAYS[day.weekday()]})"
+    return f"{_ENGLISH_WEEKDAYS[day.weekday()]}, {_ENGLISH_MONTHS[day.month - 1]} {day.day}"
