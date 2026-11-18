@@ -117,3 +117,33 @@ def test_running_out_of_pages_is_an_error():
 def test_http_error_is_reported():
     with pytest.raises(CollectError, match="503 on page 0"):
         collect_whatsnew(client_for(lambda request: httpx.Response(503)), 2025, START, END)
+
+
+def test_empty_first_page_is_an_error():
+    handler, _ = paged([])
+    with pytest.raises(CollectError, match="2025"):
+        collect_whatsnew(client_for(handler), 2025, START, END)
+
+
+def test_link_without_a_leading_slash_becomes_absolute():
+    raw = entry("a", "2025-11-20T17:00:00Z")
+    raw["item"]["additionalFields"]["headlineUrl"] = "about-aws/whats-new/2025/11/a"
+    handler, _ = paged([[raw]])
+    result = collect_whatsnew(client_for(handler), 2025, START, END)
+    assert result["items"][0]["url"] == "https://aws.amazon.com/about-aws/whats-new/2025/11/a"
+
+
+def test_absolute_link_is_kept():
+    raw = entry("a", "2025-11-20T17:00:00Z")
+    raw["item"]["additionalFields"]["headlineUrl"] = "https://example.com/post"
+    handler, _ = paged([[raw]])
+    result = collect_whatsnew(client_for(handler), 2025, START, END)
+    assert result["items"][0]["url"] == "https://example.com/post"
+
+
+def test_missing_link_is_an_error():
+    raw = entry("a", "2025-11-20T17:00:00Z")
+    raw["item"]["additionalFields"]["headlineUrl"] = "  "
+    handler, _ = paged([[raw]])
+    with pytest.raises(CollectError, match="whats-new-v2#a"):
+        collect_whatsnew(client_for(handler), 2025, START, END)

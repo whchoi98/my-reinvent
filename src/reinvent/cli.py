@@ -125,6 +125,9 @@ def main(argv: list[str] | None = None) -> int:
     except ReinventError as error:
         print(f"error: {error}", file=sys.stderr)
         return 1
+    except httpx.HTTPError as error:
+        print(f"error: {type(error).__name__}: {error}", file=sys.stderr)
+        return 1
     return 0
 
 

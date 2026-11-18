@@ -28,7 +28,7 @@ def is_event_playlist(title: str, year: int) -> bool:
 
 
 def _get(client: httpx.Client, api_key: str, resource: str, **params: Any) -> dict:
-    response = client.get(API + resource, params={**params, "key": api_key})
+    response = client.get(API + resource, params=params, headers={"x-goog-api-key": api_key})
     if response.status_code != 200:
         try:
             message = response.json()["error"]["message"]
@@ -82,7 +82,9 @@ def collect_videos(
         page = _get(
             client, api_key, "videos", part="snippet,contentDetails,statistics", id=",".join(chunk), maxResults=50
         )
-        for item in page.get("items", []):
+        if "items" not in page:
+            raise CollectError("YouTube API videos answer has no items")
+        for item in page["items"]:
             snippet = item["snippet"]
             videos.append({
                 "id": item["id"],
@@ -95,6 +97,9 @@ def collect_videos(
                 "viewCount": int(item.get("statistics", {}).get("viewCount", 0)),
                 "playlists": membership[item["id"]],
             })
+
+    if not videos:
+        raise CollectError(f"no video found in the re:Invent {year} playlists")
 
     return {
         "year": year,

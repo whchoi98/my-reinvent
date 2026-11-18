@@ -64,3 +64,11 @@ def test_duplicate_codes_are_an_error():
 
     with pytest.raises(CollectError, match="duplicate"):
         collect_sessions(client_for(catalog), "P", "W")
+
+
+def test_zero_total_is_an_error():
+    def empty(request):
+        return httpx.Response(200, json={"responseCode": "0", "sectionList": [{"total": 0, "items": []}]})
+
+    with pytest.raises(CollectError, match="catalog reports no sessions"):
+        collect_sessions(client_for(empty), "PROFILE", "WIDGET")

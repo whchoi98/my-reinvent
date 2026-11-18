@@ -34,7 +34,7 @@ class Session:
     key: str  # "<year>-<code>" or "<year>-yt-<videoId>"
     year: int
     code: str | None
-    title: dict[str, str | None]  # {"en": ..., "ko": ...}; "ko" is None until it is generated
+    title: dict[str, str | None]  # {"en": ..., "ko": ...}; the original title in every language, "ko" stays None (titles are never translated)
     abstract: dict[str, str | None]
     source_abstract: str  # "catalog" or "youtube-description"
     type: str | None = None  # slug

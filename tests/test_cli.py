@@ -2,6 +2,8 @@ import json
 import zipfile
 from datetime import datetime, timezone
 
+import httpx
+
 from reinvent.cli import main
 from reinvent.store import LocalStore
 
@@ -114,3 +116,14 @@ def test_import_captions_reports_an_unusable_bundle(tmp_path, capsys):
     plain.write_text("not an archive")
     assert run(tmp_path, "import-captions", "--year", "2025", str(plain)) == 1
     assert "not a folder" in capsys.readouterr().err
+
+
+def test_network_error_prints_one_line(tmp_path, capsys, monkeypatch):
+    def failing(*args, **kwargs):
+        raise httpx.ConnectError("connection refused")
+
+    monkeypatch.setattr("reinvent.cli.collect_whatsnew", failing)
+    assert run(tmp_path, "collect-whatsnew", "--year", "2025") == 1
+    err = capsys.readouterr().err
+    assert "error: ConnectError: connection refused" in err
+    assert "Traceback" not in err

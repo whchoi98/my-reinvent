@@ -54,6 +54,8 @@ def collect_sessions(
             if not isinstance(page_total, int):
                 raise CollectError("catalog answer has no total")
             total = page_total
+            if total == 0:
+                raise CollectError("catalog reports no sessions")
         if not items:
             break
         collected.extend(items)

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import date, datetime, timezone
+from urllib.parse import urljoin
 from zoneinfo import ZoneInfo
 
 import httpx
@@ -61,6 +62,8 @@ def collect_whatsnew(
         if entries is None:
             raise CollectError("What's New answer has no items")
         if not entries:
+            if page == 0:
+                raise CollectError(f"What's New returned no items for {year}")
             break
         newest: date | None = None
         for entry in entries:
@@ -71,14 +74,16 @@ def collect_whatsnew(
                 newest = posted
             if not (start <= posted <= end):
                 continue
-            link = fields.get("headlineUrl") or ""
+            link = (fields.get("headlineUrl") or "").strip()
+            if not link:
+                raise CollectError(f"What's New item {item['id']} has no link")
             tags = entry.get("tags") or []
             found[item["id"]] = {
                 "id": item["id"],
                 "date": posted.isoformat(),
                 "postedAt": fields["postDateTime"],
                 "title": fields["headline"].strip(),
-                "url": SITE + link if link.startswith("/") else link,
+                "url": urljoin(SITE + "/", link),
                 "bodyHtml": fields.get("postBody", ""),
                 "products": _tag_names(tags, _PRODUCTS),
                 "categories": _tag_names(tags, _CATEGORIES),

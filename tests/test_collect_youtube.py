@@ -1,3 +1,4 @@
+import logging
 from datetime import datetime, timezone
 
 import httpx
@@ -26,9 +27,17 @@ def video(video_id):
     }
 
 
-def api(request: httpx.Request) -> httpx.Response:
+def make_api(key: str):
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.headers["x-goog-api-key"] == key
+        assert "key" not in request.url.params
+        return _answer(request)
+
+    return handler
+
+
+def _answer(request: httpx.Request) -> httpx.Response:
     query = dict(request.url.params)
-    assert query["key"] == "KEY"
     resource = request.url.path.rsplit("/", 1)[-1]
     if resource == "playlists":
         assert query["channelId"] == "CHANNEL"
@@ -59,6 +68,9 @@ def api(request: httpx.Request) -> httpx.Response:
         ids = query["id"].split(",")
         return httpx.Response(200, json={"items": [video(i) for i in ids if not i.startswith("gone")]})
     return httpx.Response(404)
+
+
+api = make_api("KEY")
 
 
 def test_collects_event_playlists_and_merges_membership():
@@ -121,3 +133,32 @@ def test_no_matching_playlist_is_an_error():
 
     with pytest.raises(CollectError, match="no re:Invent 2025 playlist"):
         collect_videos(client_for(empty), "KEY", "CHANNEL", 2025)
+
+
+def test_api_key_never_reaches_the_logs(caplog):
+    caplog.set_level(logging.INFO)
+    result = collect_videos(client_for(make_api("SECRET-KEY-VALUE")), "SECRET-KEY-VALUE", "CHANNEL", 2025, now=NOW)
+    assert len(result["videos"]) == 2
+    assert "SECRET-KEY-VALUE" not in caplog.text
+
+
+def test_videos_answer_without_items_is_an_error():
+    def handler(request):
+        resource = request.url.path.rsplit("/", 1)[-1]
+        if resource == "videos":
+            return httpx.Response(200, json={"kind": "youtube#videoListResponse"})
+        return api(request)
+
+    with pytest.raises(CollectError, match="videos"):
+        collect_videos(client_for(handler), "KEY", "CHANNEL", 2025)
+
+
+def test_playlists_without_any_video_are_an_error():
+    def handler(request):
+        resource = request.url.path.rsplit("/", 1)[-1]
+        if resource == "playlistItems":
+            return httpx.Response(200, json={"items": []})
+        return api(request)
+
+    with pytest.raises(CollectError, match="no video found in the re:Invent 2025 playlists"):
+        collect_videos(client_for(handler), "KEY", "CHANNEL", 2025)
