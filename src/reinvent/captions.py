@@ -12,6 +12,11 @@ from reinvent.store import LocalStore
 
 _NAME = re.compile(r"^(?P<id>[A-Za-z0-9_-]{11})\.(?P<lang>[A-Za-z0-9-]+)\.json3$")
 _LANG_ORDER = ("en", "en-US", "en-GB")
+# yt-dlp names a track that YouTube translated into English "en-<source track>", e.g. en-en-US.
+_TRANSLATED = re.compile(r"^en-en(-|$)")
+# Automatic tracks are written as rolling caption windows. Only some of them carry acAsrConf.
+_AUTO_EVENT_KEYS = ("aAppend", "wWinId")
+_AUTO_SEGMENT_KEYS = ("acAsrConf", "tOffsetMs")
 
 
 @dataclass
@@ -19,13 +24,14 @@ class Track:
     video_id: str
     lang: str
     data: bytes
-    asr: bool  # produced by automatic speech recognition
+    asr: bool  # automatic: speech recognition, or a machine retelling of it
     events: int  # number of segments that carry text
 
 
 @dataclass
 class ImportResult:
     imported: list[str] = field(default_factory=list)  # video ids written by this import
+    automatic: list[str] = field(default_factory=list)  # imported video ids whose only usable caption is automatic
     invalid: list[str] = field(default_factory=list)  # file names that are not usable caption files
     unknown: list[str] = field(default_factory=list)  # video ids that are not in the video list
     missing: list[str] = field(default_factory=list)  # video ids still without a caption
@@ -77,17 +83,23 @@ def parse_track(name: str, data: bytes) -> Track | None:
     spoken = [segment for segment in segments if str(segment.get("utf8") or "").strip()]
     if not spoken:
         return None
-    asr = any("acAsrConf" in segment for segment in segments)
-    return Track(match["id"], match["lang"], data, asr, len(spoken))
+    automatic = any(key in event for event in events if isinstance(event, dict) for key in _AUTO_EVENT_KEYS) or any(
+        key in segment for segment in segments for key in _AUTO_SEGMENT_KEYS
+    )
+    return Track(match["id"], match["lang"], data, automatic, len(spoken))
 
 
-def _rank(track: Track) -> tuple[int, int, int, str]:
+def _rank(track: Track) -> tuple[int, int, int, int, str]:
     language = _LANG_ORDER.index(track.lang) if track.lang in _LANG_ORDER else len(_LANG_ORDER)
-    return (1 if track.asr else 0, 1 if track.lang.endswith("-orig") else 0, language, track.lang)
+    translated = 1 if _TRANSLATED.match(track.lang) else 0
+    # Among automatic tracks the plain "en" one can be a machine retelling, so the recognition itself goes first.
+    retold = 1 if track.asr and not track.lang.endswith("-orig") else 0
+    return (1 if track.asr else 0, translated, retold, language, track.lang)
 
 
 def choose_track(tracks: list[Track]) -> Track:
-    """Hand-made captions before automatic ones, then plain English before other variants."""
+    """Hand-made captions before automatic ones, a source track before its translated copy,
+    the original recognition before other automatic tracks, then plain English before other variants."""
     return min(tracks, key=_rank)
 
 
@@ -117,6 +129,8 @@ def import_captions(source: Path, store: LocalStore, year: int, valid_ids: set[s
         store.write_bytes(f"{prefix}/{video_id}.json3", best.data)
         index[video_id] = {"lang": best.lang, "asr": best.asr, "events": best.events}
         result.imported.append(video_id)
+        if best.asr:
+            result.automatic.append(video_id)
     store.write_json(index_key, index)
     result.missing = sorted(valid_ids - set(index))
     return result

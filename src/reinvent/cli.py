@@ -78,7 +78,8 @@ def import_caption_bundle(store: LocalStore, args: argparse.Namespace) -> None:
     except ValueError as error:
         raise ReinventError(str(error)) from None
     print(
-        f"imported: {len(result.imported)}  invalid files: {len(result.invalid)}  "
+        f"imported: {len(result.imported)}  automatic captions: {len(result.automatic)}  "
+        f"invalid files: {len(result.invalid)}  "
         f"unknown videos: {len(result.unknown)}  still missing: {len(result.missing)}"
     )
 
