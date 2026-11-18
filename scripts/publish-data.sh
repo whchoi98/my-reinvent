@@ -12,7 +12,8 @@ for required in public/data/2026/index.ko.json public/data/2026/index.en.json \
   public/data/2025/index.ko.json public/data/2025/index.en.json \
   public/data/2026/labels.ko.json public/data/2026/labels.en.json \
   public/data/2025/labels.ko.json public/data/2025/labels.en.json \
-  public/data/whatsnew/2026.json public/data/whatsnew/2025.json; do
+  public/data/whatsnew/2026.json public/data/whatsnew/2025.json \
+  public/data/whatsnew/2026/index.json public/data/whatsnew/2025/index.json; do
   if [ ! -s "$DATA/$required" ]; then
     echo "$DATA/$required is missing or empty: run scripts/pull-data.sh on a new machine, or the build commands" >&2
     exit 1

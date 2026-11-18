@@ -87,8 +87,10 @@ def test_build_whatsnew(tmp_path, capsys):
     store = LocalStore(tmp_path)
     store.write_json("raw/whatsnew/2025.json", WHATSNEW)
     assert run(tmp_path, "build-whatsnew", "--year", "2025") == 0
-    assert "what's new items: 1 in 1 categories" in capsys.readouterr().out
+    assert "what's new items: 1 in 1 categories, 1 months, 0 insights" in capsys.readouterr().out
     assert store.read_json("public/data/whatsnew/2025.json")["items"][0]["id"] == "launch-a"
+    assert store.read_json("public/data/whatsnew/2025/index.json")["total"] == 1
+    assert store.exists("public/data/whatsnew/2025/items/launch-a.json")
     assert run(tmp_path, "build-whatsnew", "--year", "2026") == 1
 
 
@@ -163,7 +165,7 @@ def test_generate_whatsnew_then_build(tmp_path, monkeypatch, capsys):
     from reinvent.generate.bedrock import Usage
 
     store = LocalStore(tmp_path)
-    store.write_json("raw/whatsnew/2026.json", {"year": 2026, "from": "2026-11-01", "to": "2026-12-04", "items": [{
+    store.write_json("raw/whatsnew/2026.json", {"year": 2026, "from": "2026-11-01", "to": "2026-12-04", "fetchedAt": "x", "items": [{
         "id": "whats-new-v2#launch-a", "date": "2026-11-17", "postedAt": "2026-11-17T18:00:00Z",
         "title": "Introducing A", "url": "https://aws.amazon.com/a/",
         "bodyHtml": "<p>A is new. It helps.</p>", "products": [], "categories": [],

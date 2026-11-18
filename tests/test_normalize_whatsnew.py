@@ -52,6 +52,7 @@ def test_build_whatsnew_shapes_items_and_counts_categories():
         "categories": ["containers"],
         "products": ["amazon-eks"],
         "sessions": [],
+        "insight": False,
     }
     assert public["items"][1]["categories"] == ["containers", "compute"]
     assert public["items"][2]["categories"] == ["other"]
@@ -60,9 +61,10 @@ def test_build_whatsnew_shapes_items_and_counts_categories():
 
 def test_publish_whatsnew_writes_the_year_file(tmp_path):
     store = LocalStore(tmp_path)
-    public = publish_whatsnew(store, RAW)
-    assert store.read_json("public/data/whatsnew/2025.json") == public
-    assert len(public["items"]) == 3
+    counts = publish_whatsnew(store, RAW)
+    assert counts == {"items": 3, "categories": 3, "months": 1, "insights": 0}
+    assert store.read_json("public/data/whatsnew/2025.json") == build_whatsnew(RAW)
+    assert len(store.read_json("public/data/whatsnew/2025.json")["items"]) == 3
 
 
 def test_generated_korean_text_and_category_are_merged():
@@ -88,3 +90,126 @@ def test_generated_korean_text_and_category_are_merged():
     assert second["categories"] == ["compute"]
     assert third["title"] == {"ko": "Introducing C", "en": "Introducing C"}
     assert [category["id"] for category in public["categories"]] == ["analytics", "compute"]
+
+
+def insight_of(label):
+    one = {"headline": label, "benefit": "b", "lead": ["l"], "features": [], "regions": "", "pricing": "", "oneLine": "o", "takeaway": ["t"]}
+    return one
+
+
+def insight_record(entry, label, *, input_hash=None):
+    from reinvent.generate.insights import INSIGHT_VERSION, insight_hash
+
+    return {"inputHash": input_hash or insight_hash(entry), "promptVersion": INSIGHT_VERSION, "model": "m",
+            "at": "2026-11-18T00:00:00+00:00", "ko": insight_of(f"{label} ko"), "en": insight_of(f"{label} en")}
+
+
+def two_month_raw():
+    items = [
+        raw_item("dec-b", date="2025-12-02"),
+        raw_item("dec-a", date="2025-12-01", categories=("compute",)),
+        raw_item("nov-b", date="2025-11-20", categories=()),
+        raw_item("nov-a", date="2025-11-10"),
+    ]
+    items[0]["postedAt"] = "2025-12-02T18:00:00Z"
+    return {"year": 2025, "from": "2025-11-01", "to": "2025-12-05", "fetchedAt": "2026-11-18T03:00:00+00:00", "items": items}
+
+
+def seed(store, raw):
+    from reinvent.generate.insights import insight_key
+    by_id = {entry["id"].split("#")[-1]: entry for entry in raw["items"]}
+    store.write_json(insight_key(2025, "dec-b"), insight_record(by_id["dec-b"], "dec-b"))
+    store.write_json(insight_key(2025, "nov-a"), insight_record(by_id["nov-a"], "nov-a", input_hash="0000000000000000"))
+    store.write_json(insight_key(2025, "nov-b"), insight_record(by_id["nov-b"], "nov-b"))
+
+
+def test_publish_writes_index_months_and_details(tmp_path):
+    store = LocalStore(tmp_path)
+    raw = two_month_raw()
+    seed(store, raw)
+    counts = publish_whatsnew(store, raw)
+    assert counts == {"items": 4, "categories": 3, "months": 2, "insights": 2}
+
+    listing = store.read_json("public/data/whatsnew/2025.json")
+    assert [item["id"] for item in listing["items"]] == ["dec-b", "dec-a", "nov-b", "nov-a"]
+    assert [item["insight"] for item in listing["items"]] == [True, False, True, False]
+    assert list(listing["items"][0]) == ["id", "date", "url", "title", "summary", "categories", "products", "sessions", "insight"]
+
+    index = store.read_json("public/data/whatsnew/2025/index.json")
+    assert index["year"] == 2025
+    assert index["range"] == {"from": "2025-11-01", "to": "2025-12-05"}
+    assert index["updatedAt"] == "2026-11-18T03:00:00+00:00"
+    assert index["total"] == 4
+    assert index["categories"] == listing["categories"]
+    assert index["months"] == [{"id": "2025-12", "count": 2}, {"id": "2025-11", "count": 2}]
+    assert index["latest"] == listing["items"]
+
+
+def test_index_latest_holds_at_most_eight_items(tmp_path):
+    store = LocalStore(tmp_path)
+    raw = {**RAW, "items": [raw_item(f"launch-{n}") for n in range(10)]}
+    publish_whatsnew(store, raw)
+    index = store.read_json("public/data/whatsnew/2025/index.json")
+    assert [item["id"] for item in index["latest"]] == [f"launch-{n}" for n in range(8)]
+    assert index["total"] == 10
+
+
+def test_month_files_hold_only_that_month_newest_first(tmp_path):
+    store = LocalStore(tmp_path)
+    raw = two_month_raw()
+    # Raw order is not trusted inside a month: the later postedAt must come first.
+    raw["items"][1]["postedAt"] = "2025-12-02T19:00:00Z"
+    publish_whatsnew(store, raw)
+    december = store.read_json("public/data/whatsnew/2025/months/2025-12.json")
+    assert december["year"] == 2025 and december["month"] == "2025-12"
+    assert [item["id"] for item in december["items"]] == ["dec-a", "dec-b"]
+    november = store.read_json("public/data/whatsnew/2025/months/2025-11.json")
+    assert [item["id"] for item in november["items"]] == ["nov-b", "nov-a"]
+
+
+def test_detail_files_carry_the_insight_only_when_current(tmp_path):
+    store = LocalStore(tmp_path)
+    raw = two_month_raw()
+    seed(store, raw)
+    publish_whatsnew(store, raw)
+    with_insight = store.read_json("public/data/whatsnew/2025/items/dec-b.json")
+    assert list(with_insight) == ["id", "year", "date", "url", "title", "summary", "categories", "products", "insight", "sessions"]
+    assert with_insight["id"] == "dec-b" and with_insight["year"] == 2025 and with_insight["date"] == "2025-12-02"
+    assert with_insight["insight"] == {"ko": insight_of("dec-b ko"), "en": insight_of("dec-b en")}
+    assert with_insight["sessions"] == []
+    listing = {item["id"]: item for item in store.read_json("public/data/whatsnew/2025.json")["items"]}
+    assert with_insight["title"] == listing["dec-b"]["title"]
+    assert with_insight["summary"] == listing["dec-b"]["summary"]
+    assert store.read_json("public/data/whatsnew/2025/items/nov-a.json")["insight"] is None
+    assert store.read_json("public/data/whatsnew/2025/items/dec-a.json")["insight"] is None
+
+
+def test_republish_removes_files_of_gone_items_and_empty_months(tmp_path):
+    store = LocalStore(tmp_path)
+    raw = two_month_raw()
+    publish_whatsnew(store, raw)
+    store.write_json("public/data/whatsnew/2025/items/orphan.json", {"id": "orphan"})
+    store.write_json("public/data/whatsnew/2026.json", {"keep": True})
+    store.write_json("public/data/whatsnew/2025/notes.json", {})
+    smaller = {**raw, "items": [item for item in raw["items"] if not item["date"].startswith("2025-11")]}
+    publish_whatsnew(store, smaller)
+    assert not store.exists("public/data/whatsnew/2025/months/2025-11.json")
+    assert not store.exists("public/data/whatsnew/2025/items/nov-a.json")
+    assert not store.exists("public/data/whatsnew/2025/items/orphan.json")
+    assert not store.exists("public/data/whatsnew/2025/notes.json")
+    assert store.exists("public/data/whatsnew/2025/months/2025-12.json")
+    assert store.exists("public/data/whatsnew/2025/items/dec-a.json")
+    assert store.read_json("public/data/whatsnew/2026.json") == {"keep": True}
+
+
+def test_a_public_id_that_cannot_be_a_file_name_stops_before_writing(tmp_path):
+    import pytest
+
+    from reinvent.errors import ReinventError
+
+    store = LocalStore(tmp_path)
+    for bad in ("../escape", "Upper", "a/b", "", "x" * 161):
+        raw = {**RAW, "items": [raw_item("fine"), {**raw_item("fine"), "id": f"whats-new-v2#{bad}"}]}
+        with pytest.raises(ReinventError):
+            publish_whatsnew(store, raw)
+    assert store.list("public") == []

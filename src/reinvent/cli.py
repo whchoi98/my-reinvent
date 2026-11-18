@@ -222,8 +222,11 @@ def build_whats_new(store: LocalStore, args: argparse.Namespace) -> None:
     key = whatsnew_key(args.year)
     if not store.exists(key):
         raise ReinventError(f"{key} is missing: run collect-whatsnew --year {args.year} first")
-    public = publish_whatsnew(store, store.read_json(key))
-    print(f"what's new items: {len(public['items'])} in {len(public['categories'])} categories")
+    counts = publish_whatsnew(store, store.read_json(key))
+    print(
+        f"what's new items: {counts['items']} in {counts['categories']} categories, "
+        f"{counts['months']} months, {counts['insights']} insights"
+    )
 
 
 def collect_thumbs(store: LocalStore, args: argparse.Namespace) -> None:

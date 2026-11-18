@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import re
+
+from reinvent.errors import ReinventError
 from reinvent.store import LocalStore
 from reinvent.text import clean_text, lead
 
@@ -47,11 +50,17 @@ def category_label(slug: str) -> dict[str, str]:
     return {"ko": english, "en": english}
 
 
-def build_whatsnew(raw: dict, generated: dict[str, dict] | None = None) -> dict:
-    """The published What's New file: items by category, without session mapping yet."""
+PUBLIC_ID = re.compile(r"^[a-z0-9-]{1,160}$")
+LATEST = 8
+
+
+def build_whatsnew(raw: dict, generated: dict[str, dict] | None = None, insights: dict[str, dict] | None = None) -> dict:
+    """The full What's New list: items by category, without session mapping yet."""
+    from reinvent.generate.insights import current
     from reinvent.generate.whatsnew import item_hash, public_id
 
     generated = generated or {}
+    insights = insights or {}
     counts: dict[str, int] = {}
     items: list[dict] = []
     for entry in raw["items"]:
@@ -71,6 +80,7 @@ def build_whatsnew(raw: dict, generated: dict[str, dict] | None = None) -> dict:
             "categories": categories,
             "products": entry["products"],
             "sessions": [],
+            "insight": current(insights.get(public_id(entry)), entry) is not None,
         })
     categories = [
         {"id": slug, "label": category_label(slug), "count": counts[slug]}
@@ -84,9 +94,71 @@ def build_whatsnew(raw: dict, generated: dict[str, dict] | None = None) -> dict:
     }
 
 
+def build_whatsnew_files(raw: dict, generated: dict[str, dict] | None = None, insights: dict[str, dict] | None = None) -> dict[str, dict]:
+    """Every published What's New file of one year: public key -> content."""
+    from reinvent.generate.insights import current
+    from reinvent.generate.whatsnew import public_id
+
+    insights = insights or {}
+    year = raw["year"]
+    for entry in raw["items"]:
+        if not PUBLIC_ID.match(public_id(entry)):
+            raise ReinventError(f"what's new id {public_id(entry)!r} is not a safe file name (a-z, 0-9, '-', up to 160 characters)")
+
+    full = build_whatsnew(raw, generated, insights)
+    base = f"public/data/whatsnew/{year}"
+    files: dict[str, dict] = {f"{base}.json": full}
+
+    posted = {item["id"]: entry["postedAt"] for item, entry in zip(full["items"], raw["items"])}
+    by_month: dict[str, list[dict]] = {}
+    for item in full["items"]:
+        by_month.setdefault(item["date"][:7], []).append(item)
+    months = sorted(by_month, reverse=True)
+    for month in months:
+        newest_first = sorted(by_month[month], key=lambda item: posted[item["id"]], reverse=True)
+        files[f"{base}/months/{month}.json"] = {"year": year, "month": month, "items": newest_first}
+
+    files[f"{base}/index.json"] = {
+        "year": year,
+        "range": full["range"],
+        "updatedAt": raw["fetchedAt"],
+        "total": len(full["items"]),
+        "categories": full["categories"],
+        "months": [{"id": month, "count": len(by_month[month])} for month in months],
+        "latest": full["items"][:LATEST],
+    }
+
+    for item, entry in zip(full["items"], raw["items"]):
+        files[f"{base}/items/{item['id']}.json"] = {
+            "id": item["id"],
+            "year": year,
+            "date": item["date"],
+            "url": item["url"],
+            "title": item["title"],
+            "summary": item["summary"],
+            "categories": item["categories"],
+            "products": item["products"],
+            "insight": current(insights.get(item["id"]), entry),
+            "sessions": [],
+        }
+    return files
+
+
 def publish_whatsnew(store: LocalStore, raw: dict) -> dict:
+    from reinvent.generate.insights import load_insights
     from reinvent.generate.whatsnew import load_generated
 
-    public = build_whatsnew(raw, load_generated(store, raw["year"]))
-    store.write_json(f"public/data/whatsnew/{raw['year']}.json", public)
-    return public
+    year = raw["year"]
+    files = build_whatsnew_files(raw, load_generated(store, year), load_insights(store, year))
+    for key, content in files.items():
+        store.write_json(key, content)
+    for key in store.list(f"public/data/whatsnew/{year}"):
+        if key not in files:
+            store.delete(key)
+    full = files[f"public/data/whatsnew/{year}.json"]
+    return {
+        "items": len(full["items"]),
+        "categories": len(full["categories"]),
+        "months": sum(1 for key in files if "/months/" in key),
+        "insights": sum(1 for item in full["items"] if item["insight"]),
+    }
