@@ -20,7 +20,7 @@ export function ThemeToggle({ lang }: { lang: Lang }) {
   }
 
   return (
-    <button type="button" className="theme" aria-label={t.themeSwitch} onClick={toggle}>
+    <button type="button" className="theme" onClick={toggle}>
       <svg className="icon-moon" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
         <path d="M13.5 9.6A5.8 5.8 0 0 1 6.4 2.5a5.8 5.8 0 1 0 7.1 7.1Z" />
       </svg>

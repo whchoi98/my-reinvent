@@ -135,7 +135,7 @@ function RelatedSessions({ session, index, lang, year, label, t }: Omit<Props, "
           ].filter(Boolean);
           return (
             <li key={item.key}>
-              <Link href={sessionHref(lang, year, item.key)}>{item.title}</Link>
+              <Link prefetch={false} href={sessionHref(lang, year, item.key)}>{item.title}</Link>
               {facts.length > 0 && <small className="mono">{facts.join(" · ")}</small>}
             </li>
           );

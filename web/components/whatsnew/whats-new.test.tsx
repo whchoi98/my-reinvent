@@ -68,8 +68,8 @@ describe("NewsBody", () => {
     const html = body(many);
     expect(html.match(/class="witem"/g)).toHaveLength(PAGE);
     expect(html).toContain("2026년 11월 1일부터 100건 · 100건 표시");
-    expect(html).toContain('<time class="mono" dateTime="2026-11-17">11.17 (화)</time> <span class="mono">50</span>');
-    expect(html).toContain('<time class="mono" dateTime="2026-11-16">11.16 (월)</time> <span class="mono">50</span>');
+    expect(html).toContain('<time class="mono" dateTime="2026-11-17">11.17 (화)</time><small>50건</small>');
+    expect(html).toContain('<time class="mono" dateTime="2026-11-16">11.16 (월)</time><small>50건</small>');
     expect(html).toContain("20개 더 보기");
   });
 
@@ -84,8 +84,8 @@ describe("NewsBody", () => {
     const items = [news("a", "2026-11-17", ["analytics"]), news("b", "2026-11-17", ["compute", "analytics"]), news("c", "2026-11-16", ["compute"])];
     const all = body(items, { group: "category" });
     expect(all.match(/class="witem"/g)).toHaveLength(4);
-    expect(all).toContain('<h2>분석 <span class="mono">2</span></h2>');
-    expect(all).toContain('<h2>컴퓨팅 <span class="mono">2</span></h2>');
+    expect(all).toContain('<h2>분석<small>2건</small></h2>');
+    expect(all).toContain('<h2>컴퓨팅<small>2건</small></h2>');
     expect(all).toContain('<button type="button" class="chip" aria-pressed="true">전체</button>');
     const one = body(items, { group: "category", category: "compute" });
     expect(one.match(/class="witem"/g)).toHaveLength(2);

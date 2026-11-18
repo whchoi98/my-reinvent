@@ -35,7 +35,6 @@ export const ko = {
   srcCatalog: "re:Invent 세션 카탈로그", srcYoutube: "AWS Events YouTube 채널", srcNews: "AWS What's New",
   title: "re:Invent 세션 안내",
   mainNav: "주 메뉴",
-  themeSwitch: "화면 테마 바꾸기",
   loading: "불러오는 중",
   failed: "데이터를 불러오지 못했습니다",
   retry: "다시 시도",
@@ -99,6 +98,7 @@ export const ko = {
   watchFillLabel: "목록에 추천 영상 더하기",
   // What's New
   newsLead: (from: string, count: number) => `${from}부터 ${count}건`,
+  newsGroupCount: (n: number) => `${n}건`,
   newsShown: (shown: number) => `${shown}건 표시`,
   groupLabel: "묶는 기준", groupDate: "날짜별", groupCategory: "분류별",
   newsSearch: "공지 검색", newsSearchPh: "공지 제목, 서비스 이름",

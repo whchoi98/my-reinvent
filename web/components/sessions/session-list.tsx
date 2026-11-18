@@ -45,7 +45,10 @@ export function SessionList({ lang, year }: { lang: Lang; year: Year }) {
   // Replace steps are left alone: they are this list's own writes, and Next.js repeats each one a little later.
   const known = useRef<string | null>(null);
   useEffect(() => {
+    const path = window.location.pathname;
     const sync = () => {
+      // Another page's step (the router may still be on its way out) is not this list's business.
+      if (window.location.pathname !== path) return;
       if (window.location.search === known.current) return;
       known.current = window.location.search;
       setFilters(parseFilters(window.location.search));
@@ -92,6 +95,8 @@ export function SessionList({ lang, year }: { lang: Lang; year: Year }) {
   // Sixty rows at a time; any change of what is shown starts again at sixty.
   const scope = JSON.stringify([filters.q, filters.facets, filters.newOnly, filters.pinnedOnly, sort]);
   const [paging, setPaging] = useState({ scope, limit: PAGE_SIZE });
+  // A new scope starts again at one page, also when it returns to a scope seen before.
+  if (paging.scope !== scope) setPaging({ scope, limit: PAGE_SIZE });
   const limit = paging.scope === scope ? paging.limit : PAGE_SIZE;
   const visible = results.slice(0, limit);
   const rest = results.length - visible.length;

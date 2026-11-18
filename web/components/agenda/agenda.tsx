@@ -199,7 +199,7 @@ function Day({ day, lang, year, label, t }: { day: AgendaDay; lang: Lang; year: 
             <div className="aitem">
               <time dateTime={`${slot.date}T${slot.start}`}>{`${slot.start} – ${slot.end}`}</time>
               <div>
-                <h3><Link href={sessionHref(lang, year, session.key)}>{session.title}</Link></h3>
+                <h3><Link prefetch={false} href={sessionHref(lang, year, session.key)}>{session.title}</Link></h3>
                 <p className="tagline">
                   <span className={pinned ? "badge mine" : "badge"}>{pinned ? t.badgeMine : t.badgePick}</span>
                   {session.code && <span className="mono">{session.code}</span>}
@@ -225,5 +225,5 @@ function saveFile(blob: Blob, name: string): void {
   document.body.append(link);
   link.click();
   link.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 0);
+  setTimeout(() => URL.revokeObjectURL(url), 10_000);
 }

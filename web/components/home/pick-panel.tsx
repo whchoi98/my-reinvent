@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useMemo } from "react";
+import { useEffect, useMemo } from "react";
 
 import { PrefsForm } from "@/components/prefs-form";
 import { SessionRow } from "@/components/session-row";
@@ -18,6 +18,10 @@ import { usePrefs } from "@/lib/use-stored";
 export function PickPanel({ index, lang, year, label }: { index: IndexFile; lang: Lang; year: Year; label: Labels }) {
   const t = text(lang);
   const [prefs] = usePrefs();
+  // The list screen links to "#pick"; the section is not there yet when the browser first tries to scroll.
+  useEffect(() => {
+    if (window.location.hash === "#pick") document.getElementById("pick")?.scrollIntoView({ block: "start" });
+  }, []);
   const ranked = useMemo(() => rank(index.sessions, prefs), [index.sessions, prefs]);
   return (
     <section className="section" id="pick" aria-labelledby="pick-h">

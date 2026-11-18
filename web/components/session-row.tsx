@@ -48,7 +48,7 @@ export function SessionRow({ session, lang, year, label, t, why, day, showOneLin
       <div className="srow-main">
         <div>
           <h3>
-            <Link href={sessionHref(lang, year, session.key)}>{session.title}</Link>
+            <Link prefetch={false} href={sessionHref(lang, year, session.key)}>{session.title}</Link>
             {session.newLaunch && <span className="new">{t.newLaunch}</span>}
           </h3>
           {showOneLine && session.oneLine && <p className="one">{session.oneLine}</p>}

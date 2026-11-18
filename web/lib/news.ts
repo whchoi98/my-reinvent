@@ -1,3 +1,4 @@
+import { encodeText } from "./encode";
 import type { Lang } from "./site";
 import type { NewsItem, WhatsNewFile } from "./types";
 
@@ -53,7 +54,7 @@ export function parseNewsQuery(search: string): NewsQuery {
 export function toNewsSearch(query: NewsQuery): string {
   const parts: string[] = [];
   const q = cut(query.q.trim());
-  if (q) parts.push(`q=${encodeURIComponent(q)}`);
+  if (q) parts.push(`q=${encodeText(q)}`);
   if (CATEGORY_ID.test(query.category)) parts.push(`category=${query.category}`);
   if (query.group === "category") parts.push("group=category");
   return parts.length ? `?${parts.join("&")}` : "";

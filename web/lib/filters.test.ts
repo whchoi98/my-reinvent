@@ -24,6 +24,15 @@ describe("filters", () => {
     expect(parseFilters("?sort=nonsense&view=x&topic=").sort).toBeNull();
   });
 
+  it("drops duplicate values inside one facet", () => {
+    expect(parseFilters("?topic=a,a,b,a").facets.topic).toEqual(["a", "b"]);
+    expect(parseFilters("?topic=a,a").facets.topic).toEqual(["a"]);
+  });
+
+  it("does not throw on a lone surrogate in the words", () => {
+    expect(toSearch({ ...emptyFilters(), q: "ab\uD83D" })).toBe("?q=ab");
+  });
+
   it("keeps the query string under the budget", () => {
     const filters = emptyFilters();
     filters.facets.service = Array.from({ length: 200 }, (_, index) => `amazon-service-with-a-long-name-${index}`);

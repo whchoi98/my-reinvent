@@ -14,9 +14,10 @@ export function Markdown({ source, onSeek }: { source: string; onSeek?: (sec: nu
             const seek = SEEK.exec(href ?? "");
             if (seek) {
               const sec = Number(seek[1]);
-              return <button type="button" className="seek" data-seek={sec} onClick={() => onSeek?.(sec)}>{children}</button>;
+              if (!onSeek) return <span>{children}</span>;
+              return <button type="button" className="seek" data-seek={sec} onClick={() => onSeek(sec)}>{children}</button>;
             }
-            if (href && /^https?:\/\//.test(href)) {
+            if (href && /^(https?:)?\/\//.test(href)) {
               return <a href={href} target="_blank" rel="noopener noreferrer">{children}</a>;
             }
             return <a href={href}>{children}</a>;

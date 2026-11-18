@@ -1,5 +1,7 @@
 "use client";
 
+import { useEffect, useRef } from "react";
+
 import { clock } from "@/lib/format";
 import type { Text } from "@/lib/text";
 import type { SessionDetail } from "@/lib/types";
@@ -18,6 +20,12 @@ function posterOf(thumb: string | null | undefined): string | null {
  */
 export function VideoBox({ video, title, playAt, playKey, onPlay, t }: Props) {
   const poster = posterOf(video.thumb);
+  const frame = useRef<HTMLIFrameElement>(null);
+  // The play button is gone once the frame appears; give its focus to the frame once per press.
+  useEffect(() => {
+    if (playAt !== null && document.activeElement === document.body) frame.current?.focus();
+    // Only a new press moves focus, not a re-render.
+  }, [playKey]);
   return (
     <div className="video" id="video">
       {playAt === null ? (
@@ -30,8 +38,7 @@ export function VideoBox({ video, title, playAt, playKey, onPlay, t }: Props) {
       ) : (
         <iframe
           key={playKey}
-          // The play button is gone once the frame appears; give its focus to the frame.
-          ref={(frame) => { if (frame && document.activeElement === document.body) frame.focus(); }}
+          ref={frame}
           title={title}
           src={`https://www.youtube-nocookie.com/embed/${encodeURIComponent(video.id)}?autoplay=1&start=${playAt}`}
           allow="autoplay; encrypted-media; picture-in-picture; fullscreen"

@@ -36,7 +36,6 @@ export const en: Text = {
   srcCatalog: "re:Invent session catalog", srcYoutube: "AWS Events on YouTube", srcNews: "AWS What's New",
   title: "re:Invent Session Guide",
   mainNav: "Main",
-  themeSwitch: "Switch theme",
   loading: "Loading",
   failed: "Could not load the data",
   retry: "Try again",
@@ -75,7 +74,7 @@ export const en: Text = {
   abstractOnly: "The summary is not ready yet. This is the abstract.",
   detailLater2025: "The full write-up follows once the video captions are processed.",
   detailLater2026: "The full write-up follows after the event, when the video is published.",
-  aiNoteAbstract: "The Korean summary was written by AI from the session abstract. Check the abstract for exact details.",
+  aiNoteAbstract: "The summary was written by AI from the session abstract. Check the abstract for exact details.",
   noSchedule: "No schedule yet.",
   // Agenda
   agendaTitle: "My agenda",
@@ -101,6 +100,7 @@ export const en: Text = {
   watchFillLabel: "Add recommended videos",
   // What's New
   newsLead: (from: string, count: number) => `${count} announcements since ${from}`,
+  newsGroupCount: (n: number) => String(n),
   newsShown: (shown: number) => `${shown} shown`,
   groupLabel: "Group by", groupDate: "By date", groupCategory: "By category",
   newsSearch: "Search announcements", newsSearchPh: "Title or service name",

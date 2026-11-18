@@ -1,3 +1,4 @@
+import { encodeText } from "./encode";
 import { matchesWords, words } from "./search";
 import type { IndexSession, Slot } from "./types";
 
@@ -35,7 +36,7 @@ export function parseFilters(search: string): Filters {
   const filters = emptyFilters();
   filters.q = cut(params.get("q") ?? "");
   for (const facet of FACETS) {
-    filters.facets[facet] = (params.get(facet) ?? "").split(",").filter(Boolean).slice(0, MAX_VALUES);
+    filters.facets[facet] = [...new Set((params.get(facet) ?? "").split(",").filter(Boolean))].slice(0, MAX_VALUES);
   }
   filters.newOnly = params.get("new") === "1";
   filters.pinnedOnly = params.get("pinned") === "1";
@@ -54,10 +55,10 @@ export function toSearch(filters: Filters): string {
   if (filters.view === "table") tail.push("view=table");
   const head: string[] = [];
   const q = cut(filters.q.trim());
-  if (q) head.push(`q=${encodeURIComponent(q)}`);
+  if (q) head.push(`q=${encodeText(q)}`);
   const length = (parts: string[]) => parts.reduce((sum, part) => sum + part.length + 1, 0);
   for (const facet of FACETS) {
-    const values = filters.facets[facet].slice(0, MAX_VALUES).map(encodeURIComponent);
+    const values = filters.facets[facet].slice(0, MAX_VALUES).map(encodeText);
     while (values.length && length([...head, `${facet}=${values.join(",")}`, ...tail]) > QUERY_BUDGET) values.pop();
     if (values.length) head.push(`${facet}=${values.join(",")}`);
   }

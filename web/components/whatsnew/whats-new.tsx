@@ -104,7 +104,7 @@ export function NewsBody({ file, query, onChange, lang, year }: { file: WhatsNew
       </div>
       <input className="input" type="search" aria-label={t.newsSearch} placeholder={t.newsSearchPh} maxLength={100}
         value={query.q} onChange={(event) => { const q = event.target.value; onChange((current) => ({ ...current, q })); }} />
-      <div className="chips" role="group" aria-label={t.categoryLabel}>
+      <div className="chips wchips" role="group" aria-label={t.categoryLabel}>
         <button type="button" className="chip" aria-pressed={category === ""} onClick={() => setCategory("")}>{t.allCategories}</button>
         {file.categories.map((item) => (
           <button key={item.id} type="button" className="chip" aria-pressed={category === item.id}
@@ -118,7 +118,7 @@ export function NewsBody({ file, query, onChange, lang, year }: { file: WhatsNew
         <section key={group.id} className="wgroup">
           <h2>
             {query.group === "date" ? <time className="mono" dateTime={group.id}>{shortDate(group.id, lang)}</time> : names.get(group.id)}
-            {" "}<span className="mono">{group.size}</span>
+            <small>{t.newsGroupCount(group.size)}</small>
           </h2>
           <ul className="panel wlist">
             {group.items.map((item) => (
@@ -160,7 +160,7 @@ export function NewsEntry({ item, by, names, titles, lang, year, t }: EntryProps
           {sessions.map((session, position) => (
             <span key={session.key}>
               {position > 0 && ", "}
-              <Link href={sessionHref(lang, year, session.key)}>{titles?.get(session.key)}</Link>
+              <Link prefetch={false} href={sessionHref(lang, year, session.key)}>{titles?.get(session.key)}</Link>
             </span>
           ))}
         </p>

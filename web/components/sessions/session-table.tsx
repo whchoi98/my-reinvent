@@ -31,7 +31,7 @@ export function SessionTable({ sessions, lang, year, label, t, day }: Props) {
               <tr key={session.key}>
                 <td className="mono">{session.code ?? ""}</td>
                 <td>
-                  <Link href={sessionHref(lang, year, session.key)}>{session.title}</Link>
+                  <Link prefetch={false} href={sessionHref(lang, year, session.key)}>{session.title}</Link>
                   {session.newLaunch && <span className="new">{t.newLaunch}</span>}
                 </td>
                 <td>{session.level !== null && <LevelTicks level={session.level} t={t} />}</td>
