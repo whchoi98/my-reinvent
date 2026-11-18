@@ -79,13 +79,23 @@ def test_index_entry_for_a_catalog_session():
     }
 
 
-def test_index_entry_for_a_video_session_uses_the_korean_title_when_present():
-    entry = index_entry(video_session(), "ko")
-    assert entry["title"] == "그래비톤"
-    assert entry["titleOriginal"] == "Graviton"
-    assert entry["video"] == {"id": "vidCMP30700", "durationSec": 2649}
-    assert entry["times"] == [] and entry["speakers"] == []
+def test_index_entry_keeps_the_original_title_in_every_language():
+    korean = index_entry(video_session(), "ko")
+    assert korean["title"] == "Graviton"
+    assert korean["titleOriginal"] == "Graviton"
+    assert korean["video"] == {"id": "vidCMP30700", "durationSec": 2649}
+    assert korean["times"] == [] and korean["speakers"] == []
     assert index_entry(video_session(), "en")["title"] == "Graviton"
+
+
+def test_abstract_text_may_be_korean_but_the_title_never_is():
+    session = video_session()
+    session.abstract = {"en": "The abstract. More.", "ko": "초록입니다. 더 있습니다."}
+    assert index_entry(session, "ko")["oneLine"] == "초록입니다."
+    assert index_entry(session, "en")["oneLine"] == "The abstract."
+    detail = session_detail(session, has_transcript=False)
+    assert detail["abstract"] == {"ko": "초록입니다. 더 있습니다.", "en": "The abstract. More."}
+    assert detail["title"] == {"ko": "Graviton", "en": "Graviton"}
 
 
 def test_facets_list_used_values_with_names_in_the_language():
@@ -112,7 +122,7 @@ def test_session_detail_shape():
         "key": "2025-CMP307",
         "year": 2025,
         "code": "CMP307",
-        "title": {"ko": "그래비톤", "en": "Graviton"},
+        "title": {"ko": "Graviton", "en": "Graviton"},
         "abstract": {"ko": "The abstract.", "en": "The abstract."},
         "type": "breakout-session",
         "level": 300,

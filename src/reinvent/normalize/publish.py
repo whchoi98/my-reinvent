@@ -25,6 +25,11 @@ def pick(texts: dict[str, str | None], lang: str) -> str:
     return texts.get(lang) or texts.get("en") or ""
 
 
+def original_title(session: Session) -> str:
+    """Session titles are never translated: every language shows the original."""
+    return session.title.get("en") or ""
+
+
 def _time(slot: SessionTime) -> dict:
     return {"date": slot.date, "start": slot.start, "end": slot.end, "venue": slot.venue, "room": slot.room}
 
@@ -33,8 +38,8 @@ def index_entry(session: Session, lang: str) -> dict:
     return {
         "key": session.key,
         "code": session.code,
-        "title": pick(session.title, lang),
-        "titleOriginal": session.title.get("en") or "",
+        "title": original_title(session),
+        "titleOriginal": original_title(session),
         "oneLine": lead(pick(session.abstract, lang)),
         "type": session.type,
         "level": session.level,
@@ -83,7 +88,7 @@ def session_detail(session: Session, has_transcript: bool) -> dict:
         "key": session.key,
         "year": session.year,
         "code": session.code,
-        "title": {lang: pick(session.title, lang) for lang in LANGS},
+        "title": {lang: original_title(session) for lang in LANGS},
         "abstract": {lang: pick(session.abstract, lang) for lang in LANGS},
         "type": session.type,
         "level": session.level,
