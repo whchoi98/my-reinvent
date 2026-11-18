@@ -70,6 +70,8 @@ case "$MODE" in
     ;;
   apply)
     require_cluster
+    # A first install has no namespace yet; the Secret below needs it.
+    kubectl create namespace reinvent --dry-run=client -o yaml | kubectl apply -f -
     # The hash secret goes straight from Terraform into a Secret; it is never echoed or rendered.
     read_output chat chat_hash_secret \
       | kubectl -n reinvent create secret generic web-chat --from-file=hashSecret=/dev/stdin --dry-run=client -o yaml \

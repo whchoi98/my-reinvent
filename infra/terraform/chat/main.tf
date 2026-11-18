@@ -81,6 +81,14 @@ resource "aws_iam_role_policy" "web" {
         Action   = "s3:GetObject"
         Resource = "arn:${local.partition}:s3:::${local.content_bucket}/public/*"
       },
+      {
+        # Without ListBucket, S3 answers 403 for a key that does not exist, and a missing session reads as a denied one.
+        Sid       = "ListPublicContent"
+        Effect    = "Allow"
+        Action    = "s3:ListBucket"
+        Resource  = "arn:${local.partition}:s3:::${local.content_bucket}"
+        Condition = { StringLike = { "s3:prefix" = "public/*" } }
+      },
     ]
   })
 }
