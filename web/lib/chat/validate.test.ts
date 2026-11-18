@@ -157,3 +157,11 @@ describe("clientIp (original)", () => {
     expect(clientIp("")).toBe("unknown");
   });
 });
+
+describe("clientIp, IPv4-mapped addresses", () => {
+  it("treats ::ffff:1.2.3.4 as the IPv4 address", () => {
+    expect(clientIp("::ffff:1.2.3.4, 10.0.0.1")).toBe("1.2.3.4");
+    expect(clientIp("::FFFF:1.2.3.4")).toBe("1.2.3.4");
+    expect(clientIp("::ffff:102:304, 10.0.0.1")).toBe("1.2.3.4");
+  });
+});

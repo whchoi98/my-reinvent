@@ -113,6 +113,40 @@ describe("handleChat", () => {
     expect(await d.store.cachedAnswer(answerKey("en", "What is Bedrock?"))).toBeNull();
   });
 
+  it("does not cache an answer that was produced while a tool failed", async () => {
+    const { deps: d } = deps();
+    let n = 0;
+    d.model = {
+      turn: async ({ onText }) => {
+        if (n++ === 0) return { stop: "tool_use", content: [], toolCalls: [{ id: "a", name: "get_session", input: { key: "bad" } }], inputTokens: 1, outputTokens: 1 };
+        onText("Sorry, I could not look that up.");
+        return { stop: "end_turn", content: [], toolCalls: [], inputTokens: 1, outputTokens: 1 };
+      },
+    };
+    const { events } = await read(await handleChat(body(), null, d));
+    expect(events.at(-1)).toEqual({ type: "done", cached: false });
+    expect(await d.store.cachedAnswer(answerKey("en", "What is Bedrock?"))).toBeNull();
+  });
+
+  it("caches only the final turn's text", async () => {
+    const { deps: d } = deps();
+    let n = 0;
+    d.model = {
+      turn: async ({ onText }) => {
+        if (n++ === 0) {
+          onText("Let me search.");
+          return { stop: "tool_use", content: [], toolCalls: [{ id: "a", name: "aws_knowledge", input: { query: "bedrock" } }], inputTokens: 1, outputTokens: 1 };
+        }
+        onText("The answer.");
+        return { stop: "end_turn", content: [], toolCalls: [], inputTokens: 1, outputTokens: 1 };
+      },
+    };
+    d.knowledge = async () => "docs text";
+    const { events } = await read(await handleChat(body(), null, d));
+    expect(events.map((e) => e.type)).toEqual(["text", "status", "reset", "text", "done"]);
+    expect(await d.store.cachedAnswer(answerKey("en", "What is Bedrock?"))).toBe("The answer.");
+  });
+
   it("records the spend", async () => {
     const { deps: d } = deps();
     await read(await handleChat(body(), null, d));

@@ -68,7 +68,20 @@ export function clientIp(forwardedFor: string | null): string {
     .map((part) => part.trim())
     .filter(Boolean);
   if (parts.length === 0) return "unknown";
-  return ipv6Prefix(parts.length === 1 ? parts[0] : parts[parts.length - 2]);
+  return ipv6Prefix(unmapIpv4(parts.length === 1 ? parts[0] : parts[parts.length - 2]));
+}
+
+/** An IPv4-mapped IPv6 address (::ffff:1.2.3.4 or ::ffff:102:304) is that IPv4 address. */
+function unmapIpv4(address: string): string {
+  const dotted = /^::ffff:(\d{1,3}(?:\.\d{1,3}){3})$/i.exec(address);
+  if (dotted) return dotted[1];
+  const hex = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/i.exec(address);
+  if (hex) {
+    const high = parseInt(hex[1], 16);
+    const low = parseInt(hex[2], 16);
+    return `${high >> 8}.${high & 255}.${low >> 8}.${low & 255}`;
+  }
+  return address;
 }
 
 /** IPv6 addresses collapse to their /64 prefix (first four groups) so rotating inside one prefix does not help. */

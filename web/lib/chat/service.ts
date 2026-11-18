@@ -3,7 +3,7 @@ import { S3Client } from "@aws-sdk/client-s3";
 import { DynamoDBDocumentClient } from "@aws-sdk/lib-dynamodb";
 
 import { runAgent, type ChatModel } from "./agent";
-import { bedrockModel } from "./bedrock";
+import { bedrockModel, chatModelFromEnv } from "./bedrock";
 import { cachedContent, folderReader, s3Reader, type ContentSource } from "./content";
 import { DynamoStore, MemoryStore, answerKey, microUsd, visitorId } from "./store";
 import { mcpKnowledge, runTool, type KnowledgeSearch } from "./tools";
@@ -113,7 +113,7 @@ export async function handleChat(
       const result = await runAgent({
         model: deps.model,
         request,
-        today: day,
+        now,
         runTool: (name, input) => runTool(name, input, { content: deps.content, knowledge: deps.knowledge, lang: request.lang }),
         emit,
         signal,
@@ -124,7 +124,7 @@ export async function handleChat(
       });
       await record();
       if (signal?.aborted || closed) return;
-      if (cacheable && result.answer.trim() !== "") {
+      if (cacheable && result.clean && result.answer.trim() !== "") {
         await lenient("cache write", () => deps.store.rememberAnswer(key, result.answer, limits.cacheTtlSec));
       }
       emit({ type: "done", cached: false });
@@ -164,9 +164,13 @@ export function productionDeps(): ChatDeps {
       : async () => {
           throw new Error("no content source is configured");
         };
+  if (process.env.NODE_ENV === "production") {
+    if (!table) console.error("chat: CHAT_TABLE is not set; limits and cached answers are kept per process");
+    if (!process.env.CHAT_HASH_SECRET) console.error("chat: CHAT_HASH_SECRET is not set; visitor hashes are unkeyed");
+  }
   cached = {
     store,
-    model: bedrockModel(region, process.env.CHAT_MODEL || undefined),
+    model: bedrockModel(region, chatModelFromEnv(process.env.CHAT_MODEL)),
     content: cachedContent(read),
     knowledge: mcpKnowledge(),
     now: () => new Date(),

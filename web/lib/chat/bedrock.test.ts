@@ -1,0 +1,69 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import { CHAT_MODEL, bedrockModel, chatModelFromEnv } from "./bedrock";
+
+function fakeClient(message: object, texts: string[] = []) {
+  const stream = vi.fn((_params: Record<string, unknown>, _options?: { signal?: AbortSignal }) => {
+    let handler: (text: string) => void = () => undefined;
+    return {
+      on: (_event: string, fn: (text: string) => void) => { handler = fn; },
+      finalMessage: async () => { texts.forEach(handler); return message; },
+    };
+  });
+  return { stream, client: { messages: { stream } } as never };
+}
+
+const base = { content: [], stop_reason: "end_turn", usage: { input_tokens: 12, output_tokens: 3 } };
+const args = { system: "sys", messages: [{ role: "user", content: "hi" }], tools: [{ name: "get_session", description: "d", input_schema: {} }] as never };
+
+afterEach(() => vi.restoreAllMocks());
+
+describe("bedrockModel", () => {
+  it("sends the fixed request parameters with tools allowed", async () => {
+    const { stream, client } = fakeClient(base);
+    await bedrockModel("ap-northeast-2", undefined, client).turn({ ...args, allowTools: true, onText: () => undefined });
+    const params = stream.mock.calls[0][0];
+    expect(params).toMatchObject({ model: CHAT_MODEL, max_tokens: 1500, system: "sys", thinking: { type: "disabled" }, output_config: { effort: "low" } });
+    expect(params.tools).toEqual(args.tools);
+    expect(params).not.toHaveProperty("tool_choice");
+  });
+
+  it("keeps the tools and sets tool_choice none when tools are not allowed", async () => {
+    const { stream, client } = fakeClient(base);
+    await bedrockModel("r", undefined, client).turn({ ...args, allowTools: false, onText: () => undefined });
+    expect(stream.mock.calls[0][0]).toMatchObject({ tools: args.tools, tool_choice: { type: "none" } });
+  });
+
+  it("passes the abort signal to the SDK call", async () => {
+    const { stream, client } = fakeClient(base);
+    const signal = new AbortController().signal;
+    await bedrockModel("r", undefined, client).turn({ ...args, allowTools: true, onText: () => undefined, signal });
+    expect(stream.mock.calls[0][1]?.signal).toBe(signal);
+  });
+
+  it("maps the stop reasons, usage, tool calls and streamed text", async () => {
+    const onText = vi.fn();
+    const blocks = [{ type: "text", text: "a" }, { type: "tool_use", id: "t1", name: "get_session", input: { key: "k" } }];
+    const tool = await bedrockModel("r", undefined, fakeClient({ ...base, content: blocks, stop_reason: "tool_use" }, ["a", "b"]).client).turn({ ...args, allowTools: true, onText });
+    expect(tool).toEqual({
+      stop: "tool_use", content: blocks, toolCalls: [{ id: "t1", name: "get_session", input: { key: "k" } }],
+      inputTokens: 12, outputTokens: 3, stopReason: "tool_use",
+    });
+    expect(onText.mock.calls).toEqual([["a"], ["b"]]);
+    const end = await bedrockModel("r", undefined, fakeClient(base).client).turn({ ...args, allowTools: true, onText });
+    expect(end.stop).toBe("end_turn");
+    const other = await bedrockModel("r", undefined, fakeClient({ ...base, stop_reason: "max_tokens" }).client).turn({ ...args, allowTools: true, onText });
+    expect(other).toMatchObject({ stop: "other", stopReason: "max_tokens" });
+  });
+});
+
+describe("chatModelFromEnv", () => {
+  it("uses the default, accepts a Haiku 5.5 id and ignores anything else with one log line", () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    expect(chatModelFromEnv(undefined)).toBe(CHAT_MODEL);
+    expect(chatModelFromEnv("apac.anthropic.claude-haiku-5-5")).toBe("apac.anthropic.claude-haiku-5-5");
+    expect(log).not.toHaveBeenCalled();
+    expect(chatModelFromEnv("global.anthropic.claude-opus-5")).toBe(CHAT_MODEL);
+    expect(log).toHaveBeenCalledTimes(1);
+  });
+});
