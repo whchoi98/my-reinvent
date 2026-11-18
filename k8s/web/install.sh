@@ -26,8 +26,12 @@ case "$MODE" in
     render
     ;;
   diff)
-    # kubectl diff exits with 1 when it finds differences.
-    render | kubectl diff -f - || true
+    # kubectl diff exits with 1 when it finds differences; anything above 1 is a real error.
+    status=0
+    render | kubectl diff -f - || status=$?
+    if [ "$status" -gt 1 ]; then
+      exit "$status"
+    fi
     ;;
   apply)
     render | kubectl apply -f -
