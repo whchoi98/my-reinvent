@@ -15,8 +15,8 @@ from reinvent.collectors.youtube import collect_videos
 from reinvent.errors import ReinventError
 from reinvent.generate.abstracts import generate_abstracts
 from reinvent.generate.bedrock import BedrockJson
-from reinvent.normalize.model import Normalized
 from reinvent.normalize.catalog import normalize_catalog
+from reinvent.normalize.model import Normalized
 from reinvent.normalize.publish import publish_sessions
 from reinvent.normalize.whatsnew import publish_whatsnew
 from reinvent.normalize.youtube import normalize_videos
@@ -105,6 +105,9 @@ def report(result) -> None:
         f"written: {result.written}  skipped: {result.skipped}  failed: {len(result.failed)}  "
         f"tokens in: {result.usage.input_tokens}  out: {result.usage.output_tokens}"
     )
+    if result.failed:
+        shown = ", ".join(result.failed[:20]) + (" ..." if len(result.failed) > 20 else "")
+        print(f"failed keys: {shown}")
     if result.failed and not result.written:
         raise ReinventError(f"nothing was written; first failures: {', '.join(result.failed[:5])}")
 

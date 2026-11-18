@@ -61,3 +61,38 @@ def test_a_failed_call_counts_as_one_attempt():
     result, saved = runner(["a"], call)
     assert saved == {"a": {"v": "a"}}
     assert result.failed == []
+
+
+def test_concurrent_batches_keep_the_good_ones_when_one_batch_fails():
+    import threading
+
+    lock = threading.Lock()
+    returned = []
+
+    def call(batch):
+        if "c" in batch:
+            raise GenerateError("throttled")
+        with lock:
+            returned.append(len(batch))
+        return {item: {"v": item} for item in batch}, Usage(10, 5)
+
+    saved = {}
+    result = run_batches(
+        list("abcdefg"), key=lambda item: item, call=call, validate=lambda item, answer: [],
+        save=lambda item, answer: saved.__setitem__(item, answer),
+        batch_size=2, concurrency=4, log=lambda line: None,
+    )
+    assert sorted(saved) == ["a", "b", "e", "f", "g"]
+    assert sorted(result.failed) == ["c", "d"]
+    assert result.written == 5
+    assert (result.usage.input_tokens, result.usage.output_tokens) == (10 * len(returned), 5 * len(returned))
+
+
+def test_tokens_of_a_thrown_away_answer_are_counted():
+    def call(batch):
+        raise GenerateError("cut off", Usage(7, 3))
+
+    result, saved = runner(["a"], call)
+    assert saved == {}
+    assert result.failed == ["a"]
+    assert (result.usage.input_tokens, result.usage.output_tokens) == (14, 6)

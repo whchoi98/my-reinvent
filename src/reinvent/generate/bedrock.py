@@ -26,15 +26,15 @@ class JsonModel(Protocol):
 class BedrockJson:
     """Sonnet on Bedrock, answering with JSON that follows a schema."""
 
-    def __init__(self, model: str, region: str) -> None:
-        from anthropic import AnthropicBedrock  # imported here so the tests need no AWS setup
-
+    def __init__(self, model: str, region: str, client=None) -> None:
         self.model = model
-        self._client = AnthropicBedrock(aws_region=region)
+        if client is None:
+            from anthropic import AnthropicBedrock  # imported here so the tests need no AWS setup
+
+            client = AnthropicBedrock(aws_region=region)
+        self._client = client
 
     def complete(self, prompt: str, schema: dict, max_tokens: int) -> tuple[dict, Usage]:
-        import anthropic
-
         try:
             response = self._client.messages.create(
                 model=self.model,
@@ -42,13 +42,13 @@ class BedrockJson:
                 messages=[{"role": "user", "content": prompt}],
                 output_config={"format": {"type": "json_schema", "schema": schema}},
             )
-        except anthropic.APIError as error:
+        except Exception as error:
             raise GenerateError(f"model call failed: {type(error).__name__}: {error}") from None
         usage = Usage(response.usage.input_tokens, response.usage.output_tokens)
         if response.stop_reason != "end_turn":
-            raise GenerateError(f"the model stopped with {response.stop_reason}")
+            raise GenerateError(f"the model stopped with {response.stop_reason}", usage)
         text = next((block.text for block in response.content if block.type == "text"), "")
         try:
             return json.loads(text), usage
         except json.JSONDecodeError as error:
-            raise GenerateError(f"the model answer is not JSON: {error}") from None
+            raise GenerateError(f"the model answer is not JSON: {error}", usage) from None

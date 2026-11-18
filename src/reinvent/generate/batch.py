@@ -37,11 +37,13 @@ def run_batches(
         usage = Usage()
         written = 0
         left = batch
-        for _ in range(ATTEMPTS):
+        for attempt in range(ATTEMPTS):
             try:
                 answers, spent = call(left)
             except GenerateError as error:
                 log(f"batch of {len(left)} failed: {error}")
+                if error.usage is not None:
+                    usage.add(error.usage)
                 continue
             usage.add(spent)
             again: list[T] = []
@@ -55,6 +57,8 @@ def run_batches(
             left = again
             if not left:
                 break
+            if attempt + 1 < ATTEMPTS:
+                log(f"retrying {len(left)} of {len(batch)} items")
         return written, [key(item) for item in left], usage
 
     batches = [items[start:start + batch_size] for start in range(0, len(items), batch_size)]
