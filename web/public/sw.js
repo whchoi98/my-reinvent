@@ -7,14 +7,15 @@ const PAGES = `ri-pages-${VERSION}`;
 const ASSETS = `ri-assets-${VERSION}`;
 const DATA = `ri-data-${VERSION}`;
 const IMAGES = `ri-img-${VERSION}`;
-const KEEP = [PAGES, ASSETS, DATA, IMAGES];
+const SHELL = `ri-shell-${VERSION}`; // the offline notice alone; never trimmed
+const KEEP = [SHELL, PAGES, ASSETS, DATA, IMAGES];
 const OFFLINE = "/offline.html";
-const LIMITS = { [PAGES]: 300, [ASSETS]: 300, [DATA]: 400, [IMAGES]: 200 };
+const LIMITS = { [PAGES]: 300, [ASSETS]: 600, [DATA]: 400, [IMAGES]: 200 };
 const PAGE_WAIT_MS = 4000; // on a stalled connection a stored page is shown after this long
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
-    caches.open(PAGES).then((cache) => cache.add(OFFLINE)).catch(() => undefined).then(() => self.skipWaiting()),
+    caches.open(SHELL).then((cache) => cache.add(OFFLINE)).catch(() => undefined).then(() => self.skipWaiting()),
   );
 });
 
@@ -39,7 +40,11 @@ async function keep(name, key, response) {
     await cache.put(key, response);
     const keys = await cache.keys();
     const extra = keys.length - LIMITS[name];
-    if (extra > 0) await Promise.all(keys.slice(0, extra).map((old) => cache.delete(old)));
+    if (extra > 0) {
+      // Oldest first, but never the main screens and list files: offline use depends on them.
+      const loose = keys.filter((request) => warmable(request.url) === null);
+      await Promise.all(loose.slice(0, extra).map((old) => cache.delete(old)));
+    }
   } catch {
     // No room or no access: the answer was still delivered.
   }
@@ -65,19 +70,20 @@ async function page(event) {
     }
     return response;
   });
+  network.catch(() => undefined); // handled below; this only keeps the console quiet
   const copy = await lookup(PAGES, key);
   if (copy) {
     // A stored copy exists: do not let a connection that is up but stalled keep the visitor waiting.
     const slow = new Promise((resolve) => setTimeout(() => resolve(null), PAGE_WAIT_MS));
     const first = await Promise.race([network.catch(() => null), slow]);
-    if (first) return first;
+    if (first && first.status < 500) return first; // a server error is no better than no answer
     event.waitUntil(network.catch(() => undefined));
     return copy;
   }
   try {
     return await network;
   } catch (error) {
-    const offline = await lookup(PAGES, OFFLINE);
+    const offline = await lookup(SHELL, OFFLINE);
     if (offline) return offline;
     throw error;
   }
