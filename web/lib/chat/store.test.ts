@@ -2,7 +2,9 @@ import { createHash } from "node:crypto";
 
 import { describe, expect, it } from "vitest";
 
-import { DynamoStore, MemoryStore, answerKey, microUsd, visitorId } from "./store";
+import { DynamoStore, MemoryStore, answerKey as rawKey, daysKey, microUsd, visitorId } from "./store";
+
+const answerKey = (lang: "ko" | "en", question: string) => rawKey(lang, question, "2026-11-18|2026-11-17");
 
 describe("visitorId", () => {
   it("changes with the day and does not contain the address", () => {
@@ -41,6 +43,19 @@ describe("answerKey", () => {
   it("differs by language and by question", () => {
     expect(answerKey("ko", "hello")).not.toBe(answerKey("en", "hello"));
     expect(answerKey("en", "hello")).not.toBe(answerKey("en", "hello there"));
+  });
+});
+
+describe("answerKey and the day", () => {
+  it("changes with the day in either time zone and stays equal within one day", () => {
+    const base = daysKey(new Date("2026-11-18T10:00:00Z"));
+    expect(base).toBe("2026-11-18|2026-11-18");
+    expect(daysKey(new Date("2026-11-18T12:00:00Z"))).toBe(base);
+    expect(daysKey(new Date("2026-11-18T16:00:00Z"))).toBe("2026-11-19|2026-11-18"); // Seoul is already the next day
+    expect(daysKey(new Date("2026-11-19T09:00:00Z"))).toBe("2026-11-19|2026-11-19");
+    expect(rawKey("en", "q", daysKey(new Date("2026-11-18T10:00:00Z")))).toBe(rawKey("en", "q", daysKey(new Date("2026-11-18T12:00:00Z"))));
+    expect(rawKey("en", "q", base)).not.toBe(rawKey("en", "q", daysKey(new Date("2026-11-18T16:00:00Z"))));
+    expect(rawKey("en", "q", base)).not.toBe(rawKey("en", "q", daysKey(new Date("2026-11-19T09:00:00Z"))));
   });
 });
 

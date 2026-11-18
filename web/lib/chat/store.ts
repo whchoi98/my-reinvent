@@ -20,10 +20,16 @@ export function visitorId(ip: string, day: string, secret: string): string {
   return digest.slice(0, 32);
 }
 
-/** Cache key for a question: case, spacing and trailing punctuation do not matter. */
-export function answerKey(lang: Lang, question: string): string {
+/** The date in Seoul and the date in Las Vegas, the two calendars the answers are written against. */
+export function daysKey(now: Date): string {
+  const day = (zone: string) => new Intl.DateTimeFormat("en-CA", { timeZone: zone, year: "numeric", month: "2-digit", day: "2-digit" }).format(now);
+  return `${day("Asia/Seoul")}|${day("America/Los_Angeles")}`;
+}
+
+/** Cache key for a question: case, spacing and trailing punctuation do not matter. `days` ties an answer to the day it was written. */
+export function answerKey(lang: Lang, question: string, days: string): string {
   const normal = question.toLowerCase().trim().replace(/\s+/g, " ").replace(/[?!.。？！\s]+$/u, "");
-  return sha256(`${lang}|${normal}`).slice(0, 40);
+  return sha256(`${lang}|${days}|${normal}`).slice(0, 40);
 }
 
 export function microUsd(inputTokens: number, outputTokens: number): number {

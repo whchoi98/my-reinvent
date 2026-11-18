@@ -1,10 +1,18 @@
 import { describe, expect, it } from "vitest";
 
-import { MAX_ASSISTANT_CHARS, MAX_BODY_BYTES, MAX_USER_CHARS, clientIp, parseChatRequest } from "./validate";
+import { MAX_ASSISTANT_CHARS, MAX_BODY_BYTES, MAX_USER_CHARS, clientIp, isBlankText, parseChatRequest } from "./validate";
 
 const body = (value: unknown): string => JSON.stringify(value);
 const user = (content: string) => ({ role: "user", content });
 const assistant = (content: string) => ({ role: "assistant", content });
+
+describe("isBlankText", () => {
+  it("is true for whitespace and zero-width characters only", () => {
+    expect(isBlankText(" \u200b\u200c\u200d\ufeff\n")).toBe(true);
+    expect(isBlankText("")).toBe(true);
+    expect(isBlankText("a\u200b")).toBe(false);
+  });
+});
 
 describe("parseChatRequest", () => {
   it("accepts a normal request", () => {

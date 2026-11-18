@@ -5,7 +5,7 @@ import { DynamoDBDocumentClient } from "@aws-sdk/lib-dynamodb";
 import { runAgent, type ChatModel } from "./agent";
 import { bedrockModel, chatModelFromEnv } from "./bedrock";
 import { cachedContent, folderReader, s3Reader, type ContentSource } from "./content";
-import { DynamoStore, MemoryStore, answerKey, microUsd, visitorId } from "./store";
+import { DynamoStore, MemoryStore, answerKey, daysKey, microUsd, visitorId } from "./store";
 import { mcpKnowledge, runTool, type KnowledgeSearch } from "./tools";
 import type { ChatErrorCode, ChatEvent, ChatStore } from "./types";
 import { clientIp, parseChatRequest } from "./validate";
@@ -36,6 +36,21 @@ export function limitsFromEnv(env: Record<string, string | undefined> = process.
     dailyUsd: positive(env.CHAT_DAILY_BUDGET_USD, LIMITS.dailyUsd),
     cacheTtlSec: positive(env.CHAT_CACHE_TTL_SEC, LIMITS.cacheTtlSec),
   };
+}
+
+/** Today's spend as this process knows it, so the budget still holds when the store cannot be read. */
+let localSpend = { day: "", micro: 0 };
+
+function addLocalSpend(day: string, micro: number): void {
+  if (localSpend.day !== day) localSpend = { day, micro: 0 };
+  localSpend.micro += micro;
+}
+
+const localSpendOn = (day: string): number => (localSpend.day === day ? localSpend.micro : 0);
+
+/** For tests: forgets the process-wide tally. */
+export function resetLocalSpend(): void {
+  localSpend = { day: "", micro: 0 };
 }
 
 /** Logs the kind of failure with the error's name and message. Never the question, the answer or an address. */
@@ -71,13 +86,17 @@ export async function handleChat(
 
   const count = await lenient("rate limit", () => deps.store.countRequest(visitor, window, limits.windowSec * 2));
   if (count !== undefined && count > limits.perWindow) return { status: 429, code: "rate" };
-  const spent = await lenient("budget", () => deps.store.spentToday(day));
-  if (spent !== undefined && spent >= limits.dailyUsd * 1_000_000) return { status: 503, code: "budget" };
 
   // Only a first question without preferences is cached: a visitor controls the history they send.
   const cacheable = request.messages.length === 1 && request.prefs === undefined;
-  const key = cacheable ? answerKey(request.lang, request.messages[0].content) : "";
+  const key = cacheable ? answerKey(request.lang, request.messages[0].content, daysKey(now)) : "";
   const hit = cacheable ? await lenient("cache read", () => deps.store.cachedAnswer(key)) : undefined;
+
+  // A cache hit costs nothing, so it is answered even when the budget is used up.
+  if (!hit) {
+    const spent = (await lenient("budget", () => deps.store.spentToday(day))) ?? localSpendOn(day);
+    if (spent >= limits.dailyUsd * 1_000_000) return { status: 503, code: "budget" };
+  }
 
   const encoder = new TextEncoder();
   let closed = false;
@@ -108,7 +127,14 @@ export async function handleChat(
     }
     let inputTokens = 0;
     let outputTokens = 0;
-    const record = () => lenient("spend", () => deps.store.addSpend(day, microUsd(inputTokens, outputTokens)));
+    const record = async () => {
+      const micro = microUsd(inputTokens, outputTokens);
+      inputTokens = 0;
+      outputTokens = 0;
+      if (micro === 0) return;
+      addLocalSpend(day, micro);
+      await lenient("spend", () => deps.store.addSpend(day, micro));
+    };
     try {
       const result = await runAgent({
         model: deps.model,

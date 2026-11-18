@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 
 import { MAX_TOOL_CALLS, runAgent, systemPrompt, type ChatModel, type ModelTurn } from "./agent";
+import { TOOLS } from "./tools";
 import type { ChatEvent, ChatRequest } from "./types";
 
 type Script = { text?: string; turn: Partial<ModelTurn> };
@@ -139,6 +140,71 @@ describe("runAgent", () => {
     const runTool = vi.fn(async () => "r");
     await runAgent({ model, request, now: NOW, runTool, emit: () => undefined, signal: controller.signal });
     expect(runTool).not.toHaveBeenCalled();
+  });
+});
+
+describe("runAgent usage of an interrupted turn", () => {
+  const throwing = (steps: [number, number][], error: unknown = new Error("cut off")): ChatModel => ({
+    turn: async ({ onUsage }) => {
+      steps.forEach(([i, o]) => onUsage?.(i, o));
+      throw error;
+    },
+  });
+  const go = (model: ChatModel, extra: Partial<Parameters<typeof runAgent>[0]> = {}) => {
+    const onUsage = vi.fn();
+    const events: ChatEvent[] = [];
+    const promise = runAgent({ model, request, now: NOW, runTool: async () => "r", emit: (e) => events.push(e), onUsage, ...extra });
+    const total = () => onUsage.mock.calls.reduce((t, [i, o]) => [t[0] + i, t[1] + o], [0, 0]);
+    return { promise, onUsage, events, total };
+  };
+
+  it("passes on the growth of the usage a turn reports while it runs", async () => {
+    const r = go(throwing([[4000, 0], [4000, 120]]));
+    await expect(r.promise).rejects.toThrow("cut off");
+    expect(r.total()).toEqual([4000, 120]);
+  });
+
+  it("counts an estimate of the input when a turn throws before reporting anything", async () => {
+    const r = go(throwing([]));
+    await expect(r.promise).rejects.toThrow();
+    const [input, output] = r.total();
+    expect(output).toBe(0);
+    const expected = Math.ceil(JSON.stringify({ system: systemPrompt("ko", NOW), messages: [{ role: "user", content: "hello" }], tools: TOOLS }).length / 3);
+    expect(input).toBe(expected);
+  });
+
+  it("counts a turn that reports while streaming and then ends normally once", async () => {
+    const model: ChatModel = {
+      turn: async ({ onUsage }) => {
+        onUsage?.(300, 0);
+        onUsage?.(300, 40);
+        return { stop: "end_turn", content: [], toolCalls: [], inputTokens: 300, outputTokens: 40 };
+      },
+    };
+    const r = go(model);
+    expect(await r.promise).toMatchObject({ inputTokens: 300, outputTokens: 40 });
+    expect(r.total()).toEqual([300, 40]);
+  });
+
+  it("counts the reported usage on abort and emits no error", async () => {
+    const controller = new AbortController();
+    const model: ChatModel = {
+      turn: async ({ onUsage }) => {
+        onUsage?.(900, 20);
+        controller.abort();
+        throw new Error("aborted");
+      },
+    };
+    const r = go(model, { signal: controller.signal });
+    expect(await r.promise).toMatchObject({ inputTokens: 900, outputTokens: 20 });
+    expect(r.total()).toEqual([900, 20]);
+    expect(r.events.some((e) => e.type === "error")).toBe(false);
+  });
+
+  it("counts a turn that returns without having reported", async () => {
+    const r = go(fakeModel([{ turn: { inputTokens: 7, outputTokens: 3 } }]).model);
+    await r.promise;
+    expect(r.total()).toEqual([7, 3]);
   });
 });
 

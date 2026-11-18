@@ -1,11 +1,12 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { ChatModel, ModelTurn } from "./agent";
-import { LIMITS, handleChat, limitsFromEnv, productionDeps, type ChatDeps } from "./service";
-import { MemoryStore, answerKey } from "./store";
+import { LIMITS, handleChat, limitsFromEnv, productionDeps, resetLocalSpend, type ChatDeps } from "./service";
+import { MemoryStore, answerKey as rawKey, daysKey } from "./store";
 import type { ChatEvent, ChatStore } from "./types";
 
 const NOW = new Date("2026-11-18T10:00:00Z");
+const answerKey = (lang: "ko" | "en", question: string) => rawKey(lang, question, daysKey(NOW));
 const body = (messages: { role: string; content: string }[] = [{ role: "user", content: "What is Bedrock?" }], extra: object = {}) =>
   JSON.stringify({ lang: "en", messages, ...extra });
 
@@ -39,7 +40,10 @@ async function read(result: Awaited<ReturnType<typeof handleChat>>): Promise<{ t
   return { text, events };
 }
 
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  vi.restoreAllMocks();
+  resetLocalSpend();
+});
 
 describe("handleChat", () => {
   it("rejects a bad body with 400", async () => {
@@ -69,6 +73,51 @@ describe("handleChat", () => {
     await d.store.addSpend("2026-11-18", LIMITS.dailyUsd * 1_000_000);
     expect(await handleChat(body(), null, d)).toEqual({ status: 503, code: "budget" });
     expect(model.turn).not.toHaveBeenCalled();
+  });
+
+  it("serves a cached answer even when the day's budget is spent", async () => {
+    const { deps: d, model } = deps();
+    await d.store.addSpend("2026-11-18", LIMITS.dailyUsd * 1_000_000);
+    await d.store.rememberAnswer(answerKey("en", "What is Bedrock?"), "Cached text", 100);
+    const { events } = await read(await handleChat(body(), null, d));
+    expect(events).toEqual([{ type: "text", text: "Cached text" }, { type: "done", cached: true }]);
+    expect(model.turn).not.toHaveBeenCalled();
+  });
+
+  it("does not serve yesterday's cached answer", async () => {
+    const { deps: d, model } = deps();
+    await d.store.rememberAnswer(rawKey("en", "What is Bedrock?", daysKey(new Date("2026-11-17T10:00:00Z"))), "Old text", 100);
+    const { events } = await read(await handleChat(body(), null, d));
+    expect(events[1]).toEqual({ type: "done", cached: false });
+    expect(model.turn).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the budget with a local tally when the store cannot be read", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const broken = (): never => { throw new Error("dynamo down"); };
+    const store: ChatStore = { countRequest: async () => 1, spentToday: broken, addSpend: broken, cachedAnswer: async () => null, rememberAnswer: async () => undefined };
+    // 100 million input tokens cost 10 USD
+    const { deps: d } = deps({ store }, [{ inputTokens: 100_000_000, outputTokens: 0 }]);
+    expect((await read(await handleChat(body(), null, d))).events.at(-1)).toEqual({ type: "done", cached: false });
+    expect(await handleChat(body(), null, d)).toEqual({ status: 503, code: "budget" });
+    // the next day starts again
+    const tomorrow = { ...d, now: () => new Date("2026-11-19T10:00:00Z") };
+    expect((await handleChat(body(), null, tomorrow)).status).toBe(200);
+  });
+
+  it("counts the tokens a model reported before it threw", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const { deps: d } = deps();
+    d.model = {
+      turn: async ({ onUsage }) => {
+        onUsage?.(4000, 0);
+        onUsage?.(4000, 120);
+        throw new Error("cut off");
+      },
+    };
+    const { events } = await read(await handleChat(body(), null, d));
+    expect(events.at(-1)).toEqual({ type: "error", code: "failed" });
+    expect(await d.store.spentToday("2026-11-18")).toBe(4000 * 0.1 + 120 * 0.5);
   });
 
   it("serves a cached answer without calling the model", async () => {
@@ -166,7 +215,8 @@ describe("handleChat", () => {
     };
     const { events } = await read(await handleChat(body(), null, d));
     expect(events.at(-1)).toEqual({ type: "error", code: "failed" });
-    expect(await d.store.spentToday("2026-11-18")).toBe(100); // only the first turn reported usage
+    // the first turn reported 500 in and 100 out, the failed second turn counts as an estimate of its input
+    expect(await d.store.spentToday("2026-11-18")).toBeGreaterThan(100 + 500 * 0.1);
     expect(await d.store.cachedAnswer(answerKey("en", "What is Bedrock?"))).toBeNull();
     const logged = log.mock.calls.flat().join(" ");
     expect(logged).toContain("boom");

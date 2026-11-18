@@ -19,7 +19,7 @@ type Client = Pick<AnthropicBedrock, "messages">;
 export function bedrockModel(region: string, model: string = CHAT_MODEL, client?: Client): ChatModel {
   let made: Client | undefined = client;
   return {
-    async turn({ system, messages, tools, allowTools, onText, signal }) {
+    async turn({ system, messages, tools, allowTools, onText, onUsage, signal }) {
       made ??= new AnthropicBedrock({ awsRegion: region, maxRetries: 1, timeout: 60_000 });
       const stream = made.messages.stream(
         {
@@ -35,7 +35,25 @@ export function bedrockModel(region: string, model: string = CHAT_MODEL, client?
         { signal },
       );
       stream.on("text", (text: string) => onText(text));
-      const message = await stream.finalMessage();
+      // Usage is reported while the stream runs, so a call that is cut off is still counted.
+      let inputSeen = 0;
+      stream.on("streamEvent", (event) => {
+        if (event.type === "message_start") {
+          inputSeen = event.message.usage.input_tokens;
+          onUsage?.(inputSeen, event.message.usage.output_tokens);
+        } else if (event.type === "message_delta") {
+          inputSeen = event.usage.input_tokens ?? inputSeen;
+          onUsage?.(inputSeen, event.usage.output_tokens);
+        }
+      });
+      let message;
+      try {
+        message = await stream.finalMessage();
+      } catch (error) {
+        const usage = stream.currentMessage?.usage;
+        if (usage) onUsage?.(usage.input_tokens, usage.output_tokens);
+        throw error;
+      }
       const toolCalls = message.content.flatMap((block) =>
         block.type === "tool_use" ? [{ id: block.id, name: block.name, input: block.input }] : [],
       );

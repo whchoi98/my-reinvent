@@ -26,6 +26,8 @@ export interface ChatModel {
     tools: ToolDefinition[];
     allowTools: boolean;
     onText: (text: string) => void;
+    /** Receives this turn's token totals so far each time they are known, so a turn that ends early is still counted. */
+    onUsage?: (inputTokens: number, outputTokens: number) => void;
     signal?: AbortSignal;
   }): Promise<ModelTurn>;
 }
@@ -104,7 +106,7 @@ export async function runAgent(args: {
   emit: (event: ChatEvent) => void;
   /** Stops the loop between turns and before tools run. */
   signal?: AbortSignal;
-  /** Called after every turn with that turn's token counts, so a caller keeps the spend when a later turn throws. */
+  /** Called with the growth in token counts as soon as it is known, also for a turn that ends early, so a caller keeps the spend. */
   onUsage?: (inputTokens: number, outputTokens: number) => void;
 }): Promise<{ answer: string; inputTokens: number; outputTokens: number; clean: boolean }> {
   const { model, request, now, emit, signal } = args;
@@ -122,21 +124,40 @@ export async function runAgent(args: {
   };
   const result = () => ({ answer: turnText, inputTokens, outputTokens, clean });
 
+  // Totals reported so far for the running turn; only growth is passed on, so nothing is counted twice.
+  let reportedIn = 0;
+  let reportedOut = 0;
+  let reportedAny = false;
+  const report = (input: number, output: number) => {
+    reportedAny = true;
+    const growIn = Math.max(0, input - reportedIn);
+    const growOut = Math.max(0, output - reportedOut);
+    reportedIn += growIn;
+    reportedOut += growOut;
+    if (growIn === 0 && growOut === 0) return;
+    inputTokens += growIn;
+    outputTokens += growOut;
+    args.onUsage?.(growIn, growOut);
+  };
+
   for (let turnNumber = 0; turnNumber < MAX_TURNS; turnNumber++) {
     if (signal?.aborted) break;
     turnText = "";
+    reportedIn = 0;
+    reportedOut = 0;
+    reportedAny = false;
     const allowTools = toolCalls < MAX_TOOL_CALLS;
     if (!allowTools) clean = false;
     let turn: ModelTurn;
     try {
-      turn = await model.turn({ system, messages, tools: TOOLS, allowTools, onText, signal });
+      turn = await model.turn({ system, messages, tools: TOOLS, allowTools, onText, onUsage: report, signal });
     } catch (error) {
+      // The call was paid for even though it failed: count an over-estimate of its input if nothing was reported.
+      if (!reportedAny) report(estimateInputTokens(system, messages), 0);
       if (signal?.aborted) break; // the visitor went away; this is not a failure
       throw error;
     }
-    inputTokens += turn.inputTokens;
-    outputTokens += turn.outputTokens;
-    args.onUsage?.(turn.inputTokens, turn.outputTokens);
+    report(turn.inputTokens, turn.outputTokens);
 
     if (turn.stop === "end_turn") return result();
     if (turn.stop !== "tool_use" || turn.toolCalls.length === 0) throw new Error(`the model stopped with ${turn.stopReason ?? turn.stop}`);
@@ -170,6 +191,11 @@ export async function runAgent(args: {
   }
   if (signal?.aborted) return result();
   throw new Error("the model used up its turns");
+}
+
+/** A deliberate over-estimate of a request's input tokens: the JSON length divided by 3, rounded up. */
+export function estimateInputTokens(system: string, messages: unknown[]): number {
+  return Math.ceil(JSON.stringify({ system, messages, tools: TOOLS }).length / 3);
 }
 
 /** A tool result that is a JSON object with a top-level "error". */

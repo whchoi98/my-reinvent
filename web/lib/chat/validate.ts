@@ -11,6 +11,9 @@ export const MAX_ASSISTANT_CHARS = 1500;
 
 const INVISIBLE = /[\s\u200b\u200c\u200d\ufeff]/gu;
 
+/** True when the text has nothing left once whitespace and zero-width characters are removed. */
+export const isBlankText = (text: string): boolean => text.replace(INVISIBLE, "").length === 0;
+
 /** Prefs that are missing, malformed or empty after filtering count as not set. */
 function readPrefs(value: unknown): Prefs | undefined {
   if (value === undefined || value === null || typeof value !== "object" || Array.isArray(value)) return undefined;
@@ -43,7 +46,7 @@ export function parseChatRequest(raw: string): ChatRequest | null {
     const { role, content } = item as Record<string, unknown>;
     if ((role !== "user" && role !== "assistant") || typeof content !== "string") return null;
     const trimmed = content.trim();
-    if (trimmed.replace(INVISIBLE, "").length === 0) return null;
+    if (isBlankText(trimmed)) return null;
     const limit = role === "user" ? MAX_USER_CHARS : MAX_ASSISTANT_CHARS;
     messages.push({ role, content: Array.from(trimmed).slice(0, limit).join("") });
   }

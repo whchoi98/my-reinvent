@@ -6,7 +6,8 @@ function fakeClient(message: object, texts: string[] = []) {
   const stream = vi.fn((_params: Record<string, unknown>, _options?: { signal?: AbortSignal }) => {
     let handler: (text: string) => void = () => undefined;
     return {
-      on: (_event: string, fn: (text: string) => void) => { handler = fn; },
+      on: (event: string, fn: (text: string) => void) => { if (event === "text") handler = fn; },
+      currentMessage: undefined,
       finalMessage: async () => { texts.forEach(handler); return message; },
     };
   });
@@ -65,5 +66,36 @@ describe("chatModelFromEnv", () => {
     expect(log).not.toHaveBeenCalled();
     expect(chatModelFromEnv("global.anthropic.claude-opus-5")).toBe(CHAT_MODEL);
     expect(log).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("bedrockModel usage reporting", () => {
+  function eventClient(events: object[], outcome: "ok" | "throw", current?: object) {
+    const handlers: Record<string, (...a: never[]) => void> = {};
+    const stream = {
+      on: (event: string, fn: (...a: never[]) => void) => { handlers[event] = fn; },
+      get currentMessage() { return current; },
+      finalMessage: async () => {
+        events.forEach((e) => handlers.streamEvent?.(e as never, {} as never));
+        if (outcome === "throw") throw new Error("aborted");
+        return base;
+      },
+    };
+    return { messages: { stream: () => stream } } as never;
+  }
+  const start = { type: "message_start", message: { usage: { input_tokens: 4000, output_tokens: 1 } } };
+  const delta = (out: number, input: number | null = null) => ({ type: "message_delta", delta: {}, usage: { input_tokens: input, output_tokens: out } });
+
+  it("reports the input at message_start and the output on each message_delta", async () => {
+    const onUsage = vi.fn();
+    await bedrockModel("r", undefined, eventClient([start, delta(50), delta(120)], "ok")).turn({ ...args, allowTools: true, onText: () => undefined, onUsage });
+    expect(onUsage.mock.calls).toEqual([[4000, 1], [4000, 50], [4000, 120]]);
+  });
+
+  it("reports the current message usage when the call throws", async () => {
+    const onUsage = vi.fn();
+    const client = eventClient([start], "throw", { usage: { input_tokens: 4000, output_tokens: 77 } });
+    await expect(bedrockModel("r", undefined, client).turn({ ...args, allowTools: true, onText: () => undefined, onUsage })).rejects.toThrow("aborted");
+    expect(onUsage.mock.calls.at(-1)).toEqual([4000, 77]);
   });
 });
