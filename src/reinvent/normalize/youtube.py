@@ -1,14 +1,14 @@
 from __future__ import annotations
 
 import re
-from collections import defaultdict
 
-from reinvent.normalize.model import Normalized, Session, Video
-from reinvent.slug import slugify
+from reinvent.normalize.model import LabelBook, Normalized, Session, Video
 
 _PREFIX = re.compile(r"^\s*AWS re:Invent\s+\S*\s*[-–—:|]\s*", re.IGNORECASE)
 _CODE = re.compile(r"\s*[(\-–|]?\s*\b([A-Z]{3,4}\d{3,4}(?:-[A-Z0-9]+)?)\)?\s*$")
-_BOILERPLATE = re.compile(r"^\s*(Learn more|More AWS events|Subscribe|ABOUT AWS)", re.IGNORECASE)
+_BOILERPLATE = re.compile(
+    r"^\s*(Learn more(?: about AWS events)?\s*:|More AWS events\s*:|Subscribe\s*:|ABOUT AWS\s*:)", re.IGNORECASE
+)
 
 _TYPE_BY_PLAYLIST = (
     ("Innovation Talks", "Innovation talk"),
@@ -114,13 +114,7 @@ def topics_for(playlists: list[str], code: str | None) -> list[str]:
 
 def normalize_videos(raw: dict, year: int) -> Normalized:
     """One session per video. A code that appears twice stays with the earliest video."""
-    labels: dict[str, dict[str, str]] = defaultdict(dict)
-
-    def slug(dimension: str, value: str) -> str:
-        key = slugify(value)
-        labels[dimension].setdefault(key, value)
-        return key
-
+    labels = LabelBook()
     sessions: list[Session] = []
     used: set[str] = set()
     for video in sorted(raw["videos"], key=lambda entry: (entry["publishedAt"], entry["id"])):
@@ -136,9 +130,9 @@ def normalize_videos(raw: dict, year: int) -> Normalized:
             title={"en": title, "ko": None},
             abstract={"en": abstract_from_description(video["description"]), "ko": None},
             source_abstract="youtube-description",
-            type=slug("type", session_type(video["title"], video["playlists"])),
+            type=labels.slug("type", session_type(video["title"], video["playlists"])),
             level=level_from_code(code),
-            topics=[slug("topic", name) for name in topics_for(video["playlists"], code)],
+            topics=[labels.slug("topic", name) for name in topics_for(video["playlists"], code)],
             video=Video(
                 id=video["id"],
                 url=video["url"],
@@ -147,4 +141,4 @@ def normalize_videos(raw: dict, year: int) -> Normalized:
             ),
         ))
     sessions.sort(key=lambda session: session.key)
-    return Normalized(year=year, sessions=sessions, labels={name: dict(values) for name, values in labels.items()})
+    return Normalized(year=year, sessions=sessions, labels=labels.as_dict())

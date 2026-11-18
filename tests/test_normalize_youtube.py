@@ -41,6 +41,11 @@ def test_split_title(raw, title, code):
         ("One paragraph.\n\nMore AWS events: https://go.aws/x", "One paragraph."),
         ("Only an abstract.", "Only an abstract."),
         ("", ""),
+        ("Learn more about how Graviton cuts cost in this session.\nWe show demos.\n\nLearn more:\nlinks",
+         "Learn more about how Graviton cuts cost in this session. We show demos."),
+        ("Subscribe to updates in the console.\n\nSubscribe:\nMore AWS videos: http://x",
+         "Subscribe to updates in the console."),
+        ("One paragraph.\n\nLearn More:\nlinks", "One paragraph."),
     ],
 )
 def test_abstract_from_description(description, expected):

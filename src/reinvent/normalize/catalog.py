@@ -3,8 +3,7 @@ from __future__ import annotations
 import re
 from collections import defaultdict
 
-from reinvent.normalize.model import Normalized, Session, SessionTime, Speaker
-from reinvent.slug import slugify
+from reinvent.normalize.model import LabelBook, Normalized, Session, SessionTime, Speaker
 from reinvent.text import clean_text
 
 _REPEAT = re.compile(r"-(R\d*|D\d+)$")
@@ -41,13 +40,7 @@ def _level(item: dict) -> int | None:
 
 def normalize_catalog(items: list[dict], year: int) -> Normalized:
     """Group repeats under their base code and map catalog attributes to the session model."""
-    labels: dict[str, dict[str, str]] = defaultdict(dict)
-
-    def slug(dimension: str, value: str) -> str:
-        key = slugify(value)
-        labels[dimension].setdefault(key, value)
-        return key
-
+    labels = LabelBook()
     groups: dict[str, list[dict]] = defaultdict(list)
     for item in items:
         groups[base_code(item["code"])].append(item)
@@ -63,7 +56,7 @@ def normalize_catalog(items: list[dict], year: int) -> Normalized:
             title={"en": clean_text(first.get("title")), "ko": None},
             abstract={"en": clean_text(first.get("abstract")), "ko": None},
             source_abstract="catalog",
-            type=slug("type", first["type"]) if first.get("type") else None,
+            type=labels.slug("type", first["type"]) if first.get("type") else None,
             level=_level(first),
         )
         for member in members:
@@ -72,7 +65,7 @@ def normalize_catalog(items: list[dict], year: int) -> Normalized:
                 for value in _values(member, attribute_id):
                     if value.upper().startswith("DNU"):
                         continue
-                    key = slug(dimension, value)
+                    key = labels.slug(dimension, value)
                     if key not in target:
                         target.append(key)
             if _values(member, "Newlaunchsessions") or "New launch" in _values(member, "SessionAppendices"):
@@ -85,7 +78,7 @@ def normalize_catalog(items: list[dict], year: int) -> Normalized:
                     date=slot["date"],
                     start=slot["startTime"],
                     end=slot["endTime"],
-                    venue=slug("venue", venue_name) if venue_name else None,
+                    venue=labels.slug("venue", venue_name) if venue_name else None,
                     room=room,
                 ))
             if "Yes" not in _values(member, "HideSpeakers"):
@@ -100,4 +93,4 @@ def normalize_catalog(items: list[dict], year: int) -> Normalized:
         session.times.sort(key=lambda slot: (slot.date, slot.start))
         sessions.append(session)
 
-    return Normalized(year=year, sessions=sessions, labels={name: dict(values) for name, values in labels.items()})
+    return Normalized(year=year, sessions=sessions, labels=labels.as_dict())

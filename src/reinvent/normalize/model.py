@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+from reinvent.slug import slugify
+
 
 @dataclass
 class SessionTime:
@@ -54,3 +56,18 @@ class Normalized:
     year: int
     sessions: list[Session]
     labels: dict[str, dict[str, str]]  # dimension -> slug -> English display name
+
+
+class LabelBook:
+    """Turns display names into slugs and remembers the English name of each slug, per dimension."""
+
+    def __init__(self) -> None:
+        self._names: dict[str, dict[str, str]] = {}
+
+    def slug(self, dimension: str, value: str) -> str:
+        key = slugify(value)
+        self._names.setdefault(dimension, {}).setdefault(key, value)
+        return key
+
+    def as_dict(self) -> dict[str, dict[str, str]]:
+        return {dimension: dict(names) for dimension, names in self._names.items()}
