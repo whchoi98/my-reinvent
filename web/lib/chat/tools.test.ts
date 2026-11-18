@@ -38,7 +38,7 @@ function fakeContent(): ContentSource {
       year, lang, generatedAt: "x", sessions,
       facets: {
         topic: [{ id: "generative-ai", label: "GenAI" }, { id: "analytics", label: "Analytics" }], service: [], role: [], industry: [], interest: [],
-        type: [{ id: "breakout-session", label: "Breakout" }, { id: "chalk-talk", label: "Chalk" }], venue: [], level: [], day: [],
+        type: [{ id: "breakout-session", label: "Breakout" }, { id: "chalk-talk", label: "Chalk" }], venue: [], level: [], day: year === 2026 ? [{ id: "2026-12-01", label: "1" }, { id: "2026-12-02", label: "2" }] : [],
       },
     }),
     whatsNew: async (year) => ({
@@ -96,8 +96,9 @@ describe("search_sessions", () => {
     expect((await run("search_sessions", { year: 2024 })).error).toMatch(/year/);
     expect((await run("search_sessions", { level: 250 })).error).toMatch(/level/);
     expect((await run("search_sessions", { query: 5 })).error).toMatch(/query/);
-    expect((await run("search_sessions", { limit: "3" })).error).toMatch(/limit/);
-    expect((await run("search_sessions", { day: "tomorrow" })).error).toMatch(/day/);
+    expect((await run("search_sessions", { limit: "many" })).error).toMatch(/limit/);
+    expect((await run("search_sessions", { day: "tomorrow" })).error).toMatch(/2026-12-01, 2026-12-02/);
+    expect((await run("search_sessions", { year: 2025, day: "2025-12-02" })).error).toMatch(/no schedule/);
     expect((await run("search_sessions", { topic: "nope" })).error).toMatch(/generative-ai, analytics/);
     expect((await run("search_sessions", { type: "nope" })).error).toMatch(/chalk-talk/);
   });
@@ -163,12 +164,55 @@ describe("runTool", () => {
     expect((await run("search_sessions", undefined)).total).toBe(sessions.length);
   });
 
-  it("cuts a result at 6,000 characters", async () => {
-    const out = await runTool("aws_knowledge", { query: "x" }, { ...ctx(), knowledge: async () => "y".repeat(9000) });
-    expect(out).toHaveLength(6000);
+  it("cuts a long list by item and keeps it valid JSON", async () => {
     const big = fakeContent();
-    big.session = async () => ({ ...detail, summary: { ko: { text: "s", points: Array.from({ length: 400 }, (_, i) => `point number ${i}`) }, en: null } }) as never;
-    expect((await runTool("get_session", { key: "2026-AIM300" }, { ...ctx(), content: big, lang: "ko" })).length).toBe(6000);
+    big.index = async (year, lang) => ({
+      ...(await fakeContent().index(year, lang)),
+      sessions: Array.from({ length: 10 }, (_, i) => session(`2026-LONG${i}`, { oneLine: "x".repeat(900) })),
+    });
+    const text = await runTool("search_sessions", { limit: 10 }, { ...ctx(), content: big });
+    expect(text.length).toBeLessThanOrEqual(6000);
+    const out = JSON.parse(text);
+    expect(out.total).toBe(10);
+    expect(out.sessions.length).toBeGreaterThan(0);
+    expect(out.omitted).toBe(10 - out.sessions.length);
+    expect(out.sessions.every((s: { link: string }) => s.link.startsWith("/en/2026/sessions/"))).toBe(true);
+  });
+
+  it("leaves out nothing and reports no omission when a list fits", async () => {
+    expect((await run("search_whats_new", {})).omitted).toBeUndefined();
+  });
+
+  it("shrinks the write-up of a long session and keeps the other fields", async () => {
+    const big = fakeContent();
+    big.session = async () => ({
+      ...detail,
+      detail: { ko: "😀".repeat(4000), en: null },
+      chapters: Array.from({ length: 150 }, (_, i) => ({ startSec: i, title: { ko: `장 ${i}`, en: "c" } })),
+    }) as never;
+    const text = await runTool("get_session", { key: "2026-AIM300" }, { ...ctx("ko"), content: big });
+    expect(text.length).toBeLessThanOrEqual(6000);
+    const out = JSON.parse(text);
+    expect(out.link).toBe("/ko/2026/sessions/2026-AIM300");
+    expect(out.chapters).toHaveLength(150);
+    expect(out.summary).toBe("요약글");
+    expect(out.detail.endsWith(" [cut]")).toBe(true);
+    expect(out.detail.slice(0, -6)).toMatch(/^(?:😀)*$/u);
+  });
+
+  it("cuts knowledge text at the limit without splitting an emoji", async () => {
+    const text = "a".repeat(5993) + "😀".repeat(20);
+    const out = await runTool("aws_knowledge", { query: "x" }, { ...ctx(), knowledge: async () => text });
+    expect(out.length).toBeLessThanOrEqual(6000);
+    expect(out.endsWith(" [cut]")).toBe(true);
+    expect(out).not.toMatch(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/);
+    expect(await runTool("aws_knowledge", { query: "x" }, { ...ctx(), knowledge: async () => "short" })).toBe("short");
+  });
+
+  it("accepts year, level and limit given as digit strings", async () => {
+    expect((await run("search_sessions", { year: "2026", level: "200", limit: "1" })).total).toBe(1);
+    expect((await run("search_whats_new", { year: "2026", limit: "2" })).items).toHaveLength(2);
+    expect((await run("search_sessions", { year: "20x6" })).error).toMatch(/year/);
   });
 
   it("turns a thrown failure into a short error without its details", async () => {
@@ -180,8 +224,41 @@ describe("runTool", () => {
 });
 
 describe("mcpKnowledge", () => {
-  it("is a function of one argument", () => {
-    expect(typeof mcpKnowledge()).toBe("function");
-    expect(mcpKnowledge("https://example.invalid").length).toBe(1);
+  const fake = (callTool: () => Promise<{ isError?: boolean; content?: unknown }>) => {
+    const client = { connect: vi.fn(async () => undefined), callTool: vi.fn(callTool), close: vi.fn(async () => undefined) };
+    return { client, search: mcpKnowledge("https://example.invalid", () => client) };
+  };
+
+  it("joins the text parts, asks for four results and closes", async () => {
+    const { client, search } = fake(async () => ({ content: [{ type: "text", text: "one" }, { type: "image" }, { type: "text", text: "two" }] }));
+    expect(await search("lambda")).toBe("one\ntwo");
+    expect(client.callTool).toHaveBeenCalledWith("aws___search_documentation", { search_phrase: "lambda", limit: 4 });
+    expect(client.close).toHaveBeenCalledTimes(1);
+  });
+
+  it("throws on a tool error, so runTool answers the tool failed", async () => {
+    const { client, search } = fake(async () => ({ isError: true, content: [{ type: "text", text: "bad" }] }));
+    await expect(search("x")).rejects.toThrow();
+    expect(client.close).toHaveBeenCalled();
+    const text = await runTool("aws_knowledge", { query: "x" }, { ...ctx(), knowledge: search });
+    expect(JSON.parse(text)).toEqual({ error: "the tool failed" });
+  });
+
+  it("answers an empty result with an empty list", async () => {
+    expect(await fake(async () => ({ content: [] })).search("x")).toBe('{"results":[]}');
+    expect(await fake(async () => ({})).search("x")).toBe('{"results":[]}');
+  });
+
+  it("gives up after eight seconds", async () => {
+    vi.useFakeTimers();
+    try {
+      const { client, search } = fake(() => new Promise(() => undefined));
+      const pending = expect(search("x")).rejects.toThrow(/timed out/);
+      await vi.advanceTimersByTimeAsync(8000);
+      await pending;
+      expect(client.close).toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

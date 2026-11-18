@@ -49,6 +49,32 @@ describe("cachedContent", () => {
     expect(read).toHaveBeenCalledTimes(2);
   });
 
+  it("shares one read between concurrent calls and remembers a miss", async () => {
+    let release: (text: string) => void = () => undefined;
+    const read = vi.fn<ReadFile>((path) => (path.includes("2026-SLOW1") ? new Promise((resolve) => { release = resolve; }) : Promise.resolve(null)));
+    const content = cachedContent(read);
+    const first = content.session(2026, "2026-SLOW1");
+    const second = content.session(2026, "2026-SLOW1");
+    release(detail("2026-SLOW1"));
+    expect((await first)?.key).toBe("2026-SLOW1");
+    expect(await second).toBe(await first);
+    expect(read).toHaveBeenCalledTimes(1);
+    expect(await content.session(2026, "2026-GONE1")).toBeNull();
+    expect(await content.session(2026, "2026-GONE1")).toBeNull();
+    expect(read).toHaveBeenCalledTimes(2);
+  });
+
+  it("asks again for a miss after five minutes and forgets a failed read", async () => {
+    let now = 0;
+    const read = vi.fn<ReadFile>().mockResolvedValueOnce(null).mockRejectedValueOnce(new Error("boom")).mockResolvedValue(detail("2026-LATE1"));
+    const content = cachedContent(read, () => now);
+    expect(await content.session(2026, "2026-LATE1")).toBeNull();
+    now += 5 * 60 * 1000 + 1;
+    await expect(content.session(2026, "2026-LATE1")).rejects.toThrow("boom");
+    expect((await content.session(2026, "2026-LATE1"))?.key).toBe("2026-LATE1");
+    expect(read).toHaveBeenCalledTimes(3);
+  });
+
   it("keeps at most 200 sessions", async () => {
     const files: Record<string, string> = {};
     for (let i = 0; i < 201; i++) files[`data/2026/sessions/2026-S${i}.json`] = detail(`2026-S${i}`);

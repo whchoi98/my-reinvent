@@ -24,7 +24,7 @@ type Entry<T> = { at: number; value: Promise<T> };
 /** A content source that keeps lists for five minutes and up to 200 session files in memory. */
 export function cachedContent(read: ReadFile, now: () => number = Date.now): ContentSource {
   const lists = new Map<string, Entry<unknown>>();
-  const sessions = new Map<string, Entry<SessionDetail>>();
+  const sessions = new Map<string, Entry<SessionDetail | null>>();
 
   async function readJson<T>(path: string): Promise<T> {
     const text = await read(path);
@@ -47,19 +47,18 @@ export function cachedContent(read: ReadFile, now: () => number = Date.now): Con
   return {
     index: (year, lang) => listed<IndexFile>(`data/${year}/index.${lang}.json`),
     whatsNew: (year) => listed<WhatsNewFile>(`data/whatsnew/${year}.json`),
-    async session(year, key) {
-      if (!KEY_PATTERN.test(key)) return null;
+    session(year, key) {
+      if (!KEY_PATTERN.test(key)) return Promise.resolve(null);
       const hit = sessions.get(key);
       if (hit && now() - hit.at < LIST_TTL_MS) return hit.value;
-      const text = await read(`data/${year}/sessions/${key}.json`);
-      if (text === null) return null;
-      const value = Promise.resolve(JSON.parse(text) as SessionDetail);
+      // Stored before it is awaited, so concurrent calls share one read. A miss (null) is kept too.
+      const value = read(`data/${year}/sessions/${key}.json`).then((text) => (text === null ? null : (JSON.parse(text) as SessionDetail)));
       sessions.delete(key);
       sessions.set(key, { at: now(), value });
-      while (sessions.size > MAX_SESSIONS) {
-        const oldest = sessions.keys().next().value as string;
-        sessions.delete(oldest);
-      }
+      while (sessions.size > MAX_SESSIONS) sessions.delete(sessions.keys().next().value as string);
+      value.catch(() => {
+        if (sessions.get(key)?.value === value) sessions.delete(key);
+      });
       return value;
     },
   };

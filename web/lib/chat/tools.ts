@@ -39,7 +39,7 @@ export const TOOLS: ToolDefinition[] = [
         topic: { type: "string", description: "A topic id from the facets." },
         level: { type: "integer", enum: [100, 200, 300, 400, 500], description: "Session level." },
         type: { type: "string", description: "A session type id from the facets." },
-        day: { type: "string", description: "A day as YYYY-MM-DD (2026 only; the 2025 list has no schedule)." },
+        day: { type: "string", description: "A day as YYYY-MM-DD (only for years with a schedule)." },
         limit: limitProperty,
       },
     },
@@ -100,10 +100,16 @@ function optionalText(input: Record<string, unknown>, name: string): string {
   return cutText(value.trim(), MAX_QUERY);
 }
 
+/** A number, or a string of digits, as a number; anything else is NaN. */
+function numberOf(value: unknown): number {
+  if (typeof value === "number") return value;
+  return typeof value === "string" && /^\d{1,6}$/.test(value.trim()) ? Number(value) : Number.NaN;
+}
+
 function yearOf(input: Record<string, unknown>): Year {
   const value = input.year;
   if (value === undefined || value === null) return DEFAULT_YEAR;
-  const year = YEARS.find((candidate) => candidate === value);
+  const year = YEARS.find((candidate) => candidate === numberOf(value));
   return year ?? fail(`year must be one of ${YEARS.join(", ")}`);
 }
 
@@ -111,13 +117,38 @@ function yearOf(input: Record<string, unknown>): Year {
 function limitOf(input: Record<string, unknown>): number {
   const value = input.limit;
   if (value === undefined || value === null) return DEFAULT_LIMIT;
-  if (typeof value !== "number" || !Number.isInteger(value)) return fail("limit must be a whole number from 1 to 10");
-  return Math.min(MAX_LIMIT, Math.max(1, value));
+  const count = numberOf(value);
+  if (!Number.isInteger(count)) return fail("limit must be a whole number from 1 to 10");
+  return Math.min(MAX_LIMIT, Math.max(1, count));
 }
 
-/** The compact JSON a tool returns, cut at 6,000 characters. */
-function pack(value: unknown): string {
-  return JSON.stringify(value).slice(0, MAX_RESULT);
+const CUT = " [cut]";
+
+/** The longest start of `text` that is at most `max` UTF-16 units and never splits a surrogate pair. */
+function cutUnits(text: string, max: number): string {
+  if (text.length <= max) return text;
+  let out = "";
+  for (const char of text) {
+    if (out.length + char.length > max) break;
+    out += char;
+  }
+  return out;
+}
+
+const pack = (value: unknown): string => JSON.stringify(value);
+
+/** A list result whose items are added one by one while the whole stays within 6,000 characters. */
+function packList<T>(key: string, total: number, items: T[]): string {
+  const build = (kept: T[]) => {
+    const omitted = items.length - kept.length;
+    return JSON.stringify(omitted > 0 ? { total, omitted, [key]: kept } : { total, [key]: kept });
+  };
+  const kept: T[] = [];
+  for (const entry of items) {
+    if (build([...kept, entry]).length > MAX_RESULT) break;
+    kept.push(entry);
+  }
+  return build(kept);
 }
 
 async function searchSessions(input: Record<string, unknown>, ctx: ToolContext): Promise<string> {
@@ -129,12 +160,17 @@ async function searchSessions(input: Record<string, unknown>, ctx: ToolContext):
   const limit = limitOf(input);
   let level = "";
   if (input.level !== undefined && input.level !== null) {
-    if (![100, 200, 300, 400, 500].includes(input.level as number)) return fail("level must be 100, 200, 300, 400 or 500");
-    level = String(input.level);
+    const wanted = numberOf(input.level);
+    if (![100, 200, 300, 400, 500].includes(wanted)) return fail("level must be 100, 200, 300, 400 or 500");
+    level = String(wanted);
   }
-  if (day && !/^\d{4}-\d{2}-\d{2}$/.test(day)) return fail("day must look like 2026-12-01");
 
   const index = await ctx.content.index(year, ctx.lang);
+  if (day) {
+    const days = index.facets.day.map((option) => option.id);
+    if (days.length === 0) return fail(`${year} has no schedule, so day cannot be used`);
+    if (!days.includes(day)) return fail(`unknown day "${day}"; use one of: ${days.join(", ")}`);
+  }
   const known = (facet: "topic" | "type", value: string) => index.facets[facet].some((option) => option.id === value);
   if (topic && !known("topic", topic)) {
     return fail(`unknown topic "${topic}"; use one of: ${index.facets.topic.map((option) => option.id).join(", ")}`);
@@ -152,9 +188,7 @@ async function searchSessions(input: Record<string, unknown>, ctx: ToolContext):
   const matched = applyFilters(index.sessions, filters, new Set());
   const sorted = sortSessions(matched, EVENTS[year].hasSchedule ? "time" : "code", { day: day || undefined });
 
-  return pack({
-    total: matched.length,
-    sessions: sorted.slice(0, limit).map((session) => {
+  return packList("sessions", matched.length, sorted.slice(0, limit).map((session) => {
       const slot = firstSlot(session, day || undefined);
       return {
         key: session.key,
@@ -168,8 +202,7 @@ async function searchSessions(input: Record<string, unknown>, ctx: ToolContext):
         hasDetail: session.hasDetail,
         link: sessionHref(ctx.lang, year, session.key),
       };
-    }),
-  });
+    }));
 }
 
 async function getSession(input: Record<string, unknown>, ctx: ToolContext): Promise<string> {
@@ -181,7 +214,7 @@ async function getSession(input: Record<string, unknown>, ctx: ToolContext): Pro
   if (!session) return pack({ error: "not found" });
   const lang = ctx.lang;
   const summary = session.summary?.[lang] ?? null;
-  return pack({
+  const body = {
     key: session.key,
     title: session.title[lang],
     oneLine: session.oneLine?.[lang] ?? null,
@@ -192,9 +225,21 @@ async function getSession(input: Record<string, unknown>, ctx: ToolContext): Pro
     summary: summary?.text ?? session.abstract[lang],
     points: summary?.points ?? [],
     chapters: session.chapters.map((chapter) => ({ at: chapter.startSec, title: chapter.title[lang] })),
-    detail: (session.detail?.[lang] ?? session.abstract[lang]).slice(0, MAX_DETAIL),
+    detail: "",
     link: sessionHref(lang, year, session.key),
-  });
+  };
+  const full = [...(session.detail?.[lang] ?? session.abstract[lang])].slice(0, MAX_DETAIL);
+  const render = (count: number) =>
+    JSON.stringify({ ...body, detail: count >= full.length ? full.join("") : full.slice(0, count).join("") + CUT });
+  // Shrink the write-up until the whole result fits; every other field stays.
+  let low = 0;
+  let high = full.length;
+  while (low < high) {
+    const mid = Math.ceil((low + high) / 2);
+    if (render(mid).length <= MAX_RESULT) low = mid;
+    else high = mid - 1;
+  }
+  return render(low);
 }
 
 async function searchWhatsNew(input: Record<string, unknown>, ctx: ToolContext): Promise<string> {
@@ -207,22 +252,20 @@ async function searchWhatsNew(input: Record<string, unknown>, ctx: ToolContext):
     return fail(`unknown category "${category}"; use one of: ${file.categories.map((entry) => entry.id).join(", ")}`);
   }
   const found = filterNews(file.items, { q, category, lang: ctx.lang }).sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
-  return pack({
-    total: found.length,
-    items: found.slice(0, limit).map((item) => ({
-      date: item.date,
-      title: item.title[ctx.lang],
-      summary: item.summary[ctx.lang],
-      url: item.url,
-      categories: item.categories,
-    })),
-  });
+  return packList("items", found.length, found.slice(0, limit).map((item) => ({
+    date: item.date,
+    title: item.title[ctx.lang],
+    summary: item.summary[ctx.lang],
+    url: item.url,
+    categories: item.categories,
+  })));
 }
 
 async function awsKnowledge(input: Record<string, unknown>, ctx: ToolContext): Promise<string> {
   const query = optionalText(input, "query");
   if (!query) return fail("query is required");
-  return (await ctx.knowledge(query)).slice(0, MAX_RESULT);
+  const text = await ctx.knowledge(query);
+  return text.length > MAX_RESULT ? cutUnits(text, MAX_RESULT - CUT.length) + CUT : text;
 }
 
 /** Runs one tool. It never throws: a bad input or a failed call becomes a short JSON error the model can act on. */
@@ -242,23 +285,43 @@ export async function runTool(name: string, input: unknown, context: ToolContext
   }
 }
 
-/** Searches the AWS Knowledge MCP server. Connects for each call and closes afterwards; gives up after 8 seconds. */
-export function mcpKnowledge(url: string = KNOWLEDGE_URL): KnowledgeSearch {
+export type KnowledgeClient = {
+  connect(url: string): Promise<void>;
+  callTool(name: string, args: Record<string, unknown>): Promise<{ isError?: boolean; content?: unknown }>;
+  close(): Promise<void>;
+};
+
+function realClient(): KnowledgeClient {
+  const client = new Client({ name: "reinvent-chat", version: "1.0.0" });
+  return {
+    connect: (url) => client.connect(new StreamableHTTPClientTransport(new URL(url))),
+    callTool: (name, args) => client.callTool({ name, arguments: args }) as Promise<{ isError?: boolean; content?: unknown }>,
+    close: () => client.close(),
+  };
+}
+
+/**
+ * Searches the AWS Knowledge MCP server. Connects for each call and closes afterwards; gives up after 8 seconds.
+ * A tool-level error throws; an empty answer is `{"results":[]}`.
+ */
+export function mcpKnowledge(url: string = KNOWLEDGE_URL, makeClient: () => KnowledgeClient = realClient): KnowledgeSearch {
   return async (query) => {
-    const client = new Client({ name: "reinvent-chat", version: "1.0.0" });
+    const client = makeClient();
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
       const work = (async () => {
-        await client.connect(new StreamableHTTPClientTransport(new URL(url)));
-        return client.callTool({ name: "aws___search_documentation", arguments: { search_phrase: query, limit: 4 } });
+        await client.connect(url);
+        return client.callTool("aws___search_documentation", { search_phrase: query, limit: 4 });
       })();
       work.catch(() => undefined); // a late failure after the timeout is not reported twice
       const timeout = new Promise<never>((_, reject) => {
         timer = setTimeout(() => reject(new Error("the knowledge search timed out")), KNOWLEDGE_TIMEOUT_MS);
       });
       const result = await Promise.race([work, timeout]);
-      const content = (result.content ?? []) as { type: string; text?: string }[];
-      return content.filter((part) => part.type === "text" && typeof part.text === "string").map((part) => part.text).join("\n");
+      if (result.isError) throw new Error("the knowledge search returned an error");
+      const content = (Array.isArray(result.content) ? result.content : []) as { type: string; text?: string }[];
+      const text = content.filter((part) => part.type === "text" && typeof part.text === "string").map((part) => part.text).join("\n");
+      return text.trim() ? text : '{"results":[]}';
     } finally {
       clearTimeout(timer);
       await client.close().catch(() => undefined);
