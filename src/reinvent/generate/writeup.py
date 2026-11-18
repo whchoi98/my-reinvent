@@ -32,7 +32,7 @@ _TIME_TARGET = re.compile(r"^#t=(\d+)$")
 _TIME_LINK_LINE = re.compile(r"^\[[0-9:]+\]\(#t=\d+\)$")
 _WEB_ADDRESS = re.compile(r"https?://|www\.", re.IGNORECASE)
 _EMPTY_BULLET = re.compile(r"(?m)^[ \t]*(?:[-*+]|\d+[.)])[ \t]*$\n?")
-_SEPARATOR_ROW = re.compile(r"^\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)*\|?$")
+_SEPARATOR_ROW = re.compile(r"^\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?$")  # GFM accepts a single dash per column
 _TIME_TARGETS = re.compile(r"\(#t=(\d+)\)")
 _WRITING_FACTS = ("chapters", "claims", "services", "customers", "numbers", "demos", "speakers")
 

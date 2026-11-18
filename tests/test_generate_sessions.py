@@ -223,7 +223,7 @@ def test_a_run_that_keeps_failing_stops_and_leaves_the_rest_untouched(tmp_path):
         concurrency=1, stop_after_failures=2,
     )
     assert result.written == 0 and 2 <= len(result.failed) <= 3
-    assert "stopping: 2 sessions in a row failed; the sessions not started yet are left untouched" in logs
+    assert logs.count("stopping: 2 sessions in a row failed; the sessions not started yet are left untouched") == 1
     assert not any(store.exists(detail_key(2025, f"2025-{code}")) for code in codes)
     untouched = [code for code in codes if not store.exists(facts_key(2025, f"2025-{code}"))]
     assert len(untouched) >= 2 and len(result.failed) + len(untouched) == len(codes)

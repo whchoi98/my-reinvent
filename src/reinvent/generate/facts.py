@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import re
+
 from reinvent.errors import GenerateError
 from reinvent.generate.bedrock import JsonModel, Usage
 from reinvent.generate.session_prompt import SYSTEM, source_block
@@ -129,12 +131,15 @@ def clean_facts(answer: dict, vocabulary: Vocabulary, duration_sec: int) -> tupl
 
 
 def named_in(source: str, speakers: list[dict]) -> list[dict]:
-    """Speakers whose name the source spells out; a title or company it does not spell out is blanked."""
+    """Speakers whose name the source spells out; a title or company it does not spell out is blanked.
+
+    A text counts only as whole words: the title "SA" is not found inside "usage".
+    """
     haystack = " ".join(source.casefold().split())
 
     def said(text: str) -> bool:
         needle = " ".join(str(text or "").casefold().split())
-        return bool(needle) and needle in haystack
+        return bool(needle) and re.search(r"(?<!\w)" + re.escape(needle) + r"(?!\w)", haystack) is not None
 
     return [
         {"name": row["name"], "title": row["title"] if said(row["title"]) else "",

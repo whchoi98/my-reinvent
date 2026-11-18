@@ -280,6 +280,14 @@ def test_a_flagged_table_body_row_is_removed_and_the_table_keeps_its_header():
     assert [item["sentence"] for item in removed] == ["| 비용 | 40% 절감 |"] and unresolved == []
 
 
+def test_a_header_above_a_short_separator_row_is_still_a_header():
+    texts = assemble(answer())
+    texts["detail"]["ko"] += "\n\n| 항목 | 값 |\n|:-|-:|\n| 비용 | 40% 절감 |"
+    cleaned, removed, unresolved = remove_unsupported(texts, [row("| 항목 | 값 |")])
+    assert cleaned == texts and removed == []
+    assert [item["reason"] for item in unresolved] == ["a table row cannot be cut"]
+
+
 def test_a_flagged_table_header_row_is_unresolved():
     texts = assemble(answer())
     texts["detail"]["ko"] += "\n\n" + TABLE

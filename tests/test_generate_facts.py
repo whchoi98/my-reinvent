@@ -132,6 +132,12 @@ def test_a_speaker_named_in_the_transcript_stays_and_a_title_it_does_not_spell_o
     assert facts["speakers"] == [{"name": "Ana Lee", "title": "", "company": "AWS"}]
 
 
+def test_a_title_must_appear_as_whole_words():
+    reply = answer(speakers=[{"name": "Ana Lee", "title": "SA", "company": "Acme"}])
+    facts, _ = extract_facts(FakeModel(reply), session(), "[00:00] I am Ana Lee. Usage went up at Acme Corp.", VOCABULARY)
+    assert facts["speakers"] == [{"name": "Ana Lee", "title": "", "company": "Acme"}]
+
+
 def test_a_speaker_named_nowhere_is_dropped():
     facts, _ = extract_facts(FakeModel(answer()), session(), "[00:00] Hello.", VOCABULARY)
     assert facts["speakers"] == []

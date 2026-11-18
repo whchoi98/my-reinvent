@@ -162,7 +162,7 @@ def generate_sessions(
 
     with ThreadPoolExecutor(max_workers=max(1, concurrency)) as pool:
         futures = [pool.submit(work, item) for item in todo]
-        in_a_row, finished = 0, 0
+        in_a_row, finished, stopped = 0, 0, False
         try:
             for future in as_completed(futures):
                 if future.cancelled():
@@ -179,7 +179,8 @@ def generate_sessions(
                 result.failed.append(key)
                 log(f"{finished}/{len(todo)} {key}: failed: {failure}")
                 in_a_row += 1
-                if in_a_row == stop_after_failures:
+                if in_a_row >= stop_after_failures and not stopped:
+                    stopped = True
                     log(f"stopping: {stop_after_failures} sessions in a row failed; "
                         "the sessions not started yet are left untouched")
                     for pending in futures:
