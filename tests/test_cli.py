@@ -309,3 +309,23 @@ def test_generate_sessions_needs_a_positive_limit(tmp_path, monkeypatch, capsys,
     monkeypatch.setattr(cli, "sonnet", lambda: (_ for _ in ()).throw(AssertionError("no model call")))
     assert cli.main(["--data-dir", str(tmp_path), "generate-sessions", "--year", "2025", "--limit", limit]) == 1
     assert "--limit must be at least 1" in capsys.readouterr().err
+
+
+def test_build_names_generated_tags_with_the_catalog_vocabulary(tmp_path, monkeypatch):
+    from session_samples import CAPTION, ScriptedModel
+
+    from reinvent import cli
+
+    store = LocalStore(tmp_path)
+    store.write_json("raw/youtube/2025/videos.json", VIDEOS)
+    store.write_json("raw/catalog/2026/sessions-2026-11-18.json", {"total": 1, "items": [{
+        **CATALOG_ITEM, "attributevalues": [{"attribute_id": "Topic", "value": "Compute"}],
+    }]})
+    store.write_json("raw/youtube/2025/captions/_index.json", {"vidCMP30700": {"lang": "en", "asr": False, "events": 2}})
+    store.write_bytes("raw/youtube/2025/captions/vidCMP30700.json3", CAPTION)
+    monkeypatch.setattr(cli, "sonnet", lambda: ScriptedModel())
+    assert cli.main(["--data-dir", str(tmp_path), "generate-sessions", "--year", "2025"]) == 0
+    assert run(tmp_path, "build", "--year", "2025") == 0
+    entry = store.read_json("public/data/2025/index.ko.json")["sessions"][0]
+    assert entry["hasDetail"] is True and entry["oneLine"].startswith("Graviton")
+    assert store.read_json("public/data/2025/sessions/2025-CMP307.json")["chapters"][1]["startSec"] == 600

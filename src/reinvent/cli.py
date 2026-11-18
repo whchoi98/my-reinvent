@@ -100,9 +100,18 @@ def load_normalized(store: LocalStore, year: int) -> Normalized:
     raise ReinventError(f"no raw data for {year}: run a collect command first")
 
 
+def tag_vocabulary(store: LocalStore) -> dict[str, dict[str, str]] | None:
+    """Tag names of the catalog year, or None when that catalog was never collected."""
+    year = config.TAG_VOCABULARY_YEAR
+    snapshot = latest_snapshot(store, year)
+    if snapshot is None:
+        return None
+    return normalize_catalog(store.read_json(snapshot)["items"], year).labels
+
+
 def build(store: LocalStore, args: argparse.Namespace) -> None:
     normalized = load_normalized(store, args.year)
-    publish_sessions(store, normalized)
+    publish_sessions(store, normalized, vocabulary=tag_vocabulary(store))
     print(f"sessions: {len(normalized.sessions)}")
 
 
@@ -158,15 +167,6 @@ def generate_whats_new(store: LocalStore, args: argparse.Namespace) -> None:
         batch_size=batch_size, concurrency=args.concurrency, limit=args.limit,
     )
     report(result)
-
-
-def tag_vocabulary(store: LocalStore) -> dict[str, dict[str, str]] | None:
-    """Tag names of the catalog year, or None when that catalog was never collected."""
-    year = config.TAG_VOCABULARY_YEAR
-    snapshot = latest_snapshot(store, year)
-    if snapshot is None:
-        return None
-    return normalize_catalog(store.read_json(snapshot)["items"], year).labels
 
 
 def generate_session_writeups(store: LocalStore, args: argparse.Namespace) -> None:

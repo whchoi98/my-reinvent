@@ -3,10 +3,11 @@ from datetime import datetime, timezone
 import pytest
 
 from reinvent.errors import ReinventError
-from reinvent.generate.store import abstract_key, input_hash
+from reinvent.generate.store import abstract_key, detail_key, facts_key, input_hash
 from reinvent.normalize.model import Normalized, Session, SessionTime, Speaker, Video
 from reinvent.normalize.publish import build_facets, index_entry, pick, publish_sessions, session_detail
 from reinvent.store import LocalStore
+from reinvent.transcript import caption_key, source_hash
 
 NOW = datetime(2026, 11, 18, 3, 0, tzinfo=timezone.utc)
 
@@ -271,3 +272,88 @@ def test_publish_points_at_a_stored_thumbnail(tmp_path):
     store.write_bytes("public/img/2025/2025-CMP307.jpg", b"jpeg")
     publish_sessions(store, Normalized(2025, [session], {}), now=NOW)
     assert store.read_json("public/data/2025/sessions/2025-CMP307.json")["video"]["thumb"] == "/img/2025/2025-CMP307.jpg"
+
+
+VOCABULARY = {
+    "topic": {"architecture": "Architecture"}, "interest": {"cost-optimization": "Cost Optimization"},
+    "role": {"developer-engineer": "Developer / Engineer"}, "service": {"amazon-ec2": "Amazon EC2"},
+}
+
+
+def written_records(store, session, caption=b"caption"):
+    source = source_hash(session, caption)
+    store.write_json("raw/youtube/2025/captions/_index.json", {session.video.id: {"lang": "en", "asr": False, "events": 2}})
+    store.write_bytes(caption_key(2025, session.video.id), caption)
+    store.write_json(facts_key(2025, session.key), {
+        "key": session.key, "inputHash": source, "promptVersion": "facts-1",
+        "facts": {
+            "serviceIds": ["amazon-ec2"],
+            "speakers": [{"name": "Ana Lee", "title": "Principal SA", "company": "AWS"}],
+            "tags": {"topics": ["compute", "architecture"], "interests": ["cost-optimization"],
+                     "roles": ["developer-engineer"], "industries": []},
+        },
+    })
+    store.write_json(detail_key(2025, session.key), {
+        "key": session.key, "inputHash": source, "promptVersion": "detail-1", "model": "m", "at": "2026-11-18T03:00:00+00:00",
+        "oneLine": {"ko": "한 줄 소개", "en": "One line."},
+        "summary": {"ko": {"text": "요약입니다.", "points": ["하나"]}, "en": {"text": "Summary.", "points": ["One"]}},
+        "chapters": [{"startSec": 0, "title": {"ko": "소개", "en": "Intro"}}],
+        "detail": {"ko": "## 소개\n[00:00](#t=0)\n\n본문입니다.", "en": "## Intro\n[00:00](#t=0)\n\nBody."},
+        "removed": [], "styleFixed": False,
+    })
+
+
+def test_publish_merges_the_write_up_of_a_session_with_a_caption(tmp_path):
+    store = LocalStore(tmp_path / "data")
+    session = video_session()
+    written_records(store, session)
+    labels = {"topic": {"compute": "Compute"}, "type": {"breakout-session": "Breakout session"}}
+    publish_sessions(store, Normalized(2025, [session], labels), vocabulary=VOCABULARY, now=NOW)
+    for lang, line in (("ko", "한 줄 소개"), ("en", "One line.")):
+        entry = store.read_json(f"public/data/2025/index.{lang}.json")["sessions"][0]
+        assert entry["oneLine"] == line and entry["hasDetail"] is True
+        assert entry["topics"] == ["compute", "architecture"] and entry["services"] == ["amazon-ec2"]
+        assert entry["roles"] == ["developer-engineer"] and entry["interests"] == ["cost-optimization"]
+    detail = store.read_json("public/data/2025/sessions/2025-CMP307.json")
+    assert detail["oneLine"] == {"ko": "한 줄 소개", "en": "One line."}
+    assert detail["summary"]["en"] == {"text": "Summary.", "points": ["One"]}
+    assert detail["detail"]["ko"].startswith("## 소개") and detail["chapters"][0]["title"]["en"] == "Intro"
+    assert detail["speakers"] == [{"name": "Ana Lee", "company": "AWS", "title": "Principal SA"}]
+    assert detail["tags"]["services"] == ["amazon-ec2"]
+    assert detail["generated"] == {"model": "m", "at": "2026-11-18T03:00:00+00:00", "promptVersion": "detail-1"}
+    facets = store.read_json("public/data/2025/labels.en.json")["facets"]
+    assert {"id": "amazon-ec2", "label": "Amazon EC2"} in facets["service"]
+    assert {"id": "architecture", "label": "Architecture"} in facets["topic"]
+    assert {"id": "compute", "label": "Compute"} in facets["topic"]
+    assert session.topics == ["compute"] and session.speakers == []  # the input is not changed
+
+
+def test_publish_ignores_a_write_up_of_another_caption(tmp_path):
+    store = LocalStore(tmp_path / "data")
+    session = video_session()
+    written_records(store, session)
+    store.write_bytes(caption_key(2025, session.video.id), b"a newer caption")
+    publish_sessions(store, Normalized(2025, [session], {}), now=NOW)
+    detail = store.read_json("public/data/2025/sessions/2025-CMP307.json")
+    assert detail["detail"] is None and detail["chapters"] == [] and detail["summary"] is None
+    entry = store.read_json("public/data/2025/index.ko.json")["sessions"][0]
+    assert entry["hasDetail"] is False and entry["services"] == []
+
+
+def test_publish_needs_the_facts_and_the_write_up_together(tmp_path):
+    store = LocalStore(tmp_path / "data")
+    session = video_session()
+    written_records(store, session)
+    store.delete(facts_key(2025, session.key))
+    publish_sessions(store, Normalized(2025, [session], {}), now=NOW)
+    assert store.read_json("public/data/2025/sessions/2025-CMP307.json")["detail"] is None
+
+
+def test_a_session_keeps_the_speakers_it_already_has(tmp_path):
+    store = LocalStore(tmp_path / "data")
+    session = video_session()
+    session.speakers = [Speaker("Known Speaker", "AWS", None)]
+    written_records(store, session)
+    publish_sessions(store, Normalized(2025, [session], {}), now=NOW)
+    detail = store.read_json("public/data/2025/sessions/2025-CMP307.json")
+    assert [speaker["name"] for speaker in detail["speakers"]] == ["Known Speaker"]

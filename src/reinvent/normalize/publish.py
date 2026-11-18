@@ -1,14 +1,15 @@
 from __future__ import annotations
 
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from datetime import datetime, timezone
 
 from reinvent.errors import ReinventError
-from reinvent.generate.store import fresh, load_abstracts
+from reinvent.generate.store import fresh, load_abstracts, load_records, written_from
 from reinvent.normalize.labels import LEVEL_LABELS, day_label, label
-from reinvent.normalize.model import Normalized, Session, SessionTime
+from reinvent.normalize.model import Normalized, Session, SessionTime, Speaker
 from reinvent.store import LocalStore
 from reinvent.text import lead
+from reinvent.transcript import caption_key, source_hash
 
 LANGS = ("ko", "en")
 
@@ -58,7 +59,7 @@ def index_entry(session: Session, lang: str, generated: dict | None = None) -> d
         "times": [_time(slot) for slot in session.times],
         "speakers": [speaker.name for speaker in session.speakers],
         "video": {"id": session.video.id, "durationSec": session.video.duration_sec} if session.video else None,
-        "hasDetail": False,
+        "hasDetail": bool((generated or {}).get("detail")),
         "newLaunch": session.new_launch,
     }
 
@@ -89,6 +90,37 @@ def build_facets(normalized: Normalized, lang: str) -> dict:
     return facets
 
 
+def _summary(generated: dict | None) -> dict | None:
+    """Both languages when the text came from a transcript, Korean only when it came from an abstract."""
+    if not generated:
+        return None
+    summary = generated["summary"]
+    return {"ko": summary.get("ko"), "en": summary.get("en")}
+
+
+def with_written_tags(session: Session, facts: dict) -> Session:
+    """The session with the tags and speakers its transcript gave it. What it already had comes first."""
+    tags = facts.get("tags") or {}
+
+    def merged(current: list[str], extra: list[str] | None) -> list[str]:
+        return list(dict.fromkeys([*current, *(extra or [])]))
+
+    speakers = session.speakers or [
+        Speaker(row["name"], row.get("company") or None, row.get("title") or None)
+        for row in facts.get("speakers") or []
+        if row.get("name")
+    ]
+    return replace(
+        session,
+        topics=merged(session.topics, tags.get("topics")),
+        services=merged(session.services, facts.get("serviceIds")),
+        roles=merged(session.roles, tags.get("roles")),
+        industries=merged(session.industries, tags.get("industries")),
+        interests=merged(session.interests, tags.get("interests")),
+        speakers=speakers,
+    )
+
+
 def session_detail(session: Session, has_transcript: bool, generated: dict | None = None, thumb: str | None = None) -> dict:
     video = session.video
     return {
@@ -116,9 +148,9 @@ def session_detail(session: Session, has_transcript: bool, generated: dict | Non
             "publishedAt": video.published_at,
             "thumb": thumb,
         } if video else None,
-        "summary": {"ko": generated["summary"]["ko"], "en": None} if generated else None,
-        "detail": None,
-        "chapters": [],
+        "summary": _summary(generated),
+        "detail": (generated or {}).get("detail"),
+        "chapters": (generated or {}).get("chapters") or [],
         "whatsNew": [],
         "related": [],
         "download": None,
@@ -129,12 +161,21 @@ def session_detail(session: Session, has_transcript: bool, generated: dict | Non
     }
 
 
-def publish_sessions(store: LocalStore, normalized: Normalized, *, now: datetime | None = None) -> None:
+def publish_sessions(
+    store: LocalStore,
+    normalized: Normalized,
+    *,
+    vocabulary: dict[str, dict[str, str]] | None = None,
+    now: datetime | None = None,
+) -> None:
     """Write the two index files, two label files and one detail file per session under public/data/<year>/.
 
     A label file holds the facets of the index alone, so a session page can name its tags without
     the whole index. Detail files of sessions that are no longer in the list are removed, so the
     folder can be synced to the bucket as it is. An empty list is refused: it would wipe the published year.
+
+    A write-up made from the session's caption (work/detail, work/facts) is merged when both records were
+    written from the current caption; `vocabulary` names the tags it adds.
     """
     year = normalized.year
     if not normalized.sessions:
@@ -144,19 +185,41 @@ def publish_sessions(store: LocalStore, normalized: Normalized, *, now: datetime
     captioned = set(store.read_json(caption_index)) if store.exists(caption_index) else set()
 
     records = load_abstracts(store, year)
+    details = load_records(store, f"work/detail/{year}")
+    facts_records = load_records(store, f"work/facts/{year}")
+
+    written: dict[str, dict] = {}
+    sessions: list[Session] = []
+    for session in normalized.sessions:
+        detail, facts = details.get(session.key), facts_records.get(session.key)
+        video = session.video
+        if detail and facts and video is not None and video.id in captioned and store.exists(caption_key(year, video.id)):
+            source = source_hash(session, store.read_bytes(caption_key(year, video.id)))
+            if written_from(detail, source) and written_from(facts, source):
+                written[session.key] = detail
+                session = with_written_tags(session, facts["facts"])
+        sessions.append(session)
+    names = vocabulary or {}
+    labels = {
+        dimension: {**names.get(dimension, {}), **normalized.labels.get(dimension, {})}
+        for dimension in {*names, *normalized.labels}
+    }
+    shown = Normalized(year=year, sessions=sessions, labels=labels)
 
     def generated_for(session: Session) -> dict | None:
+        if session.key in written:
+            return written[session.key]
         record = records.get(session.key)
         return record if fresh(record, session) else None
 
     for lang in LANGS:
-        facets = build_facets(normalized, lang)
+        facets = build_facets(shown, lang)
         store.write_json(f"public/data/{year}/index.{lang}.json", {
             "year": year,
             "lang": lang,
             "generatedAt": generated_at,
             "facets": facets,
-            "sessions": [index_entry(session, lang, generated_for(session)) for session in normalized.sessions],
+            "sessions": [index_entry(session, lang, generated_for(session)) for session in shown.sessions],
         })
         store.write_json(f"public/data/{year}/labels.{lang}.json", {
             "year": year,
@@ -167,7 +230,7 @@ def publish_sessions(store: LocalStore, normalized: Normalized, *, now: datetime
 
     prefix = f"public/data/{year}/sessions"
     current: set[str] = set()
-    for session in normalized.sessions:
+    for session in shown.sessions:
         has_transcript = session.video is not None and session.video.id in captioned
         image = f"public/img/{year}/{session.key}.jpg"
         thumb = f"/img/{year}/{session.key}.jpg" if store.exists(image) else None
