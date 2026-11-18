@@ -64,3 +64,10 @@ def catalog_ids(year: int) -> tuple[str, str]:
         f"catalog access values for {year} not found: set CATALOG_API_PROFILE_ID and "
         f"CATALOG_WIDGET_ID or add them to {path}"
     )
+
+
+SONNET_MODEL = "global.anthropic.claude-sonnet-5-5"  # every generation job uses Sonnet 5.5
+
+
+def bedrock_region() -> str:
+    return os.environ.get("AWS_REGION", "").strip() or "ap-northeast-2"

@@ -8,3 +8,7 @@ class ConfigError(ReinventError):
 
 class CollectError(ReinventError):
     """An upstream source answered in a way the collector cannot use."""
+
+
+class GenerateError(ReinventError):
+    """A model call failed or its answer cannot be used."""

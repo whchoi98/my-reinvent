@@ -127,3 +127,30 @@ def test_network_error_prints_one_line(tmp_path, capsys, monkeypatch):
     err = capsys.readouterr().err
     assert "error: ConnectError: connection refused" in err
     assert "Traceback" not in err
+
+
+def test_generate_abstracts_writes_work_files(tmp_path, monkeypatch, capsys):
+    from reinvent import cli
+    from reinvent.generate.bedrock import Usage
+
+    store = LocalStore(tmp_path)
+    store.write_json("raw/catalog/2026/sessions-2026-11-18.json", {"total": 1, "items": [{
+        "code": "AIM333", "title": "Build agents that remember", "type": "Chalk talk",
+        "abstract": "Learn how to give agents short-term and long-term memory with a managed service.",
+        "attributevalues": [], "times": [], "participants": [],
+    }]})
+
+    class Fake:
+        model = "fake-sonnet"
+
+        def complete(self, prompt, schema, max_tokens):
+            return {"items": [{"key": "2026-AIM333", "oneLine": "에이전트에 기억을 더하는 방법",
+                               "text": "에이전트에 단기 기억과 장기 기억을 더하는 방법을 다룹니다.",
+                               "points": ["단기 기억", "장기 기억"]}]}, Usage(10, 5)
+
+    monkeypatch.setattr(cli, "sonnet", lambda: Fake())
+    assert cli.main(["--data-dir", str(tmp_path), "generate-abstracts", "--year", "2026"]) == 0
+    assert "written: 1" in capsys.readouterr().out
+    assert store.read_json("work/abstract/2026/2026-AIM333.json")["oneLine"]["ko"] == "에이전트에 기억을 더하는 방법"
+    assert cli.main(["--data-dir", str(tmp_path), "build", "--year", "2026"]) == 0
+    assert store.read_json("public/data/2026/index.ko.json")["sessions"][0]["oneLine"] == "에이전트에 기억을 더하는 방법"

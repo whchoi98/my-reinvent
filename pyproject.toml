@@ -3,7 +3,7 @@ name = "reinvent"
 version = "0.1.0"
 description = "Collectors and content pipeline for the re:Invent session hub"
 requires-python = ">=3.12"
-dependencies = ["httpx>=0.27,<1"]
+dependencies = ["httpx>=0.27,<1", "anthropic[bedrock]>=2.10,<3"]
 
 [project.scripts]
 reinvent = "reinvent.cli:main"

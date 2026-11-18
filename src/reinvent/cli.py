@@ -13,6 +13,9 @@ from reinvent.collectors.catalog import collect_sessions
 from reinvent.collectors.whatsnew import collect_whatsnew
 from reinvent.collectors.youtube import collect_videos
 from reinvent.errors import ReinventError
+from reinvent.generate.abstracts import generate_abstracts
+from reinvent.generate.bedrock import BedrockJson
+from reinvent.normalize.model import Normalized
 from reinvent.normalize.catalog import normalize_catalog
 from reinvent.normalize.publish import publish_sessions
 from reinvent.normalize.whatsnew import publish_whatsnew
@@ -78,17 +81,40 @@ def import_caption_bundle(store: LocalStore, args: argparse.Namespace) -> None:
     )
 
 
-def build(store: LocalStore, args: argparse.Namespace) -> None:
-    year = args.year
+def load_normalized(store: LocalStore, year: int) -> Normalized:
     snapshots = [key for key in store.list(catalog_prefix(year)) if key.rsplit("/", 1)[-1].startswith("sessions-")]
     if snapshots:
-        normalized = normalize_catalog(store.read_json(snapshots[-1])["items"], year)
-    elif store.exists(videos_key(year)):
-        normalized = normalize_videos(store.read_json(videos_key(year)), year)
-    else:
-        raise ReinventError(f"no raw data for {year}: run a collect command first")
+        return normalize_catalog(store.read_json(snapshots[-1])["items"], year)
+    if store.exists(videos_key(year)):
+        return normalize_videos(store.read_json(videos_key(year)), year)
+    raise ReinventError(f"no raw data for {year}: run a collect command first")
+
+
+def build(store: LocalStore, args: argparse.Namespace) -> None:
+    normalized = load_normalized(store, args.year)
     publish_sessions(store, normalized)
     print(f"sessions: {len(normalized.sessions)}")
+
+
+def sonnet() -> BedrockJson:
+    return BedrockJson(config.SONNET_MODEL, config.bedrock_region())
+
+
+def report(result) -> None:
+    print(
+        f"written: {result.written}  skipped: {result.skipped}  failed: {len(result.failed)}  "
+        f"tokens in: {result.usage.input_tokens}  out: {result.usage.output_tokens}"
+    )
+    if result.failed and not result.written:
+        raise ReinventError(f"nothing was written; first failures: {', '.join(result.failed[:5])}")
+
+
+def generate_abstract_summaries(store: LocalStore, args: argparse.Namespace) -> None:
+    result = generate_abstracts(
+        store, load_normalized(store, args.year), sonnet(),
+        batch_size=args.batch_size, concurrency=args.concurrency, limit=args.limit,
+    )
+    report(result)
 
 
 def build_whats_new(store: LocalStore, args: argparse.Namespace) -> None:
@@ -106,6 +132,7 @@ COMMANDS = {
     "import-captions": import_caption_bundle,
     "build": build,
     "build-whatsnew": build_whats_new,
+    "generate-abstracts": generate_abstract_summaries,
 }
 
 
@@ -116,6 +143,10 @@ def main(argv: list[str] | None = None) -> int:
     for name, handler in COMMANDS.items():
         command = commands.add_parser(name)
         command.add_argument("--year", type=int, required=True)
+        if name.startswith("generate-"):
+            command.add_argument("--limit", type=int, default=None)
+            command.add_argument("--batch-size", type=int, default=20)
+            command.add_argument("--concurrency", type=int, default=4)
         if name == "import-captions":
             command.add_argument("source", help="a folder, .zip or .tar.gz of caption files")
         command.set_defaults(handler=handler)
