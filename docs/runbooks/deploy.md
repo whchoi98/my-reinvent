@@ -47,7 +47,7 @@ scripts/verify-site.sh
 
 ## 배포 전 확인
 
-`scripts/preview-web.sh`는 웹을 빌드해 `http://127.0.0.1:3210`에서 연다. `/data/*`와 `/img/*`는 로컬의 `data/public/`에서 답하고 응답 헤더는 배포와 같다. 화면을 고친 뒤에는 여기서 먼저 확인한다.
+`scripts/preview-web.sh`는 웹을 빌드해 `http://127.0.0.1:3210`에서 연다. `/data/*`와 `/img/*`는 로컬의 `data/public/`에서 답하고 응답 헤더는 배포와 같고, HTTPS에서만 뜻이 있는 `Strict-Transport-Security`만 다르다. 화면을 고친 뒤에는 여기서 먼저 확인한다.
 
 ## 다시 배포
 
@@ -80,4 +80,4 @@ terraform -chdir=infra/terraform/base destroy
 - 클러스터 `ow-on-gpu`를 정리하기 전에 이 사이트를 먼저 내린다. 순서가 바뀌면 ALB와 보안 그룹, 노드가 남아 VPC를 지울 수 없다.
 - `terraform plan -out`으로 저장한 plan 파일에는 계정 값이 들어 있다. git이 무시하지만 적용한 뒤에는 지운다.
 - 요청 로그는 `terraform -chdir=infra/terraform/edge output -raw log_bucket`의 버킷 `cloudfront/` 아래에 쌓이고 90일 뒤 지워진다. 로그에는 접속 IP가 들어 있다.
-- 콘텐츠 보안 정책은 `infra/terraform/edge/main.tf`와 `scripts/preview-site.mjs` 두 곳에 있다. 바깥 주소를 새로 쓰게 되면 두 곳을 함께 고친다.
+- 콘텐츠 보안 정책은 `infra/terraform/edge/content-security-policy.txt`에 있다. Terraform, 로컬 미리보기, 배포 확인이 모두 이 파일을 읽는다.

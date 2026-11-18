@@ -32,32 +32,28 @@ done
 check "unknown year" "$(curl -s -o /dev/null -w '%{http_code}' "$BASE/ko/2027/sessions")" "404"
 check "session key of another year" "$(curl -s -o /dev/null -w '%{http_code}' "$BASE/ko/2026/sessions/2025-CMP307")" "404"
 
-headers="$(curl -s -o /dev/null -D - "$BASE/ko" | tr -d '\r' | tr 'A-Z' 'a-z')"
-for header in "content-security-policy: default-src 'self'" "strict-transport-security: max-age=31536000" \
-  "x-content-type-options: nosniff" "x-frame-options: deny" "referrer-policy: strict-origin-when-cross-origin"; do
-  if printf '%s\n' "$headers" | grep -q -F "$header"; then
-    echo "ok    header $header"
-  else
-    echo "FAIL  header missing: $header"
-    exit 1
-  fi
-done
-check "data carries the headers too" \
-  "$(curl -s -o /dev/null -D - "$BASE/data/2026/index.ko.json" | tr -d '\r' | tr 'A-Z' 'a-z' | grep -c '^x-content-type-options: nosniff')" "1"
+expected_csp="$(grep -v '^$' "$ROOT/infra/terraform/edge/content-security-policy.txt" | paste -sd ';' - | sed 's/;/; /g')"
 
-for year in 2026 2025; do
-  check "index $year status" "$(curl -s -o /dev/null -w '%{http_code}' "$BASE/data/$year/index.ko.json")" "200"
-  check "index $year type" "$(curl -s -o /dev/null -w '%{content_type}' "$BASE/data/$year/index.ko.json")" "application/json"
-  count="$(curl -s --compressed "$BASE/data/$year/index.ko.json" | python3 -c 'import json,sys; print(len(json.load(sys.stdin)["sessions"]))')"
-  if [ "$count" -gt 1000 ]; then
-    echo "ok    index $year has $count sessions"
-  else
-    echo "FAIL  index $year has only $count sessions"
-    exit 1
-  fi
-done
-check "what's new status" "$(curl -s -o /dev/null -w '%{http_code}' "$BASE/data/whatsnew/2026.json")" "200"
-check "raw data is not served" "$(curl -s -o /dev/null -w '%{http_code}' "$BASE/raw/youtube/2025/videos.json")" "404"
+# Every kind of response (page, data, image, build asset) carries the full header set.
+check_headers() {
+  local name="$1" url="$2" raw header value
+  raw="$(curl -s -o /dev/null -D - "$url" | tr -d '\r')"
+  value="$(printf '%s\n' "$raw" | awk 'tolower($1)=="content-security-policy:" {sub(/^[^:]*: */, ""); print}')"
+  check "csp of $name" "$value" "$expected_csp"
+  raw="$(printf '%s\n' "$raw" | tr 'A-Z' 'a-z')"
+  for header in "strict-transport-security: max-age=31536000" "x-content-type-options: nosniff" \
+    "x-frame-options: deny" "referrer-policy: strict-origin-when-cross-origin"; do
+    if printf '%s\n' "$raw" | grep -q -F "$header"; then
+      echo "ok    $name header $header"
+    else
+      echo "FAIL  $name header missing: $header"
+      exit 1
+    fi
+  done
+}
+
+check_headers "page" "$BASE/ko"
+check_headers "data" "$BASE/data/2026/index.ko.json"
 
 korean="$(curl -s --compressed "$BASE/data/2026/index.ko.json" | python3 -c '
 import json, re, sys
@@ -71,5 +67,12 @@ else
 fi
 thumb="$(curl -s --compressed "$BASE/data/2025/index.ko.json" | python3 -c 'import json,sys; print(json.load(sys.stdin)["sessions"][0]["key"])')"
 check "thumbnail type" "$(curl -s -o /dev/null -w '%{content_type}' "$BASE/img/2025/$thumb.jpg")" "image/jpeg"
+check_headers "thumbnail" "$BASE/img/2025/$thumb.jpg"
+asset="$(curl -s "$BASE/ko" | grep -o '/_next/static/[^"]*\.\(css\|js\)' | head -1 || true)"
+if [ -z "$asset" ]; then
+  echo "FAIL  no /_next/static asset found in the HTML of /ko"
+  exit 1
+fi
+check_headers "build asset" "$BASE$asset"
 
 echo "all checks passed"

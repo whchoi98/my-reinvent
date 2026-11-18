@@ -15,19 +15,7 @@ locals {
   content_paths         = ["/data/*", "/downloads/*", "/img/*"]
 
   # Next.js needs inline scripts and styles. The only outside frame is the cookie-less YouTube player.
-  content_security_policy = join("; ", [
-    "default-src 'self'",
-    "script-src 'self' 'unsafe-inline'",
-    "style-src 'self' 'unsafe-inline'",
-    "img-src 'self' data:",
-    "font-src 'self'",
-    "connect-src 'self'",
-    "frame-src https://www.youtube-nocookie.com",
-    "frame-ancestors 'none'",
-    "base-uri 'self'",
-    "form-action 'self'",
-    "object-src 'none'",
-  ])
+  content_security_policy = join("; ", compact(split("\n", trimspace(file("${path.module}/content-security-policy.txt")))))
 }
 
 data "aws_vpc" "this" {
@@ -159,8 +147,12 @@ resource "aws_s3_bucket_ownership_controls" "logs" {
 }
 
 resource "aws_s3_bucket_acl" "logs" {
-  bucket     = aws_s3_bucket.logs.id
-  depends_on = [aws_s3_bucket_ownership_controls.logs]
+  bucket = aws_s3_bucket.logs.id
+
+  depends_on = [
+    aws_s3_bucket_ownership_controls.logs,
+    aws_s3_bucket_public_access_block.logs,
+  ]
 
   access_control_policy {
     owner {
