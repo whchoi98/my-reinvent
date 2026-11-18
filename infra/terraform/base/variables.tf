@@ -1,0 +1,29 @@
+variable "region" {
+  description = "Region of the cluster and the content bucket"
+  type        = string
+  default     = "ap-northeast-2"
+}
+
+variable "project" {
+  description = "Prefix of every resource name"
+  type        = string
+  default     = "my-reinvent"
+}
+
+variable "cluster_name" {
+  description = "EKS cluster the site runs on"
+  type        = string
+  default     = "ow-on-gpu"
+}
+
+variable "vpc_name" {
+  description = "Name tag of the VPC that holds the cluster"
+  type        = string
+  default     = "eks-vpc"
+}
+
+variable "web_port" {
+  description = "Port the web container listens on"
+  type        = number
+  default     = 3000
+}
