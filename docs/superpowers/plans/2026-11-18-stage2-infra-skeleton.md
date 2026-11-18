@@ -1819,3 +1819,29 @@ Expected: 변경 없음, `none tracked`. 주소는 `terraform -chdir=infra/terra
 - 웹 Pod의 AWS 권한(Pod Identity), 사용량 테이블, `/api/chat`용 WAF 규칙(5단계).
 - 수집 CronJob과 무인 실행 보강: 줄어든 응답 검사, 카탈로그 Job 재시도 금지, tzdata 이미지, 실제 응답 표본 테스트(6단계).
 - 화면 응답의 캐시. 지금은 화면 요청이 전부 Pod까지 간다.
+
+## 실행 중 검토에서 바뀐 것
+
+과업 1~6을 실행하며 과업별 검토와 배포 전 전체 검토가 고친 내용이다. 위 과업 본문의 파일 내용보다 저장소의 파일이 최신이다.
+
+- WAF의 IP별 요청 제한 기본값을 5분 600회에서 10,000회로 올렸다. 행사장에서는 여러 사람이 같은 IP로 접속한다. 챗봇 전용 제한은 5단계에서 둔다.
+- Deployment에서 `replicas: 2`를 지웠다. 복제본 수는 HPA가 정한다(최소 2).
+- 웹 컨테이너에 `KEEP_ALIVE_TIMEOUT=125000`을 넣었다. ALB의 유휴 시간(120초)보다 길어야 ALB가 닫힌 연결을 다시 쓰지 않는다.
+- `k8s/web/install.sh diff`는 실제 오류를 오류로 끝내고, `diff`와 `apply`는 현재 kubectl 컨텍스트가 대상 클러스터인지 먼저 확인한다.
+- `.gitignore`에 `tfplan`, `*.tfplan`, `*.tsbuildinfo`를 더했다.
+- 운영 문서에 세 가지를 더했다: 첫 배포에서는 `diff`가 오류로 끝난다, 클러스터를 정리하기 전에 이 사이트를 먼저 내린다, plan 파일은 적용 뒤 지운다.
+
+Task 7은 다음을 바꿔 실행한다.
+
+- Step 3: 첫 배포에서는 네임스페이스가 없어 `install.sh diff`를 쓸 수 없다. `install.sh render`의 출력을 저장소 밖 파일로 받아 9개 자원을 확인한 뒤 적용한다. Pod 수를 세기 전에 `kubectl -n reinvent get hpa web`을 본다.
+- Step 4 전에 ALB가 active이고 대상 2개가 healthy인지 확인한다.
+- Step 1과 Step 4에서 만든 plan 파일은 적용 뒤 지운다.
+- Step 6 뒤에 `/ko`를 헤드리스 브라우저로 열어 세션 수가 화면에 나오는지 본다.
+- 끝나면 두 Terraform 상태 파일의 사본을 저장소 밖에 둔다.
+
+## 검토에서 뒤로 넘긴 것
+
+- 공개를 알리기 전: CloudFront, WAF, ALB 중 하나의 요청 로그와 보안 응답 헤더 정책(3단계와 함께).
+- 3단계: 요청 헤더로 절대 주소를 만들지 않는다(원본의 Host는 ALB 이름이고 `X-Forwarded-Proto`는 `http`다). 질의 문자열은 2,048바이트를 넘지 않게 한다(WAF 공통 규칙). 버킷에 없는 `/data/*` 경로는 404가 아니라 403으로 온다. 서버에서 S3를 직접 읽게 되면 Pod Identity를 3단계로 당긴다.
+- 5단계: WAF 공통 규칙이 큰 요청 본문을 막을 수 있다. 챗봇 요청으로 확인한다.
+- 그 밖: `verify-site.sh`의 세션 수 기준(1,000)과 `/raw` 검사 보강, `publish-data.sh`가 `data/raw`가 없을 때 public을 올린 뒤 실패하는 점, 버킷의 TLS 강제와 버전 관리, ECR 태그 불변 설정.
