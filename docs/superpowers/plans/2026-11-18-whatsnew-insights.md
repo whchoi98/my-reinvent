@@ -1,0 +1,335 @@
+# What's New 인사이트와 기간 필터 구현 계획
+
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+
+**Goal:** What's New 공지를 누르면 AWS 사이트로 바로 가지 않고, 미리 만들어 둔 한국어와 영어 정리(무엇이 나왔는지, 주요 특징, 지원 리전, 가격, 핵심)를 보여 주고 맨 아래에 원문 주소를 둔다. 목록에는 기간 필터를 더한다. 2025년은 전 기간, 2026년은 10월부터 12월까지를 다룬다.
+
+**Architecture:** 수집기가 이미 받아 둔 공지 본문으로 Sonnet 5.5가 공지 하나에 호출 한 번으로 두 언어의 정리를 만든다(`work/insights/<연도>/<id>.json`). `build-whatsnew`가 목록을 월별 파일로 나누고 공지마다 상세 파일을 쓴다. 화면은 작은 색인 파일을 먼저 받고, 고른 기간의 월 파일만 받는다. 상세 화면은 공지의 상세 파일 하나를 받는다.
+
+**Tech Stack:** Python 3.12(uv, pytest), Anthropic SDK(`AnthropicBedrock`, 구조화된 출력), Next.js 16, TypeScript, vitest.
+
+**Spec:** `docs/superpowers/specs/2026-11-18-my-reinvent-design.md` 4절(저장 구조), 5절(수집), 6.3절, 7절. 사용자가 2026-11-18에 준 지시: 공지를 고르면 정리를 보여 주고 아래에 원문 주소를 둔다(예시 글을 함께 줌), 2025와 2026의 내용을 한글과 영어로 미리 적재한다, 기간별 필터를 둔다, 2026은 10월부터 12월까지, 2025는 전 기간을 수집한다.
+
+## Global Constraints
+
+- 정리를 만드는 모델은 Sonnet 5.5(`config.SONNET_MODEL`)뿐이다. 공지 하나에 호출 한 번으로 한국어와 영어를 함께 받는다.
+- 정리에는 공지의 제목과 본문에 있는 내용만 쓴다. 본문에 없는 수치, 기능, 리전, 요금을 더하지 않는다. 두 자리 이상의 수는 원문에 있어야 한다(검사한다).
+- 만든 글에는 이모지, 느낌표, 엠대시(—), 화살표(→), 가운데점(·), 주소를 넣지 않는다. 날짜와 원문 링크는 화면이 데이터에서 그린다.
+- AWS 서비스와 기능 이름은 원문 표기 그대로 둔다. 세션 제목은 번역하지 않는다(What's New 제목은 한국어 제목을 따로 둔다).
+- 목록과 홈에서 공지 제목은 사이트 안의 상세 화면으로 간다. AWS 원문 링크는 상세 화면 맨 아래에 둔다.
+- 화면이 쓰는 모든 것은 `public/data/whatsnew/` 아래에 미리 저장한다. 화면과 챗봇은 요청 시점에 AWS 사이트를 부르지 않는다.
+- 화면 문구는 한국어와 영어 둘 다 둔다. 장식용 이모지를 쓰지 않는다. 기존 화면의 클래스와 색을 따른다.
+- 계정 ID, ARN, 버킷 이름, 배포 주소를 저장소에 적지 않는다.
+- 테스트는 모델과 네트워크를 가짜로 바꾼다. 구현자는 실제 모델을 부르지 않고, `data/`를 건드리지 않고, `uv run reinvent ...`를 돌리지 않는다. 배포하지 않는다.
+- 코드, 주석, 커밋 메시지는 영어, 문서는 한국어다. 커밋 메시지 끝에 `Claude-Session: <session-url>` 줄을 둔다.
+- Python 과업은 `uv run pytest -q`, 웹 과업은 `web/`에서 `npx vitest run`, `npx tsc --noEmit`, `npm run build`가 통과해야 한다.
+
+## 시험으로 확인한 값 (2026-11-18)
+
+- What's New 목록 API로 2025년 전 기간은 2,306건이다(1월 140, 2월 143, 3월 231, 4월 213, 5월 206, 6월 204, 7월 48, 8월 106, 9월 212, 10월 213, 11월 399, 12월 191). 2026년 10월 1일부터는 450건이다(10월 231, 11월 219).
+- 본문은 평균 1,300자, 가장 긴 것이 556단어다. 본문이 빈 공지는 없고 분류가 없는 공지가 28건이다.
+- 공지의 공개 id는 `launch-…`, UUID, 그리고 100자가 넘는 긴 것이 있다. 모두 `[a-z0-9-]`만 쓴다.
+- 사용자의 예시와 같은 공지(Transit Gateway와 Gateway Load Balancer)로 아래 프롬프트를 시험했다. 16초, 입력 2,590토큰, 출력 1,642토큰, 공개 단가로 약 0.022달러다. 주요 특징 묶음 2개, 리전과 가격 줄, 핵심 두 문단이 예시와 같은 구성으로 나왔다.
+- 전체 비용 추정: 정리 2,756건에 약 61달러, 새로 늘어난 공지의 한국어 제목과 요약 약 2,100건에 약 8달러.
+
+## 데이터의 약속
+
+정리 한 벌(`Insight`):
+
+```json
+{
+  "headline": "AWS Transit Gateway, Gateway Load Balancer Native Integration 지원",
+  "benefit": "네트워크 보안 배포와 관리 간소화",
+  "lead": ["문단", "문단"],
+  "features": [{ "title": "Gateway Load Balancer 연결", "points": ["…", "…"] }],
+  "regions": "…", "pricing": "…", "oneLine": "…",
+  "takeaway": ["문단", "문단"]
+}
+```
+
+작업 기록 `work/insights/<연도>/<id>.json`:
+
+```json
+{ "inputHash": "16자", "promptVersion": "insight-1", "model": "…", "at": "2026-11-18T23:50:00+00:00", "ko": Insight, "en": Insight }
+```
+
+공개 파일(`public/data/whatsnew/` 아래):
+
+| 파일 | 내용 |
+|---|---|
+| `<연도>.json` | 지금과 같은 전체 목록. 항목마다 `insight`(참, 거짓)가 더해진다. 챗봇 서버가 읽는다. |
+| `<연도>/index.json` | `{ year, range: {from, to}, updatedAt, total, categories: [{id, label, count}], months: [{id: "2025-12", count}], latest: [항목 8개] }`. `months`와 `latest`는 최신순이다. |
+| `<연도>/months/<YYYY-MM>.json` | `{ year, month, items: [항목] }`. 최신순이다. |
+| `<연도>/items/<id>.json` | `{ id, year, date, url, title: {ko, en}, summary: {ko, en}, categories, products, insight: {ko, en} 또는 null, sessions: [] }` |
+
+목록 항목은 지금의 `NewsItem`에 `insight: boolean`을 더한 것이다. 공개 id는 `^[a-z0-9-]{1,160}$`이다.
+
+## 파일 구성
+
+| 파일 | 하는 일 | 과업 |
+|---|---|---|
+| `src/reinvent/config.py` | 연도별 What's New 기간(`whatsnew_from`, `whatsnew_to`) | 1 |
+| `src/reinvent/generate/insights.py` (새 파일) | 프롬프트, 스키마, 검사, 생성, 기록 읽기 | 1 |
+| `src/reinvent/cli.py` | `generate-insights` 명령, `collect-whatsnew`의 기간, `build-whatsnew`의 출력 | 1, 2 |
+| `src/reinvent/normalize/whatsnew.py` | 전체 목록, 색인, 월 파일, 상세 파일 쓰기 | 2 |
+| `scripts/publish-data.sh` | 꼭 있어야 하는 파일 목록에 색인 추가 | 2 |
+| `web/lib/site.ts`, `web/lib/nav.ts`, `web/lib/types.ts` | 주소와 형식 | 3 |
+| `web/lib/news.ts`, `web/lib/data.ts` | 기간 계산, 거르기, 여러 파일 받기 | 3 |
+| `web/components/whatsnew/whats-new.tsx` | 색인과 월 파일로 그리는 목록, 기간 필터, 신규 표시 | 3 |
+| `web/components/home/*`, `web/components/detail/rail.tsx`, `web/lib/pwa.ts` | 전체 목록 대신 색인과 상세 파일 사용 | 3 |
+| `web/app/[lang]/[year]/whats-new/[id]/page.tsx`, `web/components/whatsnew/news-detail.tsx` (새 파일) | 상세 화면 | 4 |
+| `web/lib/chat/tools.ts`, `web/lib/chat/agent.ts` | 답의 공지 링크를 사이트의 상세 화면으로 | 5 |
+| `scripts/verify-site.sh`, `docs/runbooks/deploy.md` | 배포 확인과 절차 | 5 |
+
+---
+
+### Task 1: 수집 기간과 정리 생성 (Python)
+
+**Files:**
+- Modify: `src/reinvent/config.py`, `src/reinvent/cli.py`
+- Create: `src/reinvent/generate/insights.py`
+- Test: `tests/test_config.py`, `tests/test_generate_insights.py` (새 파일), `tests/test_cli.py`
+
+**Interfaces:**
+- Consumes: `reinvent.generate.bedrock.JsonModel`, `Usage`; `reinvent.generate.batch.GenerateResult`; `reinvent.generate.whatsnew.public_id(entry)`; `reinvent.generate.style.has_hangul`, `style_problems`; `reinvent.text.clean_text`; `reinvent.errors.GenerateError(message, usage=None, answer=None)`; `LocalStore`.
+- Produces (과업 2가 쓴다):
+  - `config.Event`에 `whatsnew_to: date` 필드. `EVENTS[2025]`는 `whatsnew_from=date(2025, 1, 1)`, `whatsnew_to=date(2025, 12, 31)`. `EVENTS[2026]`은 `date(2026, 10, 1)`, `date(2026, 12, 31)`.
+  - `insights.INSIGHT_VERSION = "insight-1"`
+  - `insights.insight_key(year: int, public: str) -> str` → `work/insights/<year>/<public>.json`
+  - `insights.insight_hash(entry: dict) -> str` (제목과 `source_text(entry)`의 sha256 앞 16자)
+  - `insights.source_text(entry: dict) -> str` (`clean_text(bodyHtml)`의 앞 6,000자)
+  - `insights.load_insights(store: LocalStore, year: int) -> dict[str, dict]` (공개 id → 기록. 읽지 못하는 파일은 건너뛴다)
+  - `insights.current(record: dict | None, entry: dict) -> dict | None` (기록의 `inputHash`와 `promptVersion`이 지금 것과 같으면 `{"ko": …, "en": …}`, 아니면 `None`)
+  - `insights.insight_problems(answer: dict, source: str) -> list[str]`
+  - `insights.generate_insights(store, raw, model, *, keys=None, limit=None, concurrency=6, stop_after_failures=10, now=None, log=print) -> GenerateResult`
+  - CLI `generate-insights --year N [--keys a,b] [--limit N] [--concurrency N] [--stop-after-failures N]`
+
+- [ ] **Step 1: 기간 설정.** `Event`에 `whatsnew_to`를 더하고 위 값으로 바꾼다. `cli.collect_whats_new`는 `collect_whatsnew(client, args.year, event.whatsnew_from, event.whatsnew_to)`를 부른다. `tests/test_config.py`에 두 연도의 기간을 검사하는 테스트를 더하고, 기존 테스트 가운데 옛 기간에 기대던 것을 고친다. 수집기(`collectors/whatsnew.py`)는 고치지 않는다(끝 날짜가 미래여도 동작한다. 이 점을 가짜 응답으로 테스트 하나에 담는다: 끝 날짜가 응답의 가장 새 글보다 뒤여도 기간 안의 글을 모두 돌려준다).
+
+- [ ] **Step 2: 검사 함수의 실패하는 테스트.** `tests/test_generate_insights.py`에 아래 경우를 쓴다. 좋은 답 하나(`GOOD`)를 모듈 상수로 두고 경우마다 한 곳만 바꾼다.
+  - 좋은 답은 문제가 없다.
+  - `lead`가 0개이거나 3개, `takeaway`가 0개이거나 3개, `features`가 0개이거나 4개, 한 묶음의 `points`가 1개이거나 5개면 문제다.
+  - 한국어와 영어의 묶음 수가 다르면 문제다.
+  - 한국어 `lead`에 한글이 없으면 문제다. 영어 어느 칸에든 한글이 있으면 문제다.
+  - 어느 칸에든 `!`, 이모지(예: `🎉`, `1️⃣`), `—`, `→`, `·`, `http`가 있으면 문제다.
+  - 원문에 없는 두 자리 이상의 수(예: 원문에 `80`이 없는데 답에 `80%`)는 문제다. 원문에 `1,000`이 있고 답이 `1000`이면 문제가 아니다. 한 자리 수는 검사하지 않는다. `m7g.large`처럼 원문에 있는 이름 속의 수는 문제가 아니다.
+  - 길이: `headline`은 한국어 4~90자, 영어 4~140자. `benefit`은 한국어 2~50자, 영어 2~90자. `points`는 2~140자. `regions`, `pricing`은 2~400자. `oneLine`은 10~300자. `lead`와 `takeaway`의 문단은 10~600자. 범위를 벗어나면 문제다.
+  Run: `uv run pytest tests/test_generate_insights.py -q` → FAIL(모듈 없음).
+
+- [ ] **Step 3: `insights.py`의 스키마, 프롬프트, 검사.** 스키마는 `{"ko": Insight, "en": Insight}`이고 `additionalProperties: false`, 모든 칸이 `required`다. 배열에 `minItems`, `maxItems`를 쓰지 않는다(구조화된 출력이 받지 않는다. 개수는 `insight_problems`가 본다). 프롬프트는 아래 글자 그대로 쓴다(`{title}`, `{body}`만 채운다).
+
+```text
+AWS What's New 공지 하나를 읽고, 바쁜 엔지니어가 1분 안에 핵심을 파악할 수 있는 정리를 한국어(ko)와 영어(en)로 만든다. 두 언어는 같은 내용, 같은 구성이다.
+
+항목:
+- headline: 무엇이 나왔거나 바뀌었는지. 명사구로 끝낸다. 예: "AWS Transit Gateway, Gateway Load Balancer Native Integration 출시". 70자 이내(영어는 110자 이내).
+- benefit: 그래서 무엇이 좋아지는지를 한 구절로. 예: "보안 Inspection Architecture 간소화". 30자 이내(영어는 60자 이내).
+- lead: 문단 1~2개. 첫 문단은 무엇이 나왔는지 한 문장, 둘째 문단은 그것으로 달라지는 점을 1~2문장으로 쓴다.
+- features: 주요 특징 묶음. 묶음마다 title(짧은 명사구)과 points(2~4개)를 둔다. 묶음 수는 공지의 분량에 맞춘다. 리전 확장이나 버전 추가 같은 짧은 공지는 1개, 일반 공지는 2개, 큰 출시는 3개까지. points는 한 줄 명사구로 쓴다("~ 지원", "~ 자동 생성", "~ 불필요").
+- regions: 지원 리전. 본문에 적힌 대로 한 줄로 쓴다. 본문에 없으면 한국어는 "발표에 명시되지 않음", 영어는 "Not stated in the announcement".
+- pricing: 가격 정보 한 줄. 본문에 요금 설명이 없으면 그렇게 쓰고("별도 요금은 발표에 명시되지 않음"), 확인할 곳이 본문에 있으면 덧붙인다.
+- oneLine: 이 공지를 한 문장으로 줄인 말. 누가 한 말처럼 꾸미지 않는다.
+- takeaway: 문단 1~2개. 이번 변경의 핵심이 무엇인지와 어떤 환경이나 팀에 의미가 있는지를 쓴다. lead를 되풀이하지 않는다.
+
+지킬 것:
+- 본문과 제목에 있는 내용만 쓴다. 본문에 없는 수치, 기능, 리전, 요금, 효과를 더하지 않는다.
+- AWS 서비스와 기능 이름, 인스턴스 유형, 회사 이름은 원문 표기 그대로 둔다. 업계에서 영어로 쓰는 기술 용어는 한국어 정리에서도 영어로 둔다(Endpoint, Route Table, Workload 등).
+- 한국어 문장은 "~합니다"체로 쓴다. points와 headline, benefit은 명사구다.
+- 과장 표현("혁신적", "강력한", "획기적", "완벽한")과 느낌표, 이모지를 쓰지 않는다.
+- 엠대시(—), 화살표(→), 가운데점(·)을 쓰지 않는다.
+- 문장을 "오늘"이나 "이제"로 시작하지 않는다.
+- 날짜와 링크는 넣지 않는다(화면이 따로 보여 준다).
+
+공지 제목: {title}
+
+공지 본문:
+{body}
+```
+
+  다시 시도할 때는 프롬프트 끝에 아래를 붙인다(`{problems}`는 문제 목록을 `; `로 이은 것, 400자까지).
+
+```text
+
+앞선 답은 다음 이유로 쓸 수 없었다: {problems}
+같은 문제가 없도록 처음부터 다시 쓴다.
+```
+
+  수 검사는 답의 모든 글에서 `\d[\d,.]*\d`에 맞는 것을 찾아 쉼표와 끝의 마침표를 떼고, 같은 방식으로 다듬은 원문(제목과 `source_text`)에 들어 있는지 본다. 문제 문자열은 `"<언어>.<칸>: <이유>"` 꼴로 쓴다(예: `ko.features[1].points: 5 items`, `en.oneLine: number 80 is not in the source`).
+  Run: `uv run pytest tests/test_generate_insights.py -q` → 검사 테스트 PASS.
+
+- [ ] **Step 4: 생성 함수의 실패하는 테스트.** 가짜 모델(`complete(prompt, schema, max_tokens, system=None)`이 정해 둔 답을 차례로 돌려주고 받은 프롬프트를 기록)과 임시 폴더의 `LocalStore`로 쓴다.
+  - 공지 두 개에 좋은 답이면 `work/insights/<연도>/<id>.json` 두 개가 생기고 `written == 2`다. 기록에 `inputHash`, `promptVersion`, `model`, `at`, `ko`, `en`이 있다.
+  - 다시 돌리면 호출이 없고 `skipped == 2`다.
+  - 본문이 바뀐 공지와 `promptVersion`이 다른 기록은 다시 만든다.
+  - 첫 답에 문제가 있고 둘째 답이 좋으면 기록이 쓰이고, 둘째 호출의 프롬프트에 첫 답의 문제가 들어 있다. 두 번의 토큰이 `usage`에 더해진다.
+  - 두 번 다 문제면 `failed`에 공개 id가 들어가고 기록은 쓰이지 않으며, 마지막 답이 `work/rejected/insights/<연도>/<id>.json`에 남는다.
+  - 모델이 `GenerateError`를 던지면(예: 거절) 그 공지는 실패로 세고 다음 공지로 넘어간다.
+  - `keys`를 주면 그 공개 id만, `limit`를 주면 앞에서 그 수만 한다.
+  - 실패가 `stop_after_failures`번 이어지면 아직 시작하지 않은 공지를 시작하지 않는다.
+  Run → FAIL.
+
+- [ ] **Step 5: `generate_insights` 구현.** 공지 하나에 `model.complete(prompt, SCHEMA, 6000)` 한 번. 문제가 있으면 한 번 더. `ThreadPoolExecutor(max_workers=concurrency)`와 `as_completed`로 돌리고 공지마다 `log(f"{done}/{total} {public}: written ({in} in, {out} out)")` 또는 `failed: <이유>`를 남긴다. 예외나 Ctrl-C에서는 `shutdown(wait=True, cancel_futures=True)`로 대기 중인 것을 취소한다(`generate/sessions.py`와 같은 방식. 그 파일의 `_attempt`를 가져다 써도 되고, 가져다 쓰려면 공용 위치로 옮기지 말고 `from reinvent.generate.sessions import _attempt`로 쓴다). 기록의 `at`은 `now`(없으면 지금)의 UTC ISO 초 단위다.
+  Run: `uv run pytest tests/test_generate_insights.py -q` → PASS.
+
+- [ ] **Step 6: CLI.** `COMMANDS`에 `"generate-insights"`를 더한다. 인자는 `--limit`, `--concurrency`(기본 6), `--keys`, `--stop-after-failures`(기본 10). `raw/whatsnew/<연도>.json`이 없으면 `collect-whatsnew`를 먼저 돌리라는 오류로 끝난다. 결과는 기존 `report(result)`로 찍는다. `tests/test_cli.py`에 인자 전달과 원본이 없을 때의 오류를 검사하는 테스트를 더한다.
+
+- [ ] **Step 7: 전체 확인과 커밋.** `uv run pytest -q` 통과.
+
+```bash
+git add src/reinvent/config.py src/reinvent/generate/insights.py src/reinvent/cli.py tests/test_config.py tests/test_generate_insights.py tests/test_cli.py tests/test_collect_whatsnew.py
+git commit -m "feat: write a bilingual insight for every What's New announcement, widen the collection windows"
+```
+
+---
+
+### Task 2: 공개 파일 구성 (Python)
+
+**Files:**
+- Modify: `src/reinvent/normalize/whatsnew.py`, `src/reinvent/cli.py`, `scripts/publish-data.sh`
+- Test: `tests/test_normalize_whatsnew.py`, `tests/test_cli.py`
+
+**Interfaces:**
+- Consumes (과업 1): `insights.load_insights`, `insights.current`, `generate.whatsnew.load_generated`, `item_hash`, `public_id`.
+- Produces (과업 3, 4, 5가 읽는 파일): 위 "데이터의 약속"의 공개 파일 네 종류. `publish_whatsnew(store, raw) -> dict`는 `{"items": n, "categories": n, "months": n, "insights": n}`을 돌려준다.
+
+- [ ] **Step 1: 실패하는 테스트.** `tests/test_normalize_whatsnew.py`에 더한다. 원본 공지 네 개(두 달에 걸침, 하나는 분류 없음), 한국어 제목 기록 일부, 정리 기록 두 개(하나는 `inputHash`가 맞지 않음)로:
+  - `whatsnew/<연도>.json`의 항목 순서와 칸이 지금과 같고 `insight`가 맞는 기록이 있는 항목에만 참이다.
+  - `whatsnew/<연도>/index.json`: `total`, `range`, `updatedAt`(원본의 `fetchedAt`), `months`(최신순, 건수), `categories`(건수 내림차순), `latest`(최신순, 8개까지).
+  - `whatsnew/<연도>/months/<YYYY-MM>.json`: 그 달의 항목만, 최신순(`postedAt` 내림차순).
+  - `whatsnew/<연도>/items/<id>.json`: 칸이 약속과 같고, 맞는 기록이 있으면 `insight`에 `ko`와 `en`, 없으면 `null`.
+  - 다시 쓸 때 원본에서 빠진 공지의 상세 파일과 빈 달의 월 파일이 지워진다.
+  - 공개 id가 `^[a-z0-9-]{1,160}$`에 맞지 않는 공지가 있으면 `ReinventError`로 끝난다(파일 이름으로 쓰기 때문이다).
+  Run: `uv run pytest tests/test_normalize_whatsnew.py -q` → FAIL.
+
+- [ ] **Step 2: 구현.** `build_whatsnew(raw, generated=None, insights=None)`가 전체 목록(항목에 `insight`)을 만든다. 새 함수 `build_whatsnew_files(raw, generated, insights) -> dict[str, dict]`가 공개 키(`public/data/whatsnew/...`) → 내용의 사전을 돌려주고, `publish_whatsnew`가 그것을 쓰고 `store.list(f"public/data/whatsnew/{year}")`에서 사전에 없는 것을 지운다. 목록의 순서는 원본의 순서(이미 `postedAt` 내림차순)를 따른다. 상세 파일의 `summary`와 `title`은 목록 항목과 같은 값이다.
+
+- [ ] **Step 3: CLI와 스크립트.** `build_whats_new`는 `what's new items: N in C categories, M months, I insights`를 찍는다. `scripts/publish-data.sh`의 꼭 있어야 하는 파일 목록에 `public/data/whatsnew/2026/index.json`, `public/data/whatsnew/2025/index.json`을 더한다. `bash -n scripts/publish-data.sh`.
+
+- [ ] **Step 4: 전체 확인과 커밋.** `uv run pytest -q` 통과.
+
+```bash
+git add src/reinvent/normalize/whatsnew.py src/reinvent/cli.py scripts/publish-data.sh tests/test_normalize_whatsnew.py tests/test_cli.py
+git commit -m "feat: publish What's New as an index, month files and one detail file per announcement"
+```
+
+---
+
+### Task 3: 목록, 기간 필터, 홈 (웹)
+
+**Files:**
+- Modify: `web/lib/site.ts`, `web/lib/nav.ts`, `web/lib/types.ts`, `web/lib/news.ts`, `web/lib/data.ts`, `web/lib/pwa.ts`, `web/lib/format.ts`(필요하면), `web/lib/text/ko.ts`, `web/lib/text/en.ts`, `web/components/whatsnew/whats-new.tsx`, `web/components/home/home.tsx`, `web/components/home/topics-news.tsx`, `web/components/detail/rail.tsx`, `web/app/globals.css`
+- Test: `web/lib/news.test.ts`, `web/components/whatsnew/whats-new.test.tsx`, 그 밖에 바뀐 것의 기존 테스트
+
+**Interfaces:**
+- Consumes: 과업 2의 공개 파일.
+- Produces (과업 4, 5가 쓴다):
+  - `site.ts`: `NEWS_ID = /^[a-z0-9-]{1,160}$/`, `newsIndexUrl(year)` → `/data/whatsnew/<year>/index.json`, `newsMonthUrl(year, month)` → `/data/whatsnew/<year>/months/<month>.json`, `newsItemUrl(year, id)` → `/data/whatsnew/<year>/items/<id>.json`. `whatsNewUrl`은 지운다(브라우저는 전체 목록을 받지 않는다).
+  - `nav.ts`: `newsHref(lang, year, id)` → `/<lang>/<year>/whats-new/<id>`.
+  - `types.ts`: `Insight`, `NewsItem`에 `insight?: boolean`, `NewsIndexFile`, `NewsMonthFile`, `NewsDetailFile`(위 약속과 같은 칸).
+  - `news.ts`: `NewsQuery`에 `period: string`, `from: string`, `to: string`. `resolveSpan(query, months, today) -> { months: string[]; from: string; to: string }`. `filterNews`의 옵션에 `from`, `to`. `isFresh(date, today) -> boolean`.
+  - `data.ts`: `useLoadAll<T>(urls: string[]) -> { state: Loaded<T[]>; retry: () => void }`.
+
+기간의 규칙(`months`는 색인의 달 id, 최신순. `today`는 `YYYY-MM-DD`):
+
+| 주소의 값 | 받는 달 | 날짜 범위 |
+|---|---|---|
+| `from`이나 `to`가 있음(형식 `YYYY-MM-DD`) | 그 범위와 겹치는 달 | 준 값 그대로(없는 쪽은 열림) |
+| `period=all` | 모든 달 | 없음 |
+| `period=7d` | `today`에서 6일 전의 달부터 | 6일 전부터 |
+| `period=YYYY-MM`(색인에 있는 달) | 그 달 | 없음 |
+| 그 밖(기본) | 가장 새 달부터 세 달 | 없음 |
+
+`from`이나 `to`가 있으면 `period`는 무시하고 주소에도 쓰지 않는다. 형식이 틀린 값은 버린다. `from`이 `to`보다 뒤면 둘 다 버린다.
+
+- [ ] **Step 1: `news.ts`의 실패하는 테스트.** `resolveSpan`의 위 다섯 줄과 경계(색인에 없는 달, 틀린 날짜, 뒤바뀐 범위, 달이 세 개보다 적은 색인), `parseNewsQuery`와 `toNewsSearch`의 왕복(기본값이면 빈 문자열), `filterNews`의 날짜 범위(끝 날짜 포함), `isFresh`(오늘과 어제는 참, 그 전은 거짓). Run: `npx vitest run lib/news.test.ts` → FAIL.
+
+- [ ] **Step 2: `news.ts`, `site.ts`, `nav.ts`, `types.ts`, `data.ts` 구현.** `useLoadAll`은 기존 `load()`를 써서 모든 주소가 오면 `ready`(주소 순서의 배열), 하나라도 없으면 `missing`, 실패하면 `failed`다. 주소 목록이 바뀌면 곧바로 `loading`을 알린다(`useLoad`와 같은 규칙). 빈 목록은 `ready`와 빈 배열이다. Run → PASS.
+
+- [ ] **Step 3: 목록 화면.** `WhatsNewView`는 색인을 받고, `resolveSpan`으로 정한 달의 파일을 `useLoadAll`로 받는다. 색인이 온 뒤 달 파일을 받는 동안에도 머리와 필터는 그린다.
+  - 머리: `t.newsLead(longDate(index.range.from, lang), count(index.total))`와 표시 건수.
+  - 기간 줄(`role="group"`, 이름 `t.periodLabel`): 칩 `최근 3개월`(기본), `최근 7일`(가장 새 달이 `today`의 달이거나 그 앞 달일 때만), 달마다 한 칩(`monthLabel(id, lang)`과 건수. 한국어 `12월`, 영어 `Dec`), `전체 기간`. 그 옆에 날짜 입력 두 개(`type="date"`, `min`과 `max`는 색인의 범위, 이름 `t.periodFrom`, `t.periodTo`). 날짜를 넣으면 `from`, `to`가 바뀌고 칩은 눌리지 않은 상태가 된다.
+  - 분류 칩의 건수는 지금 받은 달의 항목으로 센다. 이름은 색인의 `categories`에서 읽는다.
+  - 항목의 제목은 `<Link prefetch={false} href={newsHref(lang, year, item.id)}>`다. AWS로 가는 링크는 목록에 두지 않는다.
+  - `isFresh(item.date, today)`인 항목에는 제목 앞에 `<span className="fresh">{t.fresh}</span>`을 둔다(한국어 `신규`, 영어 `New`).
+  - 결과가 없고 기간이 `전체 기간`이 아니면 빈 상태 안에 `t.periodWiden` 버튼을 둔다(누르면 `period=all`, `from`과 `to`를 비움).
+  - 더 보기의 키에 `period`, `from`, `to`를 넣는다.
+  - `today`는 `new Date().toISOString().slice(0, 10)`이고 테스트에서 넣을 수 있게 `NewsBody`의 선택 인자로 둔다.
+  기존 테스트를 새 구조에 맞게 고치고 위 항목마다 테스트를 둔다(서버 렌더링 문자열 검사는 기존 테스트의 방식을 따른다).
+
+- [ ] **Step 4: 홈, 세션 상세, 미리 받기.** `home.tsx`는 `useLoad<NewsIndexFile>(newsIndexUrl(year))`를 쓰고 `TopicsNews`는 `index.latest`의 앞 6개를 `newsHref`로 잇는다. `t.newsSub`는 `(from: string, n: string)`으로 바꿔 `"<날짜>부터 N건"`으로 쓴다(영어 `N announcements since <date>`). `rail.tsx`의 `RelatedNews`는 `session.whatsNew`의 id마다 `newsItemUrl`을 `useLoadAll`로 받아 제목을 `newsHref`로 잇는다(목록이 비면 아무것도 받지 않는다). `pwa.ts`의 미리 받는 목록에서 `whatsNewUrl(year)`를 `newsIndexUrl(year)`로 바꾼다. `web/public/sw.js`가 `/data/whatsnew/<year>.json`을 이름으로 다루는 곳이 있으면 색인 주소로 바꾸고 `VERSION`을 올린다.
+
+- [ ] **Step 5: 확인과 커밋.** `npx vitest run`, `npx tsc --noEmit`, `npm run build` 통과.
+
+```bash
+git add web/lib web/components web/app/globals.css web/public/sw.js
+git commit -m "feat: filter What's New by period and load it month by month, link titles to the site's own page"
+```
+
+---
+
+### Task 4: 상세 화면 (웹)
+
+**Files:**
+- Create: `web/app/[lang]/[year]/whats-new/[id]/page.tsx`, `web/components/whatsnew/news-detail.tsx`, `web/components/whatsnew/news-detail.test.tsx`
+- Modify: `web/lib/text/ko.ts`, `web/lib/text/en.ts`, `web/app/globals.css`
+
+**Interfaces:**
+- Consumes (과업 3): `NEWS_ID`, `newsItemUrl`, `newsHref`, `NewsDetailFile`, `Insight`, `useLoad`, `DataState`, `sectionHref`, `outsideHref`, `AWS_HOSTS`, `longDate`.
+- Produces: 주소 `/<lang>/<year>/whats-new/<id>`.
+
+화면의 순서(위에서 아래로):
+
+1. 목록으로 돌아가는 링크(`t.newsBack`, `sectionHref(lang, year, "whats-new")`).
+2. 분류 칩과 발표일(`t.newsDate`: 한국어 `발표일`, 영어 `Announced`. `<time dateTime>`과 `longDate`).
+3. `<h1>`: 정리의 `headline`. 그 아래 `benefit`을 한 줄로. 한국어 화면에서는 그 아래에 원문 제목을 `lang="en"`으로 작게 둔다.
+4. `lead`의 문단.
+5. `t.newsFeatures`(한국어 `주요 특징`, 영어 `Key features`) 아래에 묶음마다 `<h3>`와 `<ul>`.
+6. 정의 목록: `t.newsRegions`(`지원 리전`, `Regions`), `t.newsPricing`(`가격`, `Pricing`).
+7. `t.newsOneLine`(`한 줄 요약`, `In one line`): `oneLine`을 인용 부호 없이 강조 상자로.
+8. `t.newsTakeaway`(`핵심`, `Why it matters`): `takeaway`의 문단.
+9. 원문: `t.newsOriginal`(`AWS 원문 보기`, `Read the original on AWS`) 링크(`target="_blank"`, `rel="noopener noreferrer"`)와 그 아래 주소 글자. `outsideHref(url, AWS_HOSTS)`가 `null`이면 링크 없이 둔다.
+10. `t.newsNote`(`AI가 공지 원문을 바탕으로 정리했습니다. 정확한 내용은 원문을 확인하세요.` / `Written by AI from the original announcement. Check the original for exact details.`).
+
+`insight`가 `null`이면 3번의 제목은 `title[lang]`, 4~8번 대신 `summary[lang]`과 `t.newsNoInsight`(`정리가 아직 준비되지 않았습니다.` / `The write-up is not ready yet.`)를 보이고 9번은 그대로 둔다.
+
+- [ ] **Step 1: 실패하는 테스트.** `news-detail.test.tsx`: 정리가 있는 파일로 두 언어의 순서(머리, 특징 묶음 수, 리전, 가격, 한 줄 요약, 핵심, 원문 링크의 `href`와 `rel`)를 검사한다. 정리가 `null`인 파일, AWS가 아닌 `url`(링크 없음), 글 속의 `<script>`가 글자로만 나오는지를 검사한다. Run → FAIL.
+
+- [ ] **Step 2: 구현.** `page.tsx`는 `isLang`, `toYear`, `NEWS_ID.test(id)`가 아니면 `notFound()`. `NewsDetail({ lang, year, id })`는 `"use client"`, `useLoad<NewsDetailFile>(newsItemUrl(year, id))`와 `DataState`를 쓴다(없는 공지는 `DataState`의 "없음" 안내). 글은 모두 React 글자로 그린다(마크다운과 `dangerouslySetInnerHTML`을 쓰지 않는다). 세션 상세 화면이 문서 제목을 바꾸는 방식이 있으면 같은 방식으로 `headline`을 문서 제목에 넣는다. 스타일은 `globals.css`의 기존 변수와 `panel`, `chips`, `mono`를 쓰고 새 규칙은 `.ndetail` 아래에 둔다. 휴대폰 폭(390px)에서 넘치지 않게 한다.
+
+- [ ] **Step 3: 확인과 커밋.** `npx vitest run`, `npx tsc --noEmit`, `npm run build` 통과.
+
+```bash
+git add "web/app/[lang]/[year]/whats-new/[id]/page.tsx" web/components/whatsnew/news-detail.tsx web/components/whatsnew/news-detail.test.tsx web/lib/text/ko.ts web/lib/text/en.ts web/app/globals.css
+git commit -m "feat: show the stored write-up of an announcement with the original link at the end"
+```
+
+---
+
+### Task 5: 챗봇의 링크, 배포 확인, 절차 문서
+
+**Files:**
+- Modify: `web/lib/chat/tools.ts`, `web/lib/chat/agent.ts`, 그 테스트, `scripts/verify-site.sh`, `docs/runbooks/deploy.md`
+
+**Interfaces:**
+- Consumes: `newsHref`(과업 3), 공개 파일(과업 2).
+
+- [ ] **Step 1: 챗봇.** `search_whats_new`의 결과 항목에 `page`(`newsHref(lang, year, id)`)를 더하고 `url`은 그대로 둔다. 도구 설명과 시스템 프롬프트에 한 줄을 더한다: 공지를 말할 때는 제목을 `page`로 잇고, 방문자가 원문을 청할 때만 `url`을 쓴다. 테스트: 결과에 `page`가 있고 그 값이 `/<lang>/<year>/whats-new/<id>`이며, 프롬프트에 그 줄이 있다. 실패하는 테스트를 먼저 쓴다.
+
+- [ ] **Step 2: `scripts/verify-site.sh`.** 두 연도의 `/data/whatsnew/<연도>/index.json`이 200이고 `months`가 비어 있지 않은지, 색인의 첫 달 파일이 200인지, `latest`의 첫 항목의 상세 파일이 200이고 `id`가 같은지, 그 공지의 화면 `/ko/<연도>/whats-new/<id>`가 200인지 검사한다. 기존 검사의 방식(함수, 출력 형식)을 따른다. `bash -n scripts/verify-site.sh`.
+
+- [ ] **Step 3: `docs/runbooks/deploy.md`.** 명령 표에 `generate-insights`를 더하고, What's New를 갱신하는 순서를 적는다: `collect-whatsnew`, `generate-whatsnew`, `generate-insights`, `build-whatsnew`, `scripts/publish-data.sh`. 기간(2025는 전 기간, 2026은 10월 1일부터 12월 31일)과 공개 파일 구성, 정리 한 건의 비용(약 0.022달러)을 적는다.
+
+- [ ] **Step 4: 확인과 커밋.** `npx vitest run`, `npx tsc --noEmit`, `npm run build`, `bash -n scripts/verify-site.sh` 통과.
+
+```bash
+git add web/lib/chat scripts/verify-site.sh docs/runbooks/deploy.md
+git commit -m "feat: link announcements in answers to the site's page, check the new What's New files after a deploy"
+```
+
+---
+
+## 구현 뒤에 controller가 하는 일
+
+1. `collect-whatsnew`를 두 연도에 돌리고, 시범으로 공지 10건(짧은 리전 확장, 일반 공지, 큰 출시를 섞어)의 정리를 만든다. 결과를 읽고 프롬프트를 고칠지 정한다.
+2. 로컬 미리보기에서 목록, 기간 필터, 상세 화면을 헤드리스 브라우저로 점검한다(데스크톱과 휴대폰, 두 언어, 두 테마).
+3. 사용자에게 시범 결과를 보이고 전체 생성(약 70달러)과 배포의 승인을 받는다.
