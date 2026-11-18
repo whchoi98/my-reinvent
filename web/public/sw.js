@@ -9,16 +9,20 @@ const DATA = `ri-data-${VERSION}`;
 const IMAGES = `ri-img-${VERSION}`;
 const KEEP = [PAGES, ASSETS, DATA, IMAGES];
 const OFFLINE = "/offline.html";
-const MAX_IMAGES = 200;
+const LIMITS = { [PAGES]: 300, [ASSETS]: 300, [DATA]: 400, [IMAGES]: 200 };
+const PAGE_WAIT_MS = 4000; // on a stalled connection a stored page is shown after this long
 
 self.addEventListener("install", (event) => {
-  event.waitUntil(caches.open(PAGES).then((cache) => cache.add(OFFLINE)).then(() => self.skipWaiting()));
+  event.waitUntil(
+    caches.open(PAGES).then((cache) => cache.add(OFFLINE)).catch(() => undefined).then(() => self.skipWaiting()),
+  );
 });
 
 self.addEventListener("activate", (event) => {
   event.waitUntil(
     caches.keys()
       .then((names) => Promise.all(names.filter((name) => name.startsWith("ri-") && !KEEP.includes(name)).map((name) => caches.delete(name))))
+      .catch(() => undefined)
       .then(() => self.clients.claim()),
   );
 });
@@ -28,53 +32,76 @@ function storable(response) {
   return Boolean(response) && response.ok && response.type === "basic" && !response.redirected;
 }
 
-// Pages: the network first, so a deploy shows at once; the stored copy when the network fails.
-async function page(request) {
-  const cache = await caches.open(PAGES);
+// Storing never decides what the visitor gets: a full or blocked cache must not break a good answer.
+async function keep(name, key, response) {
   try {
-    const response = await fetch(request);
-    if (storable(response)) await cache.put(request, response.clone());
-    return response;
-  } catch (error) {
-    // Every screen is one static shell per path; the query string is read in the browser.
-    const stored = (await cache.match(request)) || (await cache.match(request, { ignoreSearch: true }));
-    if (stored) return stored;
-    if (request.mode === "navigate") {
-      const offline = await cache.match(OFFLINE);
-      if (offline) return offline;
+    const cache = await caches.open(name);
+    await cache.put(key, response);
+    const keys = await cache.keys();
+    const extra = keys.length - LIMITS[name];
+    if (extra > 0) await Promise.all(keys.slice(0, extra).map((old) => cache.delete(old)));
+  } catch {
+    // No room or no access: the answer was still delivered.
+  }
+}
+
+async function lookup(name, key) {
+  try {
+    return await (await caches.open(name)).match(key);
+  } catch {
+    return undefined;
+  }
+}
+
+// Pages: the network first, so a deploy shows at once; the stored copy when the network fails or stalls.
+// Every screen is one static shell per path and reads its query string in the browser, so a page is
+// stored under its path alone. That keeps one copy per screen however many searches were made.
+async function page(event) {
+  const request = event.request;
+  const key = new URL(request.url).pathname;
+  const network = fetch(request).then((response) => {
+    if (storable(response) && (response.headers.get("content-type") || "").startsWith("text/html")) {
+      event.waitUntil(keep(PAGES, key, response.clone()));
     }
+    return response;
+  });
+  const copy = await lookup(PAGES, key);
+  if (copy) {
+    // A stored copy exists: do not let a connection that is up but stalled keep the visitor waiting.
+    const slow = new Promise((resolve) => setTimeout(() => resolve(null), PAGE_WAIT_MS));
+    const first = await Promise.race([network.catch(() => null), slow]);
+    if (first) return first;
+    event.waitUntil(network.catch(() => undefined));
+    return copy;
+  }
+  try {
+    return await network;
+  } catch (error) {
+    const offline = await lookup(PAGES, OFFLINE);
+    if (offline) return offline;
     throw error;
   }
 }
 
 // Build files and images never change under the same address.
-async function stored(request, name, limit) {
-  const cache = await caches.open(name);
-  const hit = await cache.match(request);
+async function stored(event, name) {
+  const hit = await lookup(name, event.request);
   if (hit) return hit;
-  const response = await fetch(request);
-  if (storable(response)) {
-    await cache.put(request, response.clone());
-    if (limit) {
-      const keys = await cache.keys();
-      await Promise.all(keys.slice(0, Math.max(0, keys.length - limit)).map((key) => cache.delete(key)));
-    }
-  }
+  const response = await fetch(event.request);
+  if (storable(response)) event.waitUntil(keep(name, event.request, response.clone()));
   return response;
 }
 
 // Data: answer from the stored copy at once and refresh it behind the scenes.
-function data(event) {
-  return caches.open(DATA).then(async (cache) => {
-    const hit = await cache.match(event.request);
-    const update = fetch(event.request).then(async (response) => {
-      if (storable(response)) await cache.put(event.request, response.clone());
-      return response;
-    });
-    if (!hit) return update;
-    event.waitUntil(update.catch(() => undefined));
-    return hit;
+async function data(event) {
+  const hit = await lookup(DATA, event.request);
+  const update = fetch(event.request).then((response) => {
+    if (storable(response)) event.waitUntil(keep(DATA, event.request, response.clone()));
+    return response;
   });
+  if (!hit) return update;
+  event.waitUntil(update.catch(() => undefined));
+  return hit;
 }
 
 self.addEventListener("fetch", (event) => {
@@ -83,39 +110,56 @@ self.addEventListener("fetch", (event) => {
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
   const path = url.pathname;
-  if (path.startsWith("/api/") || path === "/healthz" || path === "/sw.js") return;
-  if (request.mode === "navigate" || request.headers.get("RSC") === "1" || url.searchParams.has("_rsc")) {
-    event.respondWith(page(request));
+  if (path.startsWith("/api/") || path.startsWith("/downloads/") || path === "/healthz" || path === "/sw.js") return;
+  // The framework's own payload requests (RSC) are left to the network: when one fails offline the
+  // framework loads the whole page instead, and that load is answered from the stored pages.
+  if (request.headers.get("RSC") === "1" || url.searchParams.has("_rsc")) return;
+  if (request.mode === "navigate") {
+    event.respondWith(page(event));
   } else if (path.startsWith("/_next/static/") || path.startsWith("/icons/")) {
-    event.respondWith(stored(request, ASSETS));
+    event.respondWith(stored(event, ASSETS));
   } else if (path.startsWith("/data/")) {
     event.respondWith(data(event));
   } else if (path.startsWith("/img/")) {
-    event.respondWith(stored(request, IMAGES, MAX_IMAGES));
+    event.respondWith(stored(event, IMAGES));
   }
 });
 
 // After the first visit the page asks for the main screens and the list data to be stored ahead of time.
+// Only this site's own screens and data files are accepted, whatever the message says.
+function warmable(path) {
+  if (typeof path !== "string") return null;
+  let url;
+  try {
+    url = new URL(path, self.location.origin);
+  } catch {
+    return null;
+  }
+  if (url.origin !== self.location.origin || url.search || url.hash) return null;
+  const name = url.pathname;
+  if (/^\/data\/[\w./-]+\.json$/.test(name) && !name.includes("..")) return name;
+  if (/^\/(ko|en)(\/\d{4}(\/(sessions|agenda|whats-new))?)?$/.test(name)) return name;
+  return null;
+}
+
 async function warm(paths) {
-  const pages = await caches.open(PAGES);
-  const assets = await caches.open(ASSETS);
-  const dataCache = await caches.open(DATA);
-  for (const path of paths) {
-    if (typeof path !== "string" || !path.startsWith("/") || path.startsWith("//")) continue;
+  for (const given of paths) {
+    const path = warmable(given);
+    if (!path) continue;
     try {
       const response = await fetch(path, { credentials: "same-origin" });
       if (!storable(response)) continue;
       if (path.startsWith("/data/")) {
-        await dataCache.put(path, response);
+        await keep(DATA, path, response);
         continue;
       }
       const html = await response.clone().text();
-      await pages.put(path, response);
+      await keep(PAGES, path, response);
       const files = [...new Set(html.match(/\/_next\/static\/[^"'\\\s)]+/g) || [])];
       await Promise.all(files.map(async (file) => {
-        if (await assets.match(file)) return;
+        if (await lookup(ASSETS, file)) return;
         const got = await fetch(file);
-        if (storable(got)) await assets.put(file, got);
+        if (storable(got)) await keep(ASSETS, file, got);
       }));
     } catch {
       // Offline or blocked: the next visit tries again.

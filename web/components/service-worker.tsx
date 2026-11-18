@@ -16,19 +16,30 @@ export function ServiceWorker({ lang }: { lang: Lang }) {
       try {
         const registration = await navigator.serviceWorker.ready;
         if ((navigator as Navigator & { connection?: { saveData?: boolean } }).connection?.saveData) return;
+        let warmed = false;
         try {
-          if (sessionStorage.getItem(WARMED)) return;
-          sessionStorage.setItem(WARMED, "1");
+          warmed = sessionStorage.getItem(WARMED) === "1";
         } catch {
           // Storage blocked: warm up on every visit instead.
         }
-        registration.active?.postMessage({ type: "warm", urls: warmUrls(lang) });
+        if (warmed || !registration.active) return;
+        registration.active.postMessage({ type: "warm", urls: warmUrls(lang) });
+        try {
+          sessionStorage.setItem(WARMED, "1");
+        } catch {
+          // Storage blocked: nothing to remember.
+        }
       } catch {
         // The site works without the service worker.
       }
     };
     const register = () => {
-      navigator.serviceWorker.register("/sw.js").then(warm, () => undefined);
+      try {
+        // Reading navigator.serviceWorker itself throws in some browsers when site data is blocked.
+        navigator.serviceWorker.register("/sw.js").then(warm, () => undefined);
+      } catch {
+        // The site works without the service worker.
+      }
     };
 
     if (document.readyState === "complete") register();
