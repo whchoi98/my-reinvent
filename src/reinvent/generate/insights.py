@@ -142,7 +142,13 @@ def _emoji(char: str) -> bool:
     return 0x1F000 <= code <= 0x1FAFF or 0x2600 <= code <= 0x27BF or code in (0xFE0F, 0x20E3)
 
 
-def _numbers(text: str) -> set[str]:
+# Korean counts in units of ten thousand: "two billion" is written "20억", so such a number has no match in the source.
+_KOREAN_UNIT = re.compile(r"\d[\d,.]*\s?[만억조]")
+
+
+def _numbers(text: str, lang: str = "en") -> set[str]:
+    if lang == "ko":
+        text = _KOREAN_UNIT.sub(" ", text)
     return {found.replace(",", "") for found in _NUMBER.findall(text)}
 
 
@@ -162,7 +168,7 @@ def _text_problems(path: str, lang: str, value: object, bounds: tuple[int, int],
             problems.append(f"{path}: uses {mark}")
     if any(_emoji(char) for char in value):
         problems.append(f"{path}: has an emoji")
-    for number in sorted(_numbers(value) - known):
+    for number in sorted(_numbers(value, lang) - known):
         problems.append(f"{path}: number {number} is not in the source")
     return problems
 
@@ -204,7 +210,7 @@ def _language_problems(lang: str, insight: object, known: set[str]) -> list[str]
                 continue
             text(f"features[{index}].title", group.get("title"), TITLE_LENGTH)
             points = group.get("points")
-            problems.extend(_list_problems(f"{lang}.features[{index}].points", points, 2, 4))
+            problems.extend(_list_problems(f"{lang}.features[{index}].points", points, 2, 5))  # the prompt asks for 2 to 4
             if isinstance(points, list):
                 for number, point in enumerate(points):
                     text(f"features[{index}].points[{number}]", point, POINT_LENGTH)

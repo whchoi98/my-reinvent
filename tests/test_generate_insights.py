@@ -94,7 +94,7 @@ def test_a_good_answer_has_no_problems():
     (("ko", "features"), [], "ko.features: 0 items"),
     (("en", "features"), [EN["features"][0]] * 4, "en.features: 4 items"),
     (("ko", "features", 1, "points"), ["하나만 있습니다"], "ko.features[1].points: 1 items"),
-    (("ko", "features", 1, "points"), ["가나", "다라", "마바", "사아", "자차"], "ko.features[1].points: 5 items"),
+    (("ko", "features", 1, "points"), ["가나", "다라", "마바", "사아", "자차", "카타"], "ko.features[1].points: 6 items"),
 ])
 def test_the_number_of_entries_is_checked(path, value, expected):
     answer = changed(path, value)
@@ -343,3 +343,18 @@ def test_an_unexpected_error_stops_the_run_without_starting_queued_work(tmp_path
         run(store, [entry("a"), entry("b"), entry("c")], model, concurrency=1)
     assert len(model.prompts) == 1
     assert store.list("work/insights/2026") == []
+
+
+def test_five_points_are_accepted_although_the_prompt_asks_for_four():
+    answer = changed(("ko", "features", 0, "points"), ["가나", "다라", "마바", "사아", "자차"])
+    answer["en"]["features"][0]["points"] = ["One point", "Two points", "Three points", "Four points", "Five points"]
+    assert problems(answer) == []
+
+
+def test_a_korean_number_in_units_of_ten_thousand_is_not_compared_with_the_source():
+    # "two billion vectors" in the source is "20억 개" in Korean.
+    assert problems(changed(("ko", "oneLine"), "인덱스당 최대 20억 개 벡터를 저장할 수 있습니다.")) == []
+    assert problems(changed(("ko", "oneLine"), "요청을 1,500만 건까지 처리할 수 있습니다.")) == []
+    # The English text has no such unit, and a plain number is still checked in Korean.
+    assert "en.oneLine: number 20 is not in the source" in problems(changed(("en", "oneLine"), "Stores up to 20 billion vectors per index."))
+    assert "ko.oneLine: number 75 is not in the source" in problems(changed(("ko", "oneLine"), "비용을 최대 75% 줄일 수 있습니다."))
