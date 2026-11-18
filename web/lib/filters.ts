@@ -15,6 +15,16 @@ export const QUERY_BUDGET = 1800;
 const MAX_QUERY = 100;
 const MAX_VALUES = 40;
 
+/** The first characters of a query, cut between code points so an emoji is never split. */
+function cut(query: string): string {
+  return [...query].slice(0, MAX_QUERY).join("");
+}
+
+/** Plain code-unit order, the same in every locale. "~" sorts after letters and digits. */
+export function compareText(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
 export function emptyFilters(): Filters {
   const facets = Object.fromEntries(FACETS.map((facet) => [facet, [] as string[]])) as Record<FacetName, string[]>;
   return { q: "", facets, newOnly: false, pinnedOnly: false, sort: null, view: "cards" };
@@ -23,7 +33,7 @@ export function emptyFilters(): Filters {
 export function parseFilters(search: string): Filters {
   const params = new URLSearchParams(search);
   const filters = emptyFilters();
-  filters.q = (params.get("q") ?? "").slice(0, MAX_QUERY);
+  filters.q = cut(params.get("q") ?? "");
   for (const facet of FACETS) {
     filters.facets[facet] = (params.get(facet) ?? "").split(",").filter(Boolean).slice(0, MAX_VALUES);
   }
@@ -43,11 +53,11 @@ export function toSearch(filters: Filters): string {
   if (filters.sort) tail.push(`sort=${filters.sort}`);
   if (filters.view === "table") tail.push("view=table");
   const head: string[] = [];
-  const q = filters.q.trim().slice(0, MAX_QUERY);
+  const q = cut(filters.q.trim());
   if (q) head.push(`q=${encodeURIComponent(q)}`);
   const length = (parts: string[]) => parts.reduce((sum, part) => sum + part.length + 1, 0);
   for (const facet of FACETS) {
-    const values = filters.facets[facet].map(encodeURIComponent);
+    const values = filters.facets[facet].slice(0, MAX_VALUES).map(encodeURIComponent);
     while (values.length && length([...head, `${facet}=${values.join(",")}`, ...tail]) > QUERY_BUDGET) values.pop();
     if (values.length) head.push(`${facet}=${values.join(",")}`);
   }
@@ -110,8 +120,8 @@ export function firstSlot(session: IndexSession, day?: string): Slot | null {
 }
 
 export function sortSessions(sessions: IndexSession[], sort: Sort, options: { day?: string; scores?: Map<string, number> }): IndexSession[] {
-  // Plain code-unit order: "~" sorts after letters, so sessions without a code or a slot come last.
-  const compare = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+  // Sessions without a code or a slot sort last ("~").
+  const compare = compareText;
   const time = (session: IndexSession) => {
     const slot = firstSlot(session, options.day);
     return slot ? slot.date + slot.start : "~";

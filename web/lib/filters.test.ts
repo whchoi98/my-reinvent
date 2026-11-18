@@ -34,6 +34,16 @@ describe("filters", () => {
     expect(parseFilters(search).facets.service.length).toBeGreaterThan(10);
   });
 
+  it("cuts a long query between characters and never writes more values than it reads back", () => {
+    const filters = { ...emptyFilters(), q: "a".repeat(99) + "😀" + "tail" };
+    const search = toSearch(filters);
+    expect(parseFilters(search).q).toBe("a".repeat(99) + "😀");
+    const many = emptyFilters();
+    many.facets.topic = Array.from({ length: 60 }, (_, index) => `t${index}`);
+    expect(parseFilters(toSearch(many)).facets.topic).toEqual(many.facets.topic.slice(0, 40));
+    expect(toSearch(many).split(",").length).toBe(40);
+  });
+
   it("matches words, facets and flags together", () => {
     expect(applyFilters(ALL, { ...emptyFilters(), q: "agentcore" }, NONE)).toEqual([A]);
     expect(applyFilters(ALL, { ...emptyFilters(), q: "ada" }, NONE)).toEqual([B]);

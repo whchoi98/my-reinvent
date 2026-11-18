@@ -10,6 +10,7 @@ describe("ics", () => {
 
   it("escapes text and folds long lines by bytes", () => {
     expect(escapeText("a,b;c\\d\ne")).toBe("a\\,b\\;c\\\\d\\ne");
+    expect(escapeText("a\rb\r\nc")).toBe("a\\nb\\nc");
     const lines = fold("SUMMARY:" + "가".repeat(60));
     expect(lines.length).toBeGreaterThan(1);
     for (const line of lines) expect(new TextEncoder().encode(line).length).toBeLessThanOrEqual(75);

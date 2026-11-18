@@ -48,5 +48,8 @@ describe("agenda", () => {
     ]);
     expect(buildAgenda([pinned, best, third], { ...options, maxPerDay: 2 }).days[0].items).toHaveLength(2);
     expect(buildAgenda([pinned, best], { ...options, fill: false }).filled).toBe(0);
+    const repeat = session("R4", { times: [slot("2026-12-02", "09:00", "10:00"), slot("2026-12-03", "09:00", "10:00")] });
+    const twice = buildAgenda([repeat], { pins: new Set<string>(), ranked: ranked(repeat, repeat), fill: true });
+    expect(twice.days.map((entry) => entry.date)).toEqual(["2026-12-02"]);
   });
 });

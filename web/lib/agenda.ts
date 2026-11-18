@@ -46,11 +46,13 @@ export function buildAgenda(
   if (options.fill) {
     const perDay = new Map<string, number>();
     for (const item of placed) perDay.set(item.slot.date, (perDay.get(item.slot.date) ?? 0) + 1);
+    const seen = new Set(placed.map((item) => item.session.key));
     for (const { session } of options.ranked) {
-      if (options.pins.has(session.key)) continue;
+      if (options.pins.has(session.key) || seen.has(session.key)) continue;
       const slot = session.times.find((candidate) => (perDay.get(candidate.date) ?? 0) < maxPerDay && fits(candidate, taken()));
       if (!slot) continue;
       placed.push({ session, slot, pinned: false });
+      seen.add(session.key);
       perDay.set(slot.date, (perDay.get(slot.date) ?? 0) + 1);
       filled += 1;
     }

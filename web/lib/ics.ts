@@ -18,7 +18,7 @@ export function utcStamp(date: string, time: string, utcOffsetMinutes: number): 
 }
 
 export function escapeText(value: string): string {
-  return value.replace(/\\/g, "\\\\").replace(/;/g, "\\;").replace(/,/g, "\\,").replace(/\r?\n/g, "\\n");
+  return value.replace(/\\/g, "\\\\").replace(/;/g, "\\;").replace(/,/g, "\\,").replace(/\r\n|\r|\n/g, "\\n");
 }
 
 /** Lines of at most 75 bytes; continuation lines start with a space. */
@@ -41,20 +41,23 @@ export function fold(line: string): string[] {
   return lines;
 }
 
+/** Identifiers and addresses go in as they are, on one line. */
+const oneLine = (value: string): string => value.replace(/[\r\n]+/g, " ");
+
 export function toIcs(events: IcsEvent[], options: { utcOffsetMinutes: number; now: Date; name: string }): string {
   const lines = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//my-reinvent//agenda//EN", "CALSCALE:GREGORIAN",
-    "METHOD:PUBLISH", `X-WR-CALNAME:${escapeText(options.name).replace(/\\,/g, ",")}`];
+    "METHOD:PUBLISH", `X-WR-CALNAME:${escapeText(options.name)}`];
   for (const event of events) {
     lines.push(
       "BEGIN:VEVENT",
-      `UID:${event.uid}@my-reinvent`,
+      `UID:${oneLine(event.uid)}@my-reinvent`,
       `DTSTAMP:${stamp(options.now)}`,
       `DTSTART:${utcStamp(event.date, event.start, options.utcOffsetMinutes)}`,
       `DTEND:${utcStamp(event.date, event.end, options.utcOffsetMinutes)}`,
       `SUMMARY:${escapeText(event.summary)}`,
       `LOCATION:${escapeText(event.location)}`,
       `DESCRIPTION:${escapeText(`${event.description}\n${event.url}`)}`,
-      `URL:${event.url}`,
+      `URL:${oneLine(event.url)}`,
       "END:VEVENT",
     );
   }

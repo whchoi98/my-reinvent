@@ -1,4 +1,4 @@
-import { firstSlot } from "./filters";
+import { compareText, firstSlot } from "./filters";
 import type { IndexSession } from "./types";
 
 export const POSITIONS = ["exec", "manager", "practitioner", "beginner"] as const;
@@ -52,5 +52,5 @@ export function rank(sessions: IndexSession[], prefs: Prefs): Ranked[] {
   return sessions
     .map((session) => ({ session, ...scoreSession(session, prefs) }))
     .filter((entry) => entry.score > 0)
-    .sort((a, b) => b.score - a.score || time(a.session).localeCompare(time(b.session)) || a.session.key.localeCompare(b.session.key));
+    .sort((a, b) => b.score - a.score || compareText(time(a.session), time(b.session)) || compareText(a.session.key, b.session.key));
 }
