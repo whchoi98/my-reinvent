@@ -83,6 +83,10 @@ spec:
                   name: web-chat
                   key: hashSecret
                   optional: true
+            # Questions one address may send in ten minutes (the code's default is 20).
+            # Stays below the firewall's /api/chat rule of 100 in five minutes.
+            - name: CHAT_IP_LIMIT
+              value: "60"
           resources:
             requests:
               cpu: 250m
