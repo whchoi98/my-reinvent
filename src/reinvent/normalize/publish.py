@@ -1,0 +1,133 @@
+from __future__ import annotations
+
+from dataclasses import asdict
+from datetime import datetime, timezone
+
+from reinvent.normalize.labels import LEVEL_LABELS, day_label, label
+from reinvent.normalize.model import Normalized, Session, SessionTime
+from reinvent.store import LocalStore
+from reinvent.text import lead
+
+LANGS = ("ko", "en")
+
+# facet name in the index -> (Session attribute, label dimension)
+_LIST_FACETS = (
+    ("topic", "topics", "topic"),
+    ("service", "services", "service"),
+    ("role", "roles", "role"),
+    ("industry", "industries", "industry"),
+    ("interest", "interests", "interest"),
+)
+
+
+def pick(texts: dict[str, str | None], lang: str) -> str:
+    """The text in the language, or the English text when that language is not written yet."""
+    return texts.get(lang) or texts.get("en") or ""
+
+
+def _time(slot: SessionTime) -> dict:
+    return {"date": slot.date, "start": slot.start, "end": slot.end, "venue": slot.venue, "room": slot.room}
+
+
+def index_entry(session: Session, lang: str) -> dict:
+    return {
+        "key": session.key,
+        "code": session.code,
+        "title": pick(session.title, lang),
+        "titleOriginal": session.title.get("en") or "",
+        "oneLine": lead(pick(session.abstract, lang)),
+        "type": session.type,
+        "level": session.level,
+        "topics": session.topics,
+        "services": session.services,
+        "roles": session.roles,
+        "industries": session.industries,
+        "interests": session.interests,
+        "times": [_time(slot) for slot in session.times],
+        "speakers": [speaker.name for speaker in session.speakers],
+        "video": {"id": session.video.id, "durationSec": session.video.duration_sec} if session.video else None,
+        "hasDetail": False,
+        "newLaunch": session.new_launch,
+    }
+
+
+def build_facets(normalized: Normalized, lang: str) -> dict:
+    """The values each filter offers, with display names in one language."""
+    sessions = normalized.sessions
+
+    def options(dimension: str, used: set[str]) -> list[dict]:
+        english = normalized.labels.get(dimension, {})
+        rows = [{"id": slug, "label": label(dimension, slug, english.get(slug, slug), lang)} for slug in used]
+        return sorted(rows, key=lambda row: (row["label"].casefold(), row["id"]))
+
+    facets: dict[str, list[dict]] = {
+        name: options(dimension, {value for session in sessions for value in getattr(session, attribute)})
+        for name, attribute, dimension in _LIST_FACETS
+    }
+    facets["type"] = options("type", {session.type for session in sessions if session.type})
+    facets["venue"] = options("venue", {slot.venue for session in sessions for slot in session.times if slot.venue})
+    facets["level"] = [
+        {"id": level, "label": LEVEL_LABELS[level][lang]}
+        for level in sorted({session.level for session in sessions if session.level in LEVEL_LABELS})
+    ]
+    facets["day"] = [
+        {"id": day, "label": day_label(day, lang)}
+        for day in sorted({slot.date for session in sessions for slot in session.times})
+    ]
+    return facets
+
+
+def session_detail(session: Session, has_transcript: bool) -> dict:
+    video = session.video
+    return {
+        "key": session.key,
+        "year": session.year,
+        "code": session.code,
+        "title": {lang: pick(session.title, lang) for lang in LANGS},
+        "abstract": {lang: pick(session.abstract, lang) for lang in LANGS},
+        "type": session.type,
+        "level": session.level,
+        "tags": {
+            "topics": session.topics,
+            "services": session.services,
+            "roles": session.roles,
+            "industries": session.industries,
+            "interests": session.interests,
+        },
+        "speakers": [asdict(speaker) for speaker in session.speakers],
+        "times": [_time(slot) for slot in session.times],
+        "video": {
+            "id": video.id,
+            "url": video.url,
+            "durationSec": video.duration_sec,
+            "publishedAt": video.published_at,
+        } if video else None,
+        "summary": None,
+        "detail": None,
+        "chapters": [],
+        "whatsNew": [],
+        "related": [],
+        "download": None,
+        "source": {"abstract": session.source_abstract, "transcript": has_transcript},
+        "generated": None,
+    }
+
+
+def publish_sessions(store: LocalStore, normalized: Normalized, *, now: datetime | None = None) -> None:
+    """Write the two index files and one detail file per session under public/data/<year>/."""
+    year = normalized.year
+    generated_at = (now or datetime.now(timezone.utc)).isoformat(timespec="seconds")
+    caption_index = f"raw/youtube/{year}/captions/_index.json"
+    captioned = set(store.read_json(caption_index)) if store.exists(caption_index) else set()
+
+    for lang in LANGS:
+        store.write_json(f"public/data/{year}/index.{lang}.json", {
+            "year": year,
+            "lang": lang,
+            "generatedAt": generated_at,
+            "facets": build_facets(normalized, lang),
+            "sessions": [index_entry(session, lang) for session in normalized.sessions],
+        })
+    for session in normalized.sessions:
+        has_transcript = session.video is not None and session.video.id in captioned
+        store.write_json(f"public/data/{year}/sessions/{session.key}.json", session_detail(session, has_transcript))

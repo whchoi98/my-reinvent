@@ -1,0 +1,159 @@
+from datetime import datetime, timezone
+
+from reinvent.normalize.model import Normalized, Session, SessionTime, Speaker, Video
+from reinvent.normalize.publish import build_facets, index_entry, pick, publish_sessions, session_detail
+from reinvent.store import LocalStore
+
+NOW = datetime(2026, 11, 18, 3, 0, tzinfo=timezone.utc)
+
+
+def catalog_session():
+    return Session(
+        key="2026-ANT319", year=2026, code="ANT319",
+        title={"en": "Tips for querying Apache Iceberg", "ko": None},
+        abstract={"en": "Learn practical strategies. Walk away with a plan.", "ko": None},
+        source_abstract="catalog", type="chalk-talk", level=300,
+        topics=["analytics"], services=["amazon-redshift"], roles=["data-engineer"],
+        industries=["financial-services"], interests=["cost-optimization"], features=["discussion"],
+        times=[
+            SessionTime("2026-11-30", "16:00", "17:00", "mgm-grand", "MGM Grand | Level 3 | Premier 311"),
+            SessionTime("2026-12-02", "10:00", "11:00", "venetian", "Venetian | Level 2 | Titian 2204"),
+        ],
+        speakers=[Speaker("Nita Shah", "AWS", "Sr. WW SSA SQL Analytics")],
+        new_launch=True,
+    )
+
+
+def video_session():
+    return Session(
+        key="2025-CMP307", year=2025, code="CMP307",
+        title={"en": "Graviton", "ko": "그래비톤"},
+        abstract={"en": "The abstract.", "ko": None},
+        source_abstract="youtube-description", type="breakout-session", level=300, topics=["compute"],
+        video=Video("vidCMP30700", "https://www.youtube.com/watch?v=vidCMP30700", 2649, "2025-12-07"),
+    )
+
+
+LABELS_2026 = {
+    "type": {"chalk-talk": "Chalk talk"},
+    "topic": {"analytics": "Analytics"},
+    "service": {"amazon-redshift": "Amazon Redshift"},
+    "role": {"data-engineer": "Data Engineer"},
+    "industry": {"financial-services": "Financial Services"},
+    "interest": {"cost-optimization": "Cost Optimization"},
+    "feature": {"discussion": "Discussion"},
+    "venue": {"mgm-grand": "MGM Grand", "venetian": "Venetian"},
+}
+
+
+def test_pick_falls_back_to_english():
+    assert pick({"en": "Graviton", "ko": "그래비톤"}, "ko") == "그래비톤"
+    assert pick({"en": "Graviton", "ko": None}, "ko") == "Graviton"
+    assert pick({"en": None, "ko": None}, "en") == ""
+
+
+def test_index_entry_for_a_catalog_session():
+    assert index_entry(catalog_session(), "ko") == {
+        "key": "2026-ANT319",
+        "code": "ANT319",
+        "title": "Tips for querying Apache Iceberg",
+        "titleOriginal": "Tips for querying Apache Iceberg",
+        "oneLine": "Learn practical strategies.",
+        "type": "chalk-talk",
+        "level": 300,
+        "topics": ["analytics"],
+        "services": ["amazon-redshift"],
+        "roles": ["data-engineer"],
+        "industries": ["financial-services"],
+        "interests": ["cost-optimization"],
+        "times": [
+            {"date": "2026-11-30", "start": "16:00", "end": "17:00", "venue": "mgm-grand",
+             "room": "MGM Grand | Level 3 | Premier 311"},
+            {"date": "2026-12-02", "start": "10:00", "end": "11:00", "venue": "venetian",
+             "room": "Venetian | Level 2 | Titian 2204"},
+        ],
+        "speakers": ["Nita Shah"],
+        "video": None,
+        "hasDetail": False,
+        "newLaunch": True,
+    }
+
+
+def test_index_entry_for_a_video_session_uses_the_korean_title_when_present():
+    entry = index_entry(video_session(), "ko")
+    assert entry["title"] == "그래비톤"
+    assert entry["titleOriginal"] == "Graviton"
+    assert entry["video"] == {"id": "vidCMP30700", "durationSec": 2649}
+    assert entry["times"] == [] and entry["speakers"] == []
+    assert index_entry(video_session(), "en")["title"] == "Graviton"
+
+
+def test_facets_list_used_values_with_names_in_the_language():
+    normalized = Normalized(2026, [catalog_session()], LABELS_2026)
+    korean = build_facets(normalized, "ko")
+    assert sorted(korean) == ["day", "industry", "interest", "level", "role", "service", "topic", "type", "venue"]
+    assert korean["topic"] == [{"id": "analytics", "label": "분석"}]
+    assert korean["service"] == [{"id": "amazon-redshift", "label": "Amazon Redshift"}]
+    assert korean["type"] == [{"id": "chalk-talk", "label": "초크 토크"}]
+    assert korean["level"] == [{"id": 300, "label": "300 – 고급"}]
+    assert korean["venue"] == [{"id": "mgm-grand", "label": "MGM Grand"}, {"id": "venetian", "label": "Venetian"}]
+    assert korean["day"] == [
+        {"id": "2026-11-30", "label": "11월 30일 (월)"},
+        {"id": "2026-12-02", "label": "12월 2일 (수)"},
+    ]
+    english = build_facets(normalized, "en")
+    assert english["topic"] == [{"id": "analytics", "label": "Analytics"}]
+    assert english["day"][0] == {"id": "2026-11-30", "label": "Mon, Nov 30"}
+
+
+def test_session_detail_shape():
+    detail = session_detail(video_session(), has_transcript=True)
+    assert detail == {
+        "key": "2025-CMP307",
+        "year": 2025,
+        "code": "CMP307",
+        "title": {"ko": "그래비톤", "en": "Graviton"},
+        "abstract": {"ko": "The abstract.", "en": "The abstract."},
+        "type": "breakout-session",
+        "level": 300,
+        "tags": {"topics": ["compute"], "services": [], "roles": [], "industries": [], "interests": []},
+        "speakers": [],
+        "times": [],
+        "video": {"id": "vidCMP30700", "url": "https://www.youtube.com/watch?v=vidCMP30700",
+                  "durationSec": 2649, "publishedAt": "2025-12-07"},
+        "summary": None,
+        "detail": None,
+        "chapters": [],
+        "whatsNew": [],
+        "related": [],
+        "download": None,
+        "source": {"abstract": "youtube-description", "transcript": True},
+        "generated": None,
+    }
+    catalog = session_detail(catalog_session(), has_transcript=False)
+    assert catalog["speakers"] == [{"name": "Nita Shah", "company": "AWS", "title": "Sr. WW SSA SQL Analytics"}]
+    assert catalog["video"] is None
+    assert catalog["source"] == {"abstract": "catalog", "transcript": False}
+
+
+def test_publish_writes_both_indexes_and_one_file_per_session(tmp_path):
+    store = LocalStore(tmp_path)
+    store.write_json("raw/youtube/2025/captions/_index.json", {"vidCMP30700": {"lang": "en", "asr": False, "events": 9}})
+    other = video_session()
+    other.key, other.code, other.video = "2025-yt-vidNOCAP000", None, Video("vidNOCAP000", "u", 60, "2025-12-08")
+    publish_sessions(store, Normalized(2025, [video_session(), other], {"type": {"breakout-session": "Breakout session"},
+                                                                         "topic": {"compute": "Compute"}}), now=NOW)
+
+    korean = store.read_json("public/data/2025/index.ko.json")
+    assert (korean["year"], korean["lang"], korean["generatedAt"]) == (2025, "ko", "2026-11-18T03:00:00+00:00")
+    assert [s["key"] for s in korean["sessions"]] == ["2025-CMP307", "2025-yt-vidNOCAP000"]
+    assert korean["facets"]["topic"] == [{"id": "compute", "label": "컴퓨팅"}]
+    assert store.read_json("public/data/2025/index.en.json")["lang"] == "en"
+    assert store.read_json("public/data/2025/sessions/2025-CMP307.json")["source"]["transcript"] is True
+    assert store.read_json("public/data/2025/sessions/2025-yt-vidNOCAP000.json")["source"]["transcript"] is False
+    assert store.list("public/data/2025") == [
+        "public/data/2025/index.en.json",
+        "public/data/2025/index.ko.json",
+        "public/data/2025/sessions/2025-CMP307.json",
+        "public/data/2025/sessions/2025-yt-vidNOCAP000.json",
+    ]
