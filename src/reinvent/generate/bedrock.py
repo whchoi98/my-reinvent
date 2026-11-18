@@ -24,10 +24,15 @@ class JsonModel(Protocol):
 
 
 class BedrockJson:
-    """Sonnet on Bedrock, answering with JSON that follows a schema."""
+    """Sonnet on Bedrock, answering with JSON that follows a schema.
 
-    def __init__(self, model: str, region: str, client=None) -> None:
+    Sonnet 5.5 thinks before it answers and thinking counts toward `max_tokens`. Content
+    generation runs at low effort, where the model keeps thinking short or skips it.
+    """
+
+    def __init__(self, model: str, region: str, client=None, effort: str = "low") -> None:
         self.model = model
+        self._effort = effort
         if client is None:
             from anthropic import AnthropicBedrock  # imported here so the tests need no AWS setup
 
@@ -40,7 +45,7 @@ class BedrockJson:
                 model=self.model,
                 max_tokens=max_tokens,
                 messages=[{"role": "user", "content": prompt}],
-                output_config={"format": {"type": "json_schema", "schema": schema}},
+                output_config={"effort": self._effort, "format": {"type": "json_schema", "schema": schema}},
             )
         except Exception as error:
             raise GenerateError(f"model call failed: {type(error).__name__}: {error}") from None

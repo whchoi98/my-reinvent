@@ -36,7 +36,7 @@ def test_a_good_answer_is_parsed_and_the_call_carries_the_schema():
     assert (usage.input_tokens, usage.output_tokens) == (11, 4)
     assert client.calls == [{
         "model": "m", "max_tokens": 99, "messages": [{"role": "user", "content": "hello"}],
-        "output_config": {"format": {"type": "json_schema", "schema": SCHEMA}},
+        "output_config": {"effort": "low", "format": {"type": "json_schema", "schema": SCHEMA}},
     }]
 
 

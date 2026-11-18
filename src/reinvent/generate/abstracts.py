@@ -14,6 +14,8 @@ from reinvent.store import LocalStore
 
 PROMPT_VERSION = "abstract-ko-1"
 MIN_ABSTRACT = 40  # shorter abstracts carry nothing to summarize
+TOKENS_PER_SESSION = 700  # an answer for one session is about 300 tokens
+THINKING_ROOM = 4000  # thinking counts toward max_tokens
 
 SCHEMA = {
     "type": "object", "additionalProperties": False, "required": ["items"],
@@ -103,7 +105,7 @@ def generate_abstracts(
         todo = todo[:limit]
 
     def call(batch: list[Session]) -> tuple[dict[str, dict], Usage]:
-        answer, usage = model.complete(build_prompt(batch, type_names), SCHEMA, 600 * len(batch) + 500)
+        answer, usage = model.complete(build_prompt(batch, type_names), SCHEMA, TOKENS_PER_SESSION * len(batch) + THINKING_ROOM)
         return {item["key"]: item for item in answer.get("items", []) if "key" in item}, usage
 
     def save(session: Session, answer: dict) -> None:

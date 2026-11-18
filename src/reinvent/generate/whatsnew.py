@@ -15,6 +15,8 @@ from reinvent.text import clean_text
 
 PROMPT_VERSION = "whatsnew-ko-1"
 BODY_LIMIT = 1500
+TOKENS_PER_ITEM = 500  # an answer for one announcement is about 200 tokens
+THINKING_ROOM = 4000  # thinking counts toward max_tokens
 
 SCHEMA = {
     "type": "object", "additionalProperties": False, "required": ["items"],
@@ -119,7 +121,7 @@ def generate_whatsnew(
     lock = threading.Lock()
 
     def call(batch: list[dict]) -> tuple[dict[str, dict], Usage]:
-        answer, usage = model.complete(build_prompt(batch), SCHEMA, 400 * len(batch) + 500)
+        answer, usage = model.complete(build_prompt(batch), SCHEMA, TOKENS_PER_ITEM * len(batch) + THINKING_ROOM)
         return {item["id"]: item for item in answer.get("items", []) if "id" in item}, usage
 
     def save(entry: dict, answer: dict) -> None:
