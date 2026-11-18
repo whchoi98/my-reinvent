@@ -133,11 +133,10 @@ def generate_whatsnew(
                 "summary": answer["summary"].strip(),
                 "category": answer["category"],
             }
+            store.write_json(work_key(year), {"items": items})
 
     result = run_batches(
         todo, key=public_id, call=call, validate=lambda entry, answer: validate(answer),
         save=save, batch_size=batch_size, concurrency=concurrency, log=log,
     )
-    if result.written:
-        store.write_json(work_key(year), {"items": items})
     return result

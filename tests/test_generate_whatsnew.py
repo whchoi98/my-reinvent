@@ -1,8 +1,10 @@
 import json
+
+import pytest
 from datetime import datetime, timezone
 
 from reinvent.generate.bedrock import Usage
-from reinvent.generate.whatsnew import PROMPT_VERSION, generate_whatsnew, item_hash, public_id, validate, work_key
+from reinvent.generate.whatsnew import BODY_LIMIT, PROMPT_VERSION, body_text, generate_whatsnew, item_hash, public_id, validate, work_key
 from reinvent.store import LocalStore
 
 NOW = datetime(2026, 11, 18, 9, 0, tzinfo=timezone.utc)
@@ -71,7 +73,36 @@ def test_batches_and_limit(tmp_path):
 def test_body_is_cut_and_public_id_drops_the_namespace():
     assert public_id(entry("launch-a")) == "launch-a"
     long_entry = entry("launch-a", body="<p>" + "word " * 1000 + "</p>")
+    assert len(body_text(long_entry)) == BODY_LIMIT
+    first = entry("launch-a", body="<p>" + "a" * BODY_LIMIT + "x</p>")
+    second = entry("launch-a", body="<p>" + "a" * BODY_LIMIT + "y</p>")
+    assert item_hash(first) == item_hash(second)
     assert item_hash(long_entry) != item_hash(entry("launch-a"))
+
+
+def test_progress_survives_a_crash(tmp_path):
+    class Crashing(FakeModel):
+        def complete(self, prompt, schema, max_tokens):
+            if self.sent:
+                raise RuntimeError("boom")
+            return super().complete(prompt, schema, max_tokens)
+
+    store = LocalStore(tmp_path)
+    with pytest.raises(RuntimeError):
+        run(store, Crashing(), entry("launch-a"), entry("launch-b"), batch_size=1)
+    assert list(store.read_json(work_key(2026))["items"]) == ["launch-a"]
+
+
+def test_invalid_answer_is_not_written(tmp_path):
+    class English(FakeModel):
+        def complete(self, prompt, schema, max_tokens):
+            answer, usage = super().complete(prompt, schema, max_tokens)
+            return {"items": [{**item, "title": "English only title"} for item in answer["items"]]}, usage
+
+    store = LocalStore(tmp_path)
+    result = run(store, English(), entry("launch-a"))
+    assert (result.written, result.failed) == (0, ["launch-a"])
+    assert not store.exists(work_key(2026))
 
 
 def test_validate():
