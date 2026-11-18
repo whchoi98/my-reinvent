@@ -17,7 +17,15 @@ done
 BUCKET="$(terraform -chdir="$ROOT/infra/terraform/base" output -raw content_bucket)"
 
 aws s3 sync "$DATA/public/" "s3://$BUCKET/public/" \
-  --delete --cache-control "public, max-age=300" --only-show-errors
-aws s3 sync "$DATA/raw/" "s3://$BUCKET/raw/" --only-show-errors
+  --exclude "img/*" --delete --cache-control "public, max-age=300" --only-show-errors
+if [ -d "$DATA/public/img" ]; then
+  aws s3 sync "$DATA/public/img/" "s3://$BUCKET/public/img/" \
+    --delete --cache-control "public, max-age=86400" --only-show-errors
+fi
+for private in raw work; do
+  if [ -d "$DATA/$private" ]; then
+    aws s3 sync "$DATA/$private/" "s3://$BUCKET/$private/" --only-show-errors
+  fi
+done
 
-echo "published $(find "$DATA/public" -type f | wc -l) public files and $(find "$DATA/raw" -type f | wc -l) raw files"
+echo "published $(find "$DATA/public" -type f | wc -l) public files"

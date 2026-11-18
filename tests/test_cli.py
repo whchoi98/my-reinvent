@@ -179,3 +179,17 @@ def test_generate_whatsnew_then_build(tmp_path, monkeypatch, capsys):
     assert cli.main(["--data-dir", str(tmp_path), "build-whatsnew", "--year", "2026"]) == 0
     item = store.read_json("public/data/whatsnew/2026.json")["items"][0]
     assert (item["title"]["ko"], item["categories"]) == ("A 출시", ["compute"])
+
+
+def test_collect_thumbnails_reports_counts(tmp_path, monkeypatch, capsys):
+    from reinvent import cli
+    from reinvent.collectors.thumbnails import ThumbResult
+
+    store = LocalStore(tmp_path)
+    store.write_json("raw/catalog/2026/sessions-2026-11-18.json", {"total": 1, "items": [{
+        "code": "AIM333", "title": "T", "type": "Chalk talk", "abstract": "A.",
+        "attributevalues": [], "times": [], "participants": [],
+    }]})
+    monkeypatch.setattr(cli, "collect_thumbnails", lambda *args, **options: ThumbResult(saved=3, kept=2, missing=["x"]))
+    assert cli.main(["--data-dir", str(tmp_path), "collect-thumbnails", "--year", "2026"]) == 0
+    assert "thumbnails saved: 3  kept: 2  missing: 1" in capsys.readouterr().out

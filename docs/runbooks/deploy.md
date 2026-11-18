@@ -50,7 +50,8 @@ scripts/verify-site.sh
 | 바뀐 것 | 실행할 것 |
 |---|---|
 | 웹 코드 | `scripts/build-web.sh`, `k8s/web/install.sh diff`, `k8s/web/install.sh apply` |
-| 데이터 | `uv run reinvent build --year <연도>`, `scripts/publish-data.sh` |
+| 데이터 | `uv run reinvent build --year <연도>`, `uv run reinvent build-whatsnew --year <연도>`, `scripts/publish-data.sh` |
+| 생성한 글과 썸네일 | `uv run reinvent generate-abstracts --year 2026`, `uv run reinvent generate-whatsnew --year <연도>`, `uv run reinvent collect-thumbnails --year 2025`을 돌린 뒤 위의 데이터 줄을 실행한다. 생성 명령은 Bedrock의 Sonnet 5.5를 부르므로 비용이 든다. 이미 만든 항목은 다시 만들지 않는다 |
 | 매니페스트 | `k8s/web/install.sh diff`, `k8s/web/install.sh apply` |
 | CloudFront, WAF | `terraform -chdir=infra/terraform/edge apply` |
 

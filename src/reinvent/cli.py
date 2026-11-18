@@ -10,6 +10,7 @@ import httpx
 from reinvent import config
 from reinvent.captions import import_captions
 from reinvent.collectors.catalog import collect_sessions
+from reinvent.collectors.thumbnails import collect_thumbnails
 from reinvent.collectors.whatsnew import collect_whatsnew
 from reinvent.collectors.youtube import collect_videos
 from reinvent.errors import ReinventError
@@ -140,6 +141,13 @@ def build_whats_new(store: LocalStore, args: argparse.Namespace) -> None:
     print(f"what's new items: {len(public['items'])} in {len(public['categories'])} categories")
 
 
+def collect_thumbs(store: LocalStore, args: argparse.Namespace) -> None:
+    normalized = load_normalized(store, args.year)
+    with httpx.Client(timeout=30, headers={"user-agent": "Mozilla/5.0"}) as client:
+        result = collect_thumbnails(client, store, normalized.sessions, args.year, limit=args.limit)
+    print(f"thumbnails saved: {result.saved}  kept: {result.kept}  missing: {len(result.missing)}")
+
+
 COMMANDS = {
     "collect-youtube": collect_youtube,
     "collect-catalog": collect_catalog,
@@ -149,6 +157,7 @@ COMMANDS = {
     "build-whatsnew": build_whats_new,
     "generate-abstracts": generate_abstract_summaries,
     "generate-whatsnew": generate_whats_new,
+    "collect-thumbnails": collect_thumbs,
 }
 
 
@@ -159,8 +168,9 @@ def main(argv: list[str] | None = None) -> int:
     for name, handler in COMMANDS.items():
         command = commands.add_parser(name)
         command.add_argument("--year", type=int, required=True)
-        if name.startswith("generate-"):
+        if name.startswith("generate-") or name == "collect-thumbnails":
             command.add_argument("--limit", type=int, default=None)
+        if name.startswith("generate-"):
             command.add_argument("--batch-size", type=int, default=None)
             command.add_argument("--concurrency", type=int, default=4)
         if name == "import-captions":
