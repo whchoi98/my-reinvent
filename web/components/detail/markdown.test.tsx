@@ -54,4 +54,34 @@ describe("Markdown", () => {
     expect(html).not.toContain("<button");
     expect(html).toContain("09:45");
   });
+
+  describe("insideLinks", () => {
+    it("renders same-site paths as links", () => {
+      const html = renderToStaticMarkup(<Markdown source={"[세션](/ko/sessions/2026-ANT319) 와 [session](/en/news)"} insideLinks />);
+      expect(html).toContain('<a href="/ko/sessions/2026-ANT319">세션</a>');
+      expect(html).toContain('<a href="/en/news">session</a>');
+    });
+
+    it("keeps everything else as plain text", () => {
+      for (const href of [
+        "https://docs.aws.amazon.com/", "//evil.example/ko/x", "/ko", "/other/ko/x", "/ko/../data/x", "/ko/x?a=1", "/ko/x#y",
+        "javascript:alert(1)", "/img/a.png", "/api/chat", "ko/x",
+      ]) {
+        const html = renderToStaticMarkup(<Markdown source={`[글자](${href})`} insideLinks />);
+        expect(html, href).not.toContain("<a");
+        expect(html, href).toContain("글자");
+      }
+    });
+
+    it("still turns time links into buttons", () => {
+      const html = renderToStaticMarkup(<Markdown source={"[09:45](#t=585)"} onSeek={() => {}} insideLinks />);
+      expect(html).toContain('data-seek="585"');
+    });
+
+    it("changes nothing for callers that do not pass it", () => {
+      const html = renderToStaticMarkup(<Markdown source={"[세션](/ko/sessions/2026-ANT319)"} />);
+      expect(html).not.toContain("<a");
+      expect(html).toContain("세션");
+    });
+  });
 });

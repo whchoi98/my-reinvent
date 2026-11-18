@@ -109,6 +109,22 @@ export const ko = {
   linkedSessions: "연결된 세션",
   newsEmptyTitle: "조건에 맞는 공지가 없습니다", newsEmptyBody: "검색어나 분류를 바꿔 보세요.",
   openOriginal: "AWS 원문 보기",
+  // AI assistant
+  chatOpen: "AI 도우미 열기", chatName: "AI 도우미", chatSub: "re:Invent와 AWS 질문에 답합니다",
+  chatClose: "닫기", chatEnlarge: "확대", chatRestore: "원래 크기", chatNew: "새 대화",
+  chatNotice: "AI가 만든 답이라 틀릴 수 있습니다. 대화는 저장하지 않습니다.",
+  chatIntro: "re:Invent 세션과 AWS 서비스를 물어보세요.",
+  chatEx1: "에이전틱 AI를 다루는 300 수준 세션을 추천해 주세요",
+  chatEx2: "이번 달 Amazon Bedrock 공지를 요약해 주세요",
+  chatEx3: "S3 Express One Zone은 언제 쓰나요?",
+  chatInputLabel: "질문", chatInputPh: "질문을 입력하세요", chatSend: "보내기", chatStop: "멈추기", chatRetry: "다시 시도",
+  chatMove: "창 옮기기. 화살표 키로 16px씩 움직입니다", chatResize: "크기 조절",
+  chatToolSearch: "세션을 찾는 중", chatToolNews: "공지를 찾는 중", chatToolSession: "세션 내용을 읽는 중", chatToolDocs: "AWS 문서를 찾는 중",
+  chatErrRate: "잠시 뒤에 다시 물어봐 주세요. 짧은 시간에 질문이 많았습니다.",
+  chatErrBudget: "오늘 준비한 답변 한도를 모두 썼습니다. 내일 다시 이용해 주세요.",
+  chatErrBlocked: "보안 필터가 이 질문을 막았습니다. 표현을 바꿔 보세요.",
+  chatErrOffline: "연결이 끊겼습니다. 연결되면 다시 시도해 주세요.",
+  chatErrFailed: "답을 만들지 못했습니다. 다시 시도해 주세요.",
 };
 
 export type Text = typeof ko;

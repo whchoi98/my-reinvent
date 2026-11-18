@@ -5,6 +5,7 @@ import type { Metadata, Viewport } from "next";
 import { notFound } from "next/navigation";
 import type { ReactNode } from "react";
 
+import { ChatWidget } from "@/components/chat/chat-widget";
 import { ServiceWorker } from "@/components/service-worker";
 import { SiteFooter } from "@/components/site-footer";
 import { SiteHeader } from "@/components/site-header";
@@ -58,6 +59,7 @@ export default async function RootLayout({
         {children}
         <SiteFooter lang={lang} />
         <ServiceWorker lang={lang} />
+        <ChatWidget lang={lang} />
       </body>
     </html>
   );

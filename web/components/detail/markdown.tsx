@@ -1,3 +1,4 @@
+import Link from "next/link";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 
@@ -5,8 +6,23 @@ import { insidePath } from "@/lib/safe-url";
 
 const SEEK = /^#t=(\d+)$/;
 
-/** A write-up in Markdown. Raw HTML is not rendered, images come only from /img/, and only time links are links. */
-export function Markdown({ source, onSeek }: { source: string; onSeek?: (sec: number) => void }) {
+const SITE_PREFIXES = ["/ko/", "/en/"];
+
+/** A plain path of this site under a language, otherwise null. */
+function sitePath(href: string | undefined): string | null {
+  if (!href) return null;
+  for (const prefix of SITE_PREFIXES) {
+    const path = insidePath(href, prefix);
+    if (path) return path;
+  }
+  return null;
+}
+
+/**
+ * A write-up in Markdown. Raw HTML is not rendered, images come only from /img/, and only time links are
+ * links. With `insideLinks`, plain paths under /ko/ and /en/ also become links; any other link stays text.
+ */
+export function Markdown({ source, onSeek, insideLinks = false }: { source: string; onSeek?: (sec: number) => void; insideLinks?: boolean }) {
   return (
     <div className="md">
       <ReactMarkdown
@@ -19,7 +35,9 @@ export function Markdown({ source, onSeek }: { source: string; onSeek?: (sec: nu
               if (!onSeek) return <span>{children}</span>;
               return <button type="button" className="seek" data-seek={sec} onClick={() => onSeek(sec)}>{children}</button>;
             }
-            // The write-ups are generated: only time links may become links.
+            const path = insideLinks ? sitePath(href) : null;
+            if (path) return <Link href={path}>{children}</Link>;
+            // The write-ups are generated: only time links (and, when asked, paths of this site) may become links.
             return <span>{children}</span>;
           },
           img({ src, alt }) {
