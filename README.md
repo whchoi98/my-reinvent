@@ -12,6 +12,9 @@ AWS re:Invent 2025와 2026의 세션, 영상, What's New를 한곳에서 찾고 
 | `tools/pc-captions/` | PC에서 자막을 받는 스크립트와 안내문 |
 | `docs/runbooks/` | 운영 절차 |
 | `data/` | 버킷 구조를 본뜬 로컬 폴더. git이 추적하지 않는다 |
+| `web/` | Next.js 앱 |
+| `infra/terraform/` | AWS 자원 (`base`, `edge`) |
+| `k8s/web/` | 클러스터에 올리는 매니페스트 |
 
 ## 준비
 
@@ -45,6 +48,10 @@ uv run reinvent build-whatsnew --year 2026      # What's New JSON
 | `data/work/` | 생성 중간 산출물. 공개하지 않는다 |
 | `data/public/` | 사이트가 읽는 JSON |
 | `data/inbox/` | PC에서 받은 자막 묶음을 올리는 곳 |
+
+## 배포
+
+사이트는 CloudFront, 내부 ALB, EKS의 `reinvent` 네임스페이스, S3 버킷으로 이루어진다. 순서와 명령은 `docs/runbooks/deploy.md`에 있다. 배포 주소와 계정 값은 저장소에 적지 않는다.
 
 ## 자막
 

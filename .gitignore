@@ -24,6 +24,7 @@ node_modules/
 # web build output
 web/.next/
 web/next-env.d.ts
+*.tsbuildinfo
 
 # deployment values that must not be committed
 .kubeconfig

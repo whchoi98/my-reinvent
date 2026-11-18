@@ -1,0 +1,73 @@
+# 배포 절차
+
+사이트는 CloudFront, 내부 ALB, EKS의 `reinvent` 네임스페이스, S3 버킷으로 이루어진다. 배포는 사용자의 승인을 받은 뒤에만 실행한다.
+
+## 구성
+
+| 위치 | 내용 |
+|---|---|
+| `infra/terraform/base` | 이미지 저장소(ECR), 콘텐츠 버킷(S3), 내부 ALB의 보안 그룹 |
+| `k8s/web` | 전용 NodePool, 웹 Deployment와 Service, 내부 ALB를 만드는 Ingress |
+| `infra/terraform/edge` | CloudFront 배포, VPC origin, WAF, 버킷 정책 |
+| `scripts/` | 이미지 빌드, 데이터 올리기, 배포 확인 |
+
+Terraform 상태는 각 폴더의 로컬 파일이고 git이 추적하지 않는다. 배포 주소, 계정 ID, 이미지 주소는 저장소에 적지 않는다.
+
+## 처음 배포
+
+내부 ALB는 Ingress를 적용해야 생기고, CloudFront는 그 ALB를 찾아 연결한다. 그래서 순서를 지킨다.
+
+```bash
+# 1. 기반 자원
+terraform -chdir=infra/terraform/base init
+terraform -chdir=infra/terraform/base apply
+
+# 2. 이미지
+scripts/build-web.sh
+
+# 3. 클러스터 접속 정보와 워크로드
+aws eks update-kubeconfig --region ap-northeast-2 --name ow-on-gpu --kubeconfig .kubeconfig
+k8s/web/install.sh diff
+k8s/web/install.sh apply
+
+# 4. 공개 경로
+terraform -chdir=infra/terraform/edge init
+terraform -chdir=infra/terraform/edge apply
+
+# 5. 데이터
+scripts/publish-data.sh
+
+# 6. 확인
+scripts/verify-site.sh
+```
+
+- 3번에서 Karpenter가 Graviton 노드를 새로 띄우므로 몇 분 걸린다.
+- 4번의 CloudFront 배포는 10분 안팎 걸린다.
+- 주소는 `terraform -chdir=infra/terraform/edge output -raw site_domain`으로 본다.
+
+## 다시 배포
+
+| 바뀐 것 | 실행할 것 |
+|---|---|
+| 웹 코드 | `scripts/build-web.sh`, `k8s/web/install.sh diff`, `k8s/web/install.sh apply` |
+| 데이터 | `uv run reinvent build --year <연도>`, `scripts/publish-data.sh` |
+| 매니페스트 | `k8s/web/install.sh diff`, `k8s/web/install.sh apply` |
+| CloudFront, WAF | `terraform -chdir=infra/terraform/edge apply` |
+
+데이터는 CloudFront가 5분 동안 캐시한다. 올린 뒤 5분 안에 반영된다.
+
+## 내리기
+
+만든 순서의 반대로 지운다. 버킷에는 내용이 있으므로 Terraform이 지우지 못한다. 버킷을 지우려면 먼저 내용을 직접 비운다.
+
+```bash
+terraform -chdir=infra/terraform/edge destroy
+k8s/web/install.sh render | kubectl --kubeconfig .kubeconfig delete -f -
+terraform -chdir=infra/terraform/base destroy
+```
+
+## 주의
+
+- 클러스터 `ow-on-gpu`는 다른 실습과 함께 쓴다. `reinvent` 네임스페이스와 `reinvent` NodePool 밖의 자원은 건드리지 않는다.
+- `infra/terraform/edge`는 Ingress가 만든 ALB를 태그로 찾는다. Ingress를 지우고 다시 만들면 ALB가 바뀌므로 `edge`를 다시 적용한다.
+- WAF는 IP 하나가 5분에 10,000번 넘게 요청하면 막는다. 행사장처럼 여러 사람이 같은 IP로 접속하는 환경을 고려해 높게 잡았다. 값은 `waf_rate_limit` 변수로 바꾼다.

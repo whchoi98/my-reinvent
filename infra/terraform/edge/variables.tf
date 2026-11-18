@@ -29,7 +29,7 @@ variable "ingress_stack" {
 }
 
 variable "waf_rate_limit" {
-  description = "Requests one IP address may send in five minutes"
+  description = "Requests one IP address may send in five minutes. High on purpose: conference visitors share addresses"
   type        = number
-  default     = 600
+  default     = 10000
 }
