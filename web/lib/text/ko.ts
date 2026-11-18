@@ -65,6 +65,7 @@ export const ko = {
   emptyTitle: "조건에 맞는 세션이 없습니다", emptyBody: "검색어나 필터를 줄여 보세요.",
   colCode: "코드", colTitle: "제목", colWhen: "일시", colVenue: "장소",
   removeFilter: (name: string) => `${name} 필터 지우기`,
+  nChosen: (n: number) => `${n}개 고름`,
   // Session detail
   schedule: "일정",
   speakers: "발표자",

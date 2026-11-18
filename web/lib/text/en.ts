@@ -66,6 +66,7 @@ export const en: Text = {
   emptyTitle: "No sessions match", emptyBody: "Try fewer words or filters.",
   colCode: "Code", colTitle: "Title", colWhen: "When", colVenue: "Venue",
   removeFilter: (name: string) => `Remove the ${name} filter`,
+  nChosen: (n: number) => `${n} chosen`,
   // Session detail
   schedule: "Schedule",
   speakers: "Speakers",
