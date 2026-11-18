@@ -20,6 +20,9 @@ export type IndexSession = {
 
 export type IndexFile = { year: number; lang: Lang; generatedAt: string; facets: Facets; sessions: IndexSession[] };
 
+/** The facets of an index file without its sessions (public/data/<year>/labels.<lang>.json). */
+export type LabelsFile = Omit<IndexFile, "sessions">;
+
 export type Both<T = string> = { ko: T; en: T };
 export type Summary = { text: string; points: string[] };
 

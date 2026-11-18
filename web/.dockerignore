@@ -5,3 +5,6 @@ Dockerfile
 .dockerignore
 public/data
 public/img
+.env*
+*.tsbuildinfo
+public/downloads

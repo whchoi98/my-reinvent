@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { type SetStateAction, useEffect, useId, useMemo, useRef } from "react";
 
 import { DataState } from "@/components/data-state";
 import { SessionRow } from "@/components/session-row";
@@ -9,13 +9,17 @@ import { useLoad } from "@/lib/data";
 import { type Filters, type Sort, applyFilters, emptyFilters, parseFilters, sortSessions, toSearch } from "@/lib/filters";
 import { count } from "@/lib/format";
 import { makeLabels } from "@/lib/labels";
+import { sectionHref } from "@/lib/nav";
 import { hasPrefs, rank } from "@/lib/recommend";
+import { MAX_QUERY } from "@/lib/search";
 import {
-  PAGE_SIZE, activeChips, chosenDay, clearFilters, currentSort, prefsHref, sortChoices, sortName,
+  PAGE_SIZE, activeChips, chosenDay, clearFilters, currentSort, offeredOnly, prefsHref, sortChoices, sortName,
 } from "@/lib/session-list";
 import { EVENTS, type Lang, type Year, indexUrl } from "@/lib/site";
 import { text } from "@/lib/text";
 import type { IndexFile } from "@/lib/types";
+import { usePaging } from "@/lib/use-paging";
+import { useQueryState } from "@/lib/use-query-state";
 import { usePins, usePrefs } from "@/lib/use-stored";
 
 import { FilterPanel } from "./filter-panel";
@@ -23,10 +27,11 @@ import { SessionTable } from "./session-table";
 
 const NO_SESSIONS: IndexFile["sessions"] = [];
 const NO_FACETS: IndexFile["facets"] = { topic: [], service: [], role: [], industry: [], interest: [], type: [], venue: [], level: [], day: [] };
+const EMPTY_FILTERS = emptyFilters();
 
 /**
  * The sessions of one year: words, facets and flags narrow the index in the browser, and the filters live in
- * the query string. The address is read after mount and rewritten with replaceState on every change.
+ * the query string (see useQueryState).
  */
 export function SessionList({ lang, year }: { lang: Lang; year: Year }) {
   const t = text(lang);
@@ -38,46 +43,12 @@ export function SessionList({ lang, year }: { lang: Lang; year: Year }) {
   const searchId = useId();
   const sortId = useId();
 
-  const [filters, setFilters] = useState<Filters>(emptyFilters);
-  const [read, setRead] = useState(false);
-  // The query string this list last read or wrote. The header link to this same list, and back and forward,
-  // keep the page mounted, so the filters are read again when such a step brings another query string.
-  // Replace steps are left alone: they are this list's own writes, and Next.js repeats each one a little later.
-  const known = useRef<string | null>(null);
+  const [asked, setFilters, read] = useQueryState<Filters>(parseFilters, toSearch, EMPTY_FILTERS);
+  // Facet values the index does not offer (a hand-made address) are dropped, from the screen and then from the address.
+  const filters = useMemo(() => (index ? offeredOnly(asked, index.facets) : asked), [index, asked]);
   useEffect(() => {
-    const path = window.location.pathname;
-    const sync = () => {
-      // Another page's step (the router may still be on its way out) is not this list's business.
-      if (window.location.pathname !== path) return;
-      if (window.location.search === known.current) return;
-      known.current = window.location.search;
-      setFilters(parseFilters(window.location.search));
-    };
-    // The event fires inside the router's own commit, so the state change waits for it to finish.
-    const onEntry = (event: Event) => {
-      if ((event as Event & { navigationType?: string | null }).navigationType !== "replace") queueMicrotask(sync);
-    };
-    sync();
-    setRead(true);
-    const navigation = (window as Window & { navigation?: EventTarget }).navigation;
-    navigation?.addEventListener("currententrychange", onEntry);
-    window.addEventListener("popstate", sync);
-    return () => {
-      navigation?.removeEventListener("currententrychange", onEntry);
-      window.removeEventListener("popstate", sync);
-    };
-  }, []);
-  useEffect(() => {
-    if (!read) return;
-    const search = toSearch(filters);
-    known.current = search;
-    if (search === window.location.search) return;
-    try {
-      window.history.replaceState(null, "", window.location.pathname + search);
-    } catch {
-      // Safari refuses more than a hundred calls in thirty seconds; the next change writes the address again.
-    }
-  }, [filters, read]);
+    if (filters !== asked) setFilters(filters);
+  }, [filters, asked, setFilters]);
 
   const sort = currentSort(year, filters.sort);
   const day = chosenDay(filters);
@@ -92,14 +63,20 @@ export function SessionList({ lang, year }: { lang: Lang; year: Year }) {
   // Chips wait for the index, so they never show a raw value id while the names are loading.
   const chips = index ? activeChips(filters, label, t) : [];
 
-  // Sixty rows at a time; any change of what is shown starts again at sixty.
+  // Sixty rows at a time; any change of what is shown starts again at sixty. Coming back to an address
+  // (back from a session) starts from the rows shown there.
   const scope = JSON.stringify([filters.q, filters.facets, filters.newOnly, filters.pinnedOnly, sort]);
-  const [paging, setPaging] = useState({ scope, limit: PAGE_SIZE });
-  // A new scope starts again at one page, also when it returns to a scope seen before.
-  if (paging.scope !== scope) setPaging({ scope, limit: PAGE_SIZE });
-  const limit = paging.scope === scope ? paging.limit : PAGE_SIZE;
+  const address = read ? sectionHref(lang, year, "sessions") + toSearch(filters) : null;
+  const paging = usePaging("ri.rows", address, scope, PAGE_SIZE);
+  const { limit } = paging;
   const visible = results.slice(0, limit);
   const rest = results.length - visible.length;
+
+  /** A change made by the visitor. */
+  const change = (next: SetStateAction<Filters>) => {
+    paging.changed();
+    setFilters(next);
+  };
 
   // Keyboard focus is moved when the control that had it goes away: a removed chip, or a used "show more".
   const searchRef = useRef<HTMLInputElement>(null);
@@ -123,22 +100,22 @@ export function SessionList({ lang, year }: { lang: Lang; year: Year }) {
 
   const removeChip = (at: number, next: Filters) => {
     focusChip.current = at;
-    setFilters(next);
+    change(next);
   };
   const clearAll = () => {
     focusChip.current = 0;
-    setFilters(clearFilters);
+    change(clearFilters);
   };
   const showMore = () => {
     focusRow.current = limit;
-    setPaging({ scope, limit: limit + PAGE_SIZE });
+    paging.more();
   };
-  const choose = (next: Sort) => setFilters((current) => ({ ...current, sort: next === sortChoices(year)[0] ? null : next }));
-  const setView = (view: Filters["view"]) => setFilters((current) => ({ ...current, view }));
+  const choose = (next: Sort) => change((current) => ({ ...current, sort: next === sortChoices(year)[0] ? null : next }));
+  const setView = (view: Filters["view"]) => change((current) => ({ ...current, view }));
 
   const scheduled = EVENTS[year].hasSchedule;
   return (
-    <main>
+    <main id="main">
       <div className="wrap">
         <div className="phead">
           <div>
@@ -160,8 +137,8 @@ export function SessionList({ lang, year }: { lang: Lang; year: Year }) {
           </div>
         </div>
         <label className="sr" htmlFor={searchId}>{t.searchLabel}</label>
-        <input ref={searchRef} id={searchId} className="input" type="search" placeholder={t.searchPh} autoComplete="off" maxLength={100}
-          value={filters.q} onChange={(event) => { const q = event.target.value; setFilters((current) => ({ ...current, q })); }} />
+        <input ref={searchRef} id={searchId} className="input" type="search" placeholder={t.searchPh} autoComplete="off" maxLength={MAX_QUERY}
+          value={filters.q} onChange={(event) => { const q = event.target.value; change((current) => ({ ...current, q })); }} />
         {chips.length > 0 && (
           <ul ref={chipsRef} className="active">
             {chips.map((chip, at) => (
@@ -177,8 +154,9 @@ export function SessionList({ lang, year }: { lang: Lang; year: Year }) {
         <DataState state={state} retry={retry} lang={lang}>
           {(data) => (
             <div className="lgrid section">
-              <FilterPanel index={data} filters={filters} pins={pins} t={t} onChange={setFilters} />
+              <FilterPanel index={data} filters={filters} pins={pins} t={t} onChange={change} />
               <section ref={resultsRef} className="panel results">
+                <h2 className="sr">{t.resultsHeading}</h2>
                 {sort === "match" && !hasPrefs(prefs) && (
                   <p className="meta">{t.sortMatchHint} <Link href={prefsHref(lang, year)}>{t.goPrefs}</Link></p>
                 )}
@@ -194,7 +172,7 @@ export function SessionList({ lang, year }: { lang: Lang; year: Year }) {
                 )}
                 <div className="results-foot">
                   <span>{t.dataDate(data.generatedAt.slice(0, 10))}</span>
-                  {rest > 0 && <button type="button" className="btn" onClick={showMore}>{t.showMore(Math.min(rest, PAGE_SIZE))}</button>}
+                  {rest > 0 && <button type="button" className="btn" onClick={showMore}>{t.showMore(count(Math.min(rest, PAGE_SIZE)))}</button>}
                 </div>
               </section>
             </div>

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { KEY_PATTERN, YEARS, indexUrl, isLang, sessionUrl, toYear, whatsNewUrl } from "./site";
+import { KEY_PATTERN, YEARS, indexUrl, isLang, labelsUrl, sessionUrl, toYear, whatsNewUrl } from "./site";
 
 describe("site", () => {
   it("accepts only the two site languages", () => {
@@ -13,6 +13,11 @@ describe("site", () => {
   it("builds the published index path", () => {
     expect(indexUrl(2026, "ko")).toBe("/data/2026/index.ko.json");
     expect(indexUrl(2025, "en")).toBe("/data/2025/index.en.json");
+  });
+
+  it("builds the published label file path", () => {
+    expect(labelsUrl(2026, "ko")).toBe("/data/2026/labels.ko.json");
+    expect(labelsUrl(2025, "en")).toBe("/data/2025/labels.en.json");
   });
 
   it("lists the newest year first", () => {

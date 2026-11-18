@@ -1,5 +1,13 @@
 import type { IndexSession } from "./types";
 
+/** Characters a search box takes and an address keeps (the inputs use it as their maxLength). */
+export const MAX_QUERY = 100;
+
+/** The first `max` characters, cut between code points so an emoji is never split. */
+export function cutText(value: string, max: number): string {
+  return [...value].slice(0, max).join("");
+}
+
 const cache = new WeakMap<IndexSession, string>();
 
 /** Everything a search word can match, lower-cased. Service slugs are spelled with spaces. */

@@ -7,6 +7,7 @@ import { compareText } from "@/lib/filters";
 import { count, monthDay } from "@/lib/format";
 import { listHref } from "@/lib/links";
 import { sectionHref } from "@/lib/nav";
+import { AWS_HOSTS, outsideHref } from "@/lib/safe-url";
 import type { Lang, Year } from "@/lib/site";
 import { type Text, text } from "@/lib/text";
 import type { IndexFile, WhatsNewFile } from "@/lib/types";
@@ -21,7 +22,7 @@ export function TopicsNews({ index, news, lang, year }: { index: IndexFile; news
       <section aria-labelledby="tp-h">
         <div className="section-head">
           <h2 id="tp-h">{t.topicsTitle}</h2>
-          <Link className="more" href={listHref(lang, year)}>{t.topicsAll(index.facets.topic.length)}</Link>
+          <Link className="more" href={listHref(lang, year)}>{t.topicsAll(count(index.facets.topic.length))}</Link>
         </div>
         <ol className="panel rank">
           {topics.map((topic) => (
@@ -53,16 +54,17 @@ function News({ news, lang, year, t }: { news: WhatsNewFile; lang: Lang; year: Y
     <section aria-labelledby="nw-h">
       <div className="section-head">
         <h2 id="nw-h">{t.newsTitle}</h2>
-        <p>{t.newsSub(news.items.length)}</p>
+        <p>{t.newsSub(count(news.items.length))}</p>
       </div>
       <ul className="panel news">
         {latest.map((item) => {
           const name = category(item.categories[0]);
+          const href = outsideHref(item.url, AWS_HOSTS);
           return (
             <li key={item.id}>
               <time dateTime={item.date}>{monthDay(item.date)}</time>
               <div>
-                <a href={item.url} target="_blank" rel="noopener noreferrer">{item.title[lang]}</a>
+                {href ? <a href={href} target="_blank" rel="noopener noreferrer">{item.title[lang]}</a> : <span className="title">{item.title[lang]}</span>}
                 {name && <small>{name}</small>}
               </div>
             </li>

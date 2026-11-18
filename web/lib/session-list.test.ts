@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { emptyFilters } from "./filters";
 import { makeLabels } from "./labels";
 import {
-  activeChips, chosenDay, clearFilters, currentSort, facetName, listOptions, prefsHref, sortChoices, sortName,
+  activeChips, chosenDay, clearFilters, currentSort, facetName, listOptions, offeredOnly, prefsHref, sortChoices, sortName,
 } from "./session-list";
 import { text } from "./text";
 
@@ -85,6 +85,24 @@ describe("session list", () => {
   it("names every facet in both languages", () => {
     expect(facetName(text("ko"), "interest")).toBe("관심 분야");
     expect(facetName(text("en"), "venue")).toBe("Venue");
+  });
+
+  it("drops facet values the index does not offer and keeps everything else", () => {
+    const facets = {
+      topic: [{ id: "compute", label: "컴퓨팅" }], service: [], role: [], industry: [], interest: [], type: [], venue: [],
+      level: [{ id: 300, label: "300 – 고급" }], day: [],
+    };
+    const filters = { ...emptyFilters(), q: "any sentence", newOnly: true, sort: "code" as const, view: "table" as const };
+    filters.facets.topic = ["any sentence", "compute"];
+    filters.facets.level = ["300", "999"];
+    filters.facets.day = ["2026-12-01"];
+    const kept = offeredOnly(filters, facets);
+    expect(kept.facets.topic).toEqual(["compute"]);
+    expect(kept.facets.level).toEqual(["300"]);
+    expect(kept.facets.day).toEqual([]);
+    expect(kept).toEqual({ ...filters, facets: { ...filters.facets, topic: ["compute"], level: ["300"], day: [] } });
+    // Nothing to drop: the same object, so a caller can tell nothing changed.
+    expect(offeredOnly(kept, facets)).toBe(kept);
   });
 
   it("sends preferences to the picks on the home of a year that has them", () => {

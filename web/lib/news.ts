@@ -1,4 +1,5 @@
 import { encodeText } from "./encode";
+import { MAX_QUERY, cutText } from "./search";
 import type { Lang } from "./site";
 import type { NewsItem, WhatsNewFile } from "./types";
 
@@ -6,8 +7,8 @@ export type NewsGroup = { id: string; items: NewsItem[] };
 export type GroupBy = "date" | "category";
 export type NewsQuery = { q: string; category: string; group: GroupBy };
 
-const MAX_QUERY = 100;
 const CATEGORY_ID = /^[a-z0-9-]{1,64}$/;
+const cut = (q: string): string => cutText(q, MAX_QUERY);
 
 function haystack(item: NewsItem, lang: Lang): string {
   return [item.title.ko, item.title.en, item.summary[lang], item.products.join(" ").replaceAll("-", " ")].join(" ").toLowerCase();
@@ -32,11 +33,6 @@ export function groupNews(items: NewsItem[], by: GroupBy, categories: WhatsNewFi
   return categories
     .map((category) => ({ id: category.id, items: items.filter((item) => item.categories.includes(category.id)) }))
     .filter((group) => group.items.length > 0);
-}
-
-/** The first characters of the words, cut between code points so an emoji is never split. */
-function cut(q: string): string {
-  return [...q].slice(0, MAX_QUERY).join("");
 }
 
 /** "?q=…&category=…&group=category" from the address. Anything that does not look right falls back to the default. */

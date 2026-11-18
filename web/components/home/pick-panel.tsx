@@ -5,6 +5,7 @@ import { useEffect, useMemo } from "react";
 
 import { PrefsForm } from "@/components/prefs-form";
 import { SessionRow } from "@/components/session-row";
+import { count } from "@/lib/format";
 import type { Labels } from "@/lib/labels";
 import { listHref } from "@/lib/links";
 import { sectionHref } from "@/lib/nav";
@@ -38,7 +39,7 @@ export function PickPanel({ index, lang, year, label }: { index: IndexFile; lang
                 <SessionRow key={entry.session.key} session={entry.session} lang={lang} year={year} label={label} t={t} why={entry.why} pin />
               ))}
               <div className="foot-row">
-                <span>{t.pickCount(ranked.length)}</span>
+                <span>{t.pickCount(count(ranked.length))}</span>
                 <span className="phead-actions">
                   <Link className="btn" href={listHref(lang, year, { sort: "match" })}>{t.pickAll}</Link>
                   <Link className="btn btn-primary" href={sectionHref(lang, year, "agenda")}>{t.makeAgenda}</Link>

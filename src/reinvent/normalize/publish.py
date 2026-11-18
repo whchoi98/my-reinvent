@@ -130,10 +130,11 @@ def session_detail(session: Session, has_transcript: bool, generated: dict | Non
 
 
 def publish_sessions(store: LocalStore, normalized: Normalized, *, now: datetime | None = None) -> None:
-    """Write the two index files and one detail file per session under public/data/<year>/.
+    """Write the two index files, two label files and one detail file per session under public/data/<year>/.
 
-    Detail files of sessions that are no longer in the list are removed, so the folder can be
-    synced to the bucket as it is. An empty list is refused: it would wipe the published year.
+    A label file holds the facets of the index alone, so a session page can name its tags without
+    the whole index. Detail files of sessions that are no longer in the list are removed, so the
+    folder can be synced to the bucket as it is. An empty list is refused: it would wipe the published year.
     """
     year = normalized.year
     if not normalized.sessions:
@@ -149,12 +150,19 @@ def publish_sessions(store: LocalStore, normalized: Normalized, *, now: datetime
         return record if fresh(record, session) else None
 
     for lang in LANGS:
+        facets = build_facets(normalized, lang)
         store.write_json(f"public/data/{year}/index.{lang}.json", {
             "year": year,
             "lang": lang,
             "generatedAt": generated_at,
-            "facets": build_facets(normalized, lang),
+            "facets": facets,
             "sessions": [index_entry(session, lang, generated_for(session)) for session in normalized.sessions],
+        })
+        store.write_json(f"public/data/{year}/labels.{lang}.json", {
+            "year": year,
+            "lang": lang,
+            "generatedAt": generated_at,
+            "facets": facets,
         })
 
     prefix = f"public/data/{year}/sessions"

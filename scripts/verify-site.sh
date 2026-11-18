@@ -82,6 +82,7 @@ for private in /raw/youtube/2025/videos.json /work/abstract/2026/2026-KEY002.jso
 done
 
 for path in /data/2026/index.ko.json /data/2026/index.en.json /data/2025/index.ko.json /data/2025/index.en.json \
+  /data/2026/labels.ko.json /data/2026/labels.en.json /data/2025/labels.ko.json /data/2025/labels.en.json \
   /data/whatsnew/2026.json /data/whatsnew/2025.json; do
   check "status of $path" "$(curl -s -o /dev/null -w '%{http_code}' "$BASE$path")" "200"
   check "type of $path" "$(curl -s -o /dev/null -w '%{content_type}' "$BASE$path")" "application/json"

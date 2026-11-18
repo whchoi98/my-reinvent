@@ -71,13 +71,14 @@ function SummaryPanel({ session, lang, t }: Props) {
       <p className="abstract">{summary.text}</p>
       {summary.points.length > 0 && (
         <>
-          <h3 className="sr">{t.points}</h3>
+          {/* The page's h1 is the session title, so the headings in the panel start at h2. */}
+          <h2 className="sr">{t.points}</h2>
           <ul className="points">{summary.points.map((point, i) => <li key={i}>{point}</li>)}</ul>
         </>
       )}
       {lang === "ko" && (
         <>
-          <h3 className="subhead">{t.abstractTitle}</h3>
+          <h2 className="subhead">{t.abstractTitle}</h2>
           <p className="abstract">{session.abstract.en}</p>
         </>
       )}

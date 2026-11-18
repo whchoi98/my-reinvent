@@ -3,7 +3,7 @@ import type { Labels } from "./labels";
 import { homeHref } from "./nav";
 import { EVENTS, type Lang, YEARS, type Year } from "./site";
 import type { Text } from "./text";
-import type { Option } from "./types";
+import type { Facets, Option } from "./types";
 
 /** Rows drawn at first and added by each "show more". */
 export const PAGE_SIZE = 60;
@@ -50,6 +50,24 @@ export function activeChips(filters: Filters, label: Labels, t: Text): Chip[] {
     }
   }
   return chips;
+}
+
+/**
+ * The filters without facet values the index does not offer, so a hand-made address never shows its text
+ * as a chip. The same object when nothing is dropped.
+ */
+export function offeredOnly(filters: Filters, facets: Facets): Filters {
+  let changed = false;
+  const kept = { ...filters.facets };
+  for (const facet of FACETS) {
+    const offered = new Set(facets[facet].map((option) => String(option.id)));
+    const values = filters.facets[facet].filter((value) => offered.has(value));
+    if (values.length !== filters.facets[facet].length) {
+      kept[facet] = values;
+      changed = true;
+    }
+  }
+  return changed ? { ...filters, facets: kept } : filters;
 }
 
 /** Every facet value and flag off; the words, the sort and the view stay. */

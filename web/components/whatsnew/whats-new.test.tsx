@@ -40,6 +40,15 @@ describe("NewsEntry", () => {
       .not.toContain("orig");
   });
 
+  it("shows the title without a link when the address is not an AWS https address", () => {
+    for (const url of ["javascript:alert(1)", "https://evil.example/a/", "//aws.amazon.com/a/"]) {
+      const html = renderToStaticMarkup(<NewsEntry item={news("a", "2026-11-17", [], { url })} by="date" names={names} titles={null}
+        lang="en" year={2026} t={text("en")} />);
+      expect(html, url).toContain("<h3>Title a</h3>");
+      expect(html, url).not.toContain("<a ");
+    }
+  });
+
   it("adds the date to the tags when grouped by category", () => {
     const html = renderToStaticMarkup(<NewsEntry item={news("a", "2026-11-17", ["analytics"])} by="category" names={names} titles={null}
       lang="ko" year={2026} t={text("ko")} />);

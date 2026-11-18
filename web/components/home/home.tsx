@@ -19,16 +19,15 @@ export function Home({ lang, year }: { lang: Lang; year: Year }) {
   const list = useLoad<IndexFile>(indexUrl(year, lang));
   const news = useLoad<WhatsNewFile>(whatsNewUrl(year));
   return (
-    <>
+    // The hero holds the page's h1, so it is part of <main>; "flush" drops the top padding the hero does not want.
+    <main id="main" className="flush">
       <Hero lang={lang} year={year} index={list.state.status === "ready" ? list.state.data : null} />
-      <main>
-        <div className="wrap">
-          <DataState state={list.state} retry={list.retry} lang={lang}>
-            {(index) => <Body index={index} news={news.state} lang={lang} year={year} />}
-          </DataState>
-        </div>
-      </main>
-    </>
+      <div className="wrap">
+        <DataState state={list.state} retry={list.retry} lang={lang}>
+          {(index) => <Body index={index} news={news.state} lang={lang} year={year} />}
+        </DataState>
+      </div>
+    </main>
   );
 }
 

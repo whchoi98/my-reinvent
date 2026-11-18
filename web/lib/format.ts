@@ -44,6 +44,12 @@ export function longDate(iso: string, lang: Lang): string {
   return lang === "ko" ? `${y}년 ${m}월 ${d}일` : `${MONTHS[m - 1]} ${d}, ${y}`;
 }
 
+/** The month and day as longDate writes them, without the year. */
+export function longMonthDay(iso: string, lang: Lang): string {
+  const { m, d } = dateParts(iso);
+  return lang === "ko" ? `${m}월 ${d}일` : `${MONTHS[m - 1]} ${d}`;
+}
+
 export const count = (value: number): string => value.toLocaleString("en-US");
 
 export function toMinutes(time: string): number {
@@ -51,13 +57,27 @@ export function toMinutes(time: string): number {
   return h * 60 + m;
 }
 
-export function todayIso(now: Date = new Date()): string {
-  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+/** The calendar date at a UTC offset (minutes east of UTC, -480 for Las Vegas in winter), whatever the visitor's own zone. */
+export function eventToday(utcOffsetMinutes: number, now: Date = new Date()): string {
+  const local = new Date(now.getTime() + utcOffsetMinutes * 60_000);
+  return `${local.getUTCFullYear()}-${pad(local.getUTCMonth() + 1)}-${pad(local.getUTCDate())}`;
 }
 
 function dayNumber(iso: string): number {
   const { y, m, d } = dateParts(iso);
   return Date.UTC(y, m - 1, d) / DAY_MS;
+}
+
+/** The ISO date `offset` days after `iso`. */
+export function addDays(iso: string, offset: number): string {
+  return new Date((dayNumber(iso) + offset) * DAY_MS).toISOString().slice(0, 10);
+}
+
+/** Every date from `start` to `end`, both included. */
+export function dayList(start: string, end: string): string[] {
+  const days: string[] = [];
+  for (let day = start; day <= end; day = addDays(day, 1)) days.push(day);
+  return days;
 }
 
 export type Phase = { phase: "before"; days: number } | { phase: "during"; day: number } | { phase: "after" };

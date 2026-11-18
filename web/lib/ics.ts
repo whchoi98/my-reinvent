@@ -1,9 +1,9 @@
+import { pad } from "./format";
+
 export type IcsEvent = {
   uid: string; date: string; start: string; end: string;
   summary: string; location: string; description: string; url: string;
 };
-
-const pad = (value: number) => String(value).padStart(2, "0");
 
 function stamp(moment: Date): string {
   return `${moment.getUTCFullYear()}${pad(moment.getUTCMonth() + 1)}${pad(moment.getUTCDate())}T` +

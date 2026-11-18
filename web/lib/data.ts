@@ -7,36 +7,67 @@ import type { IndexSession, Option } from "./types";
 
 export class NotFoundError extends Error {}
 
+/** A request still running after this long is given up, so the screen offers a retry. */
+export const REQUEST_TIMEOUT_MS = 25_000;
+
 const cache = new Map<string, Promise<unknown>>();
+// The data of each address that arrived, so a screen that mounts again starts with it instead of a loading frame.
+const resolved = new Map<string, unknown>();
+
+async function fetchJson<T>(url: string): Promise<T> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+  try {
+    const response = await fetch(url, { signal: controller.signal });
+    if (response.status === 403 || response.status === 404) throw new NotFoundError(url);
+    if (!response.ok) throw new Error(`${url}: ${response.status}`);
+    // The body counts toward the time too: the signal also stops a body that stalls.
+    return (await response.json()) as T;
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 /** One request per address for the life of the page. The bucket answers 403 for a missing file. */
 export function load<T>(url: string): Promise<T> {
   const cached = cache.get(url) as Promise<T> | undefined;
   if (cached) return cached;
-  const pending = fetch(url).then((response) => {
-    if (response.status === 403 || response.status === 404) throw new NotFoundError(url);
-    if (!response.ok) throw new Error(`${url}: ${response.status}`);
-    return response.json() as Promise<T>;
-  });
+  const pending = fetchJson<T>(url);
   cache.set(url, pending);
-  // A failed request is forgotten so a retry asks again, unless a newer request already took its place.
-  pending.catch(() => { if (cache.get(url) === pending) cache.delete(url); });
+  pending.then(
+    (data) => { if (cache.get(url) === pending) resolved.set(url, data); },
+    // A failed request is forgotten so a retry asks again, unless a newer request already took its place.
+    () => { if (cache.get(url) === pending) cache.delete(url); },
+  );
   return pending;
 }
 
 export type Loaded<T> = { status: "loading" } | { status: "ready"; data: T } | { status: "missing" } | { status: "failed" };
 
+type Entry<T> = { url: string; state: Loaded<T> };
+
 const LOADING = { status: "loading" } as const;
+
+/** The entry of an address whose data is already here, or null. */
+function arrived<T>(url: string | null): Entry<T> | null {
+  return url !== null && resolved.has(url) ? { url, state: { status: "ready", data: resolved.get(url) as T } } : null;
+}
 
 /**
  * The state of one address. The state is stored with the address it belongs to, so when `url` changes
- * the hook reports "loading" at once instead of the previous address's data. `null` fetches nothing.
+ * the hook reports "loading" at once instead of the previous address's data. Data that already arrived
+ * is ready on the first render. `null` fetches nothing.
  */
 export function useLoad<T>(url: string | null): { state: Loaded<T>; retry: () => void } {
-  const [entry, setEntry] = useState<{ url: string; state: Loaded<T> } | null>(null);
+  const [entry, setEntry] = useState<Entry<T> | null>(() => arrived<T>(url));
   const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     if (!url) return;
+    const done = arrived<T>(url);
+    if (done) {
+      setEntry((current) => (current?.url === url && current.state.status === "ready" ? current : done));
+      return;
+    }
     let cancelled = false;
     setEntry({ url, state: LOADING });
     load<T>(url).then(
@@ -46,7 +77,8 @@ export function useLoad<T>(url: string | null): { state: Loaded<T>; retry: () =>
     return () => { cancelled = true; };
   }, [url, attempt]);
   const retry = useCallback(() => setAttempt((value) => value + 1), []);
-  return { state: url !== null && entry?.url === url ? entry.state : LOADING, retry };
+  const state = url === null ? LOADING : entry?.url === url ? entry.state : (arrived<T>(url)?.state ?? LOADING);
+  return { state, retry };
 }
 
 export type Counted = Option & { count: number };

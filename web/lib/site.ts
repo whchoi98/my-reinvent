@@ -29,6 +29,11 @@ export function indexUrl(year: Year, lang: Lang): string {
   return `/data/${year}/index.${lang}.json`;
 }
 
+/** The facets of the index alone: the names of tag values, for a page that does not need the sessions. */
+export function labelsUrl(year: Year, lang: Lang): string {
+  return `/data/${year}/labels.${lang}.json`;
+}
+
 export function sessionUrl(year: Year, key: string): string {
   return `/data/${year}/sessions/${key}.json`;
 }

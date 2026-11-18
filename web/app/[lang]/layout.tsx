@@ -40,6 +40,7 @@ export default async function RootLayout({
         <script dangerouslySetInnerHTML={{ __html: THEME_SCRIPT }} />
       </head>
       <body>
+        <a className="skip" href="#main">{text(lang).skipToContent}</a>
         <SiteHeader lang={lang} />
         {children}
         <SiteFooter lang={lang} />

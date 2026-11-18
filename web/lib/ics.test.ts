@@ -19,12 +19,12 @@ describe("ics", () => {
   });
 
   it("writes one event per item", () => {
-    const calendar = toIcs([{ uid: "2026-AIM331-2026-12-01-1000", date: "2026-12-01", start: "10:00", end: "11:00",
+    const calendar = toIcs([{ uid: "2026-AIM331", date: "2026-12-01", start: "10:00", end: "11:00",
       summary: "[AIM331] Build agents, fast", location: "Venetian, Level 2", description: "소개", url: "https://example.com/ko/2026/sessions/2026-AIM331" }],
       { utcOffsetMinutes: -480, now: new Date(Date.UTC(2026, 10, 18, 9, 0, 0)), name: "re:Invent 2026" });
     expect(calendar.startsWith("BEGIN:VCALENDAR\r\nVERSION:2.0\r\n")).toBe(true);
     expect(calendar.endsWith("END:VCALENDAR\r\n")).toBe(true);
-    expect(calendar).toContain("UID:2026-AIM331-2026-12-01-1000@my-reinvent\r\n");
+    expect(calendar).toContain("UID:2026-AIM331@my-reinvent\r\n");
     expect(calendar).toContain("DTSTAMP:20261118T090000Z\r\n");
     expect(calendar).toContain("DTSTART:20261201T180000Z\r\nDTEND:20261201T190000Z\r\n");
     expect(calendar).toContain("SUMMARY:[AIM331] Build agents\\, fast\r\n");

@@ -36,6 +36,16 @@ describe("Markdown", () => {
     expect(html).toContain('target="_blank" rel="noopener noreferrer"');
   });
 
+  it("draws an image only from the site's own image folder, lazily", () => {
+    const html = renderToStaticMarkup(<Markdown source={"![구성도](/img/2025/2025-AIM331-1.png)"} />);
+    expect(html).toContain('<img src="/img/2025/2025-AIM331-1.png" alt="구성도" loading="lazy" decoding="async"/>');
+    for (const src of ["https://evil.example/x.png", "//evil.example/x.png", "/data/2025/index.ko.json", "/img/../data/x.json", "javascript:alert(1)"]) {
+      const other = renderToStaticMarkup(<Markdown source={`앞 ![x](${src}) 뒤`} />);
+      expect(other, src).not.toContain("<img");
+      expect(other, src).toContain("앞");
+    }
+  });
+
   it("shows a time link as plain text when nothing can seek", () => {
     const html = renderToStaticMarkup(<Markdown source={"[09:45](#t=585)"} />);
     expect(html).not.toContain("<button");

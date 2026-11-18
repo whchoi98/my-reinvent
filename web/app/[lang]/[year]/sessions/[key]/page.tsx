@@ -7,8 +7,10 @@ import { KEY_PATTERN, isLang, toYear } from "@/lib/site";
 type Params = Promise<{ lang: string; year: string; key: string }>;
 
 export async function generateMetadata({ params }: { params: Params }): Promise<Metadata> {
-  const { key } = await params;
-  return { title: key.slice(5) };
+  const { year, key } = await params;
+  // A video without a session code has a key like "2025-yt-<videoId>"; the video id is no title.
+  const code = key.slice(5);
+  return { title: code.startsWith("yt-") ? `re:Invent ${year}` : code };
 }
 
 /** A shell for one session; the session file is fetched in the browser. */

@@ -105,6 +105,7 @@ function WatchPage({ lang, year }: { lang: Lang; year: Year }) {
               : (
                 // .aday gives the list the same space under the preferences box as a day of the plan.
                 <section className="aday" aria-labelledby="agenda-h">
+                  <h2 className="sr">{t.watchItems}</h2>
                   <div className="panel results">
                     {entries.map(({ session, why }) => (
                       <SessionRow key={session.key} session={session} lang={lang} year={year} label={label} t={t} why={why} showOneLine pin />
@@ -121,7 +122,7 @@ function WatchPage({ lang, year }: { lang: Lang; year: Year }) {
 
 function Frame({ title, lead, actions, children }: { title: string; lead: string; actions: ReactNode; children: ReactNode }) {
   return (
-    <main>
+    <main id="main">
       <div className="wrap">
         <div className="phead">
           <div>
@@ -144,11 +145,14 @@ function FillCheck({ fill, setFill, label }: { fill: boolean; setFill: (next: bo
   );
 }
 
-/** Open while there is nothing to show; after that it stays as the visitor left it. */
+/**
+ * Open when it first shows on an empty plan, closed otherwise. Only the visitor opens or closes it after
+ * that, so the first preference, which fills the plan, does not close the box under the visitor's hands.
+ */
 function PrefsBox({ index, lang, t, empty }: { index: IndexFile; lang: Lang; t: Text; empty: boolean }) {
-  const [open, setOpen] = useState<boolean | null>(null);
+  const [open, setOpen] = useState(() => empty);
   return (
-    <details className="panel prefs-box" open={open ?? empty} onToggle={(event) => setOpen(event.currentTarget.open)}>
+    <details className="panel prefs-box" open={open} onToggle={(event) => setOpen(event.currentTarget.open)}>
       <summary>{t.prefsTitle}</summary>
       <PrefsForm index={index} lang={lang} />
     </details>

@@ -169,8 +169,24 @@ def test_publish_writes_both_indexes_and_one_file_per_session(tmp_path):
     assert store.list("public/data/2025") == [
         "public/data/2025/index.en.json",
         "public/data/2025/index.ko.json",
+        "public/data/2025/labels.en.json",
+        "public/data/2025/labels.ko.json",
         "public/data/2025/sessions/2025-CMP307.json",
         "public/data/2025/sessions/2025-yt-vidNOCAP000.json",
+    ]
+
+
+def test_publish_writes_the_facet_names_alone_for_each_language(tmp_path):
+    store = LocalStore(tmp_path)
+    publish_sessions(store, Normalized(2026, [catalog_session()], LABELS_2026), now=NOW)
+    for lang in ("ko", "en"):
+        labels = store.read_json(f"public/data/2026/labels.{lang}.json")
+        index = store.read_json(f"public/data/2026/index.{lang}.json")
+        assert set(labels) == {"year", "lang", "generatedAt", "facets"}
+        assert (labels["year"], labels["lang"], labels["generatedAt"]) == (2026, lang, "2026-11-18T03:00:00+00:00")
+        assert labels["facets"] == index["facets"]
+    assert store.read_json("public/data/2026/labels.en.json")["facets"]["venue"] == [
+        {"id": "mgm-grand", "label": "MGM Grand"}, {"id": "venetian", "label": "Venetian"},
     ]
 
 

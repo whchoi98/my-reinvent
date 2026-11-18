@@ -5,26 +5,15 @@ import { useEffect, useId, useMemo, useState } from "react";
 
 import { type Counted, byCount } from "@/lib/data";
 import { compareText, facetValues } from "@/lib/filters";
-import { type Phase, count, dateParts, eventPhase, monthDay, monthName, pad, todayIso, weekday } from "@/lib/format";
+import {
+  type Phase, addDays, count, dateParts, dayList, eventPhase, eventToday, longMonthDay, monthDay, monthName, pad, weekday,
+} from "@/lib/format";
 import { listHref } from "@/lib/links";
 import { sectionHref } from "@/lib/nav";
+import { MAX_QUERY } from "@/lib/search";
 import { EVENTS, type EventInfo, type Lang, type Year } from "@/lib/site";
 import { type Text, text } from "@/lib/text";
 import type { IndexFile } from "@/lib/types";
-
-const DAY_MS = 86_400_000;
-
-/** The ISO date `offset` days after `iso`. */
-function addDays(iso: string, offset: number): string {
-  const { y, m, d } = dateParts(iso);
-  return new Date(Date.UTC(y, m - 1, d) + offset * DAY_MS).toISOString().slice(0, 10);
-}
-
-function dayList(start: string, end: string): string[] {
-  const days: string[] = [];
-  for (let day = start; day <= end; day = addDays(day, 1)) days.push(day);
-  return days;
-}
 
 function phaseText(phase: Phase, t: Text): string {
   if (phase.phase === "before") return t.dBefore(phase.days);
@@ -40,7 +29,7 @@ type Facts = {
   sessions: number; newLaunches: number; videos: number; hours: number;
   days: Day[]; dayMax: number; sunday: string; sundayCount: number;
   types: Counted[]; interests: Counted[]; topics: Counted[];
-  keynotes: number; segments: number; workshop: string;
+  keynotes: number; segments: number; workshop: string | null;
 };
 
 /** Everything the hero shows that comes from the index. */
@@ -75,7 +64,8 @@ function heroFacts(index: IndexFile, event: EventInfo): Facts {
     topics: byCount(sessions, facets.topic, "topic").slice(0, 4),
     keynotes: keynotes.length,
     segments: sessions.filter((session) => session.type === "keynote-customer-segment").length,
-    workshop: facets.type.find((option) => option.id === "workshop")?.label ?? "workshop",
+    // The workshop filter is offered only when the year has workshops, and under the name the data gives them.
+    workshop: facets.type.find((option) => option.id === "workshop")?.label ?? null,
   };
 }
 
@@ -89,9 +79,9 @@ export function Hero({ lang, year, index }: { lang: Lang; year: Year; index: Ind
   const searchId = useId();
   const facts = useMemo(() => (index ? heroFacts(index, event) : null), [index, event]);
 
-  // Today depends on the visitor's clock, so it is worked out after mount and the server HTML stays the same.
+  // Today is the date in Las Vegas, read from the visitor's clock after mount, so the server HTML stays the same.
   const [today, setToday] = useState<string | null>(null);
-  useEffect(() => setToday(todayIso()), []);
+  useEffect(() => setToday(eventToday(event.utcOffsetMinutes)), [event.utcOffsetMinutes]);
   const phase = today ? eventPhase(today, event) : null;
 
   const range = `${dateParts(event.start).y}.${monthDay(event.start)} – ${monthDay(event.end)}`;
@@ -99,8 +89,8 @@ export function Hero({ lang, year, index }: { lang: Lang; year: Year; index: Ind
   const quick: Quick[] = !facts ? [] : scheduled ? [
     ...facts.interests.map((option) => ({ href: listHref(lang, year, { facets: { interest: [option.id] } }), name: option.label })),
     level300,
-    { href: listHref(lang, year, { facets: { type: ["workshop"] } }), name: facts.workshop },
-    { href: listHref(lang, year, { newOnly: true }), name: t.qNew(facts.newLaunches) },
+    ...(facts.workshop ? [{ href: listHref(lang, year, { facets: { type: ["workshop"] } }), name: facts.workshop }] : []),
+    { href: listHref(lang, year, { newOnly: true }), name: t.qNew(count(facts.newLaunches)) },
   ] : [
     ...facts.topics.map((option) => ({ href: listHref(lang, year, { facets: { topic: [option.id] } }), name: option.label })),
     level300,
@@ -110,14 +100,14 @@ export function Hero({ lang, year, index }: { lang: Lang; year: Year; index: Ind
     <section className="hero">
       <div className="wrap">
         <p className="eyebrow">
-          LAS VEGAS · {range}
+          {t.city} · {range}
           {phase && (scheduled ? <> · <b>{phaseText(phase, t)}</b></> : ` · ${phaseText(phase, t)}`)}
         </p>
         <h1>{scheduled ? t.h1_2026 : t.h1_2025}</h1>
-        <p className="lead">{!facts ? "" : scheduled ? t.lead_2026(count(facts.sessions)) : t.lead_2025(count(facts.videos), facts.hours)}</p>
+        <p className="lead">{!facts ? "" : scheduled ? t.lead_2026(count(facts.sessions)) : t.lead_2025(count(facts.videos), count(facts.hours))}</p>
         <form className="search" role="search" action={sectionHref(lang, year, "sessions")}>
           <label className="sr" htmlFor={searchId}>{t.searchLabel}</label>
-          <input id={searchId} name="q" type="search" placeholder={t.searchPh} autoComplete="off" />
+          <input id={searchId} name="q" type="search" placeholder={t.searchPh} autoComplete="off" maxLength={MAX_QUERY} />
           <button className="btn btn-primary" type="submit">{t.searchBtn}</button>
         </form>
         {facts && (
@@ -156,16 +146,16 @@ export function Hero({ lang, year, index }: { lang: Lang; year: Year; index: Ind
             <p className="week-note">
               {scheduled ? (
                 <>
-                  {t.weekNote(facts.sundayCount)}{" "}
+                  {t.weekNote(longMonthDay(facts.sunday, lang), count(facts.sundayCount))}{" "}
                   <Link href={listHref(lang, year, { facets: { day: [facts.sunday] } })}>{t.weekNoteLink}</Link>
                 </>
               ) : (
                 <>
-                  {t.weekNote2025(facts.keynotes)}
+                  {t.weekNote2025(count(facts.keynotes))}
                   {facts.segments > 0 && (
                     <>
                       {" "}
-                      <Link href={listHref(lang, year, { facets: { type: ["keynote-customer-segment"] } })}>{t.weekNote2025Link(facts.segments)}</Link>
+                      <Link href={listHref(lang, year, { facets: { type: ["keynote-customer-segment"] } })}>{t.weekNote2025Link(count(facts.segments))}</Link>
                     </>
                   )}
                 </>

@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 
-import { clock, count, dateParts, eventPhase, longDate, monthDay, shortDate, toMinutes, todayIso } from "./format";
+import {
+  addDays, clock, count, dateParts, dayList, eventPhase, eventToday, longDate, longMonthDay, monthDay, shortDate, toMinutes,
+} from "./format";
 
 describe("format", () => {
   it("writes durations", () => {
@@ -15,13 +17,27 @@ describe("format", () => {
     expect(shortDate("2026-12-01", "en")).toBe("TUE DEC 1");
     expect(longDate("2025-12-03", "ko")).toBe("2025년 12월 3일");
     expect(longDate("2025-12-03", "en")).toBe("Dec 3, 2025");
+    expect(longMonthDay("2026-11-29", "ko")).toBe("11월 29일");
+    expect(longMonthDay("2026-11-29", "en")).toBe("Nov 29");
     expect(monthDay("2026-12-04")).toBe("12.04");
   });
 
   it("counts and converts clock times", () => {
     expect(count(1975)).toBe("1,975");
     expect(toMinutes("16:30")).toBe(990);
-    expect(todayIso(new Date(2026, 10, 18, 9))).toBe("2026-11-18");
+  });
+
+  it("reads today at the event's UTC offset, not the visitor's", () => {
+    expect(eventToday(-480, new Date("2026-11-30T07:59:00Z"))).toBe("2026-11-29");
+    expect(eventToday(-480, new Date("2026-11-30T08:00:00Z"))).toBe("2026-11-30");
+    expect(eventToday(540, new Date("2026-11-29T15:00:00Z"))).toBe("2026-11-30");
+  });
+
+  it("steps through calendar days across month ends", () => {
+    expect(addDays("2026-11-30", -1)).toBe("2026-11-29");
+    expect(addDays("2026-11-30", 2)).toBe("2026-12-02");
+    expect(dayList("2026-11-30", "2026-12-02")).toEqual(["2026-11-30", "2026-12-01", "2026-12-02"]);
+    expect(dayList("2026-12-02", "2026-11-30")).toEqual([]);
   });
 
   it("places today against the event week", () => {

@@ -4,10 +4,13 @@ import type { Labels } from "@/lib/labels";
 import { sessionHref } from "@/lib/nav";
 import type { Lang, Year } from "@/lib/site";
 
-/** Calendar events for an agenda, in day and time order. */
+/**
+ * Calendar events for an agenda, in day and time order. The UID is the session key alone (a plan holds a
+ * session once), so a file imported again after the plan chose another repeat moves the event instead of adding one.
+ */
 export function agendaEvents(agenda: Agenda, options: { lang: Lang; year: Year; origin: string; label: Labels }): IcsEvent[] {
   return agenda.days.flatMap((day) => day.items.map(({ session, slot }) => ({
-    uid: `${session.key}-${slot.date}-${slot.start.replace(":", "")}`,
+    uid: session.key,
     date: slot.date,
     start: slot.start,
     end: slot.end,

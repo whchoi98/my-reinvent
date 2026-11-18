@@ -3,15 +3,16 @@
 import { useEffect, useRef } from "react";
 
 import { clock } from "@/lib/format";
+import { insidePath } from "@/lib/safe-url";
 import type { Text } from "@/lib/text";
 import type { SessionDetail } from "@/lib/types";
 
 type Video = NonNullable<SessionDetail["video"]>;
 type Props = { video: Video; title: string; playAt: number | null; playKey: number; onPlay: (sec: number) => void; t: Text };
 
-/** Only a same-origin image may be the poster, so nothing reaches YouTube before the visitor presses play. */
+/** Only an image of the site's /img/ folder may be the poster, so nothing reaches YouTube before the visitor presses play. */
 function posterOf(thumb: string | null | undefined): string | null {
-  return thumb && thumb.startsWith("/") && !thumb.startsWith("//") ? thumb : null;
+  return thumb ? insidePath(thumb, "/img/") : null;
 }
 
 /**

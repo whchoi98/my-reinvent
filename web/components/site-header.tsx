@@ -2,11 +2,12 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import type { MouseEvent } from "react";
+import type { SyntheticEvent } from "react";
 
 import { type Section, homeHref, langHref, parsePath, sectionHref, yearHref } from "@/lib/nav";
 import { LANGS, type Lang, YEARS } from "@/lib/site";
 import { text } from "@/lib/text";
+import { flushQueryState } from "@/lib/use-query-state";
 
 import { ThemeToggle } from "./theme-toggle";
 
@@ -22,9 +23,15 @@ export function SiteHeader({ lang }: { lang: Lang }) {
     ["whats-new", t.navNews],
   ];
 
-  /** Carries the query (the list filters) over to the other language. A plain link, so <html lang> changes too. */
-  function carryQuery(event: MouseEvent<HTMLAnchorElement>, target: Lang) {
-    event.currentTarget.href = langHref(pathname, target) + window.location.search;
+  /**
+   * Carries the query (the list filters) and the hash over to the other language. A plain link, so <html lang>
+   * changes too. The address is set before every way a link can be followed: a click, a middle click
+   * (pointerdown), "open in new tab" (contextmenu) and the keyboard (focus); a change still waiting to
+   * reach the address is written first.
+   */
+  function carryQuery(event: SyntheticEvent<HTMLAnchorElement>, target: Lang) {
+    flushQueryState();
+    event.currentTarget.href = langHref(pathname, target) + window.location.search + window.location.hash;
   }
 
   return (
@@ -63,6 +70,9 @@ export function SiteHeader({ lang }: { lang: Lang }) {
                 title={LANG_NAMES[target]}
                 aria-current={target === lang ? "true" : undefined}
                 onClick={(event) => carryQuery(event, target)}
+                onPointerDown={(event) => carryQuery(event, target)}
+                onFocus={(event) => carryQuery(event, target)}
+                onContextMenu={(event) => carryQuery(event, target)}
               >
                 {target.toUpperCase()}
               </a>

@@ -1,5 +1,5 @@
 import { encodeText } from "./encode";
-import { matchesWords, words } from "./search";
+import { MAX_QUERY, cutText, matchesWords, words } from "./search";
 import type { IndexSession, Slot } from "./types";
 
 export const FACETS = ["day", "topic", "level", "type", "interest", "role", "industry", "service", "venue"] as const;
@@ -13,13 +13,9 @@ export type Filters = {
 
 /** The WAF blocks query strings over 2,048 bytes; stay well under it. */
 export const QUERY_BUDGET = 1800;
-const MAX_QUERY = 100;
 const MAX_VALUES = 40;
 
-/** The first characters of a query, cut between code points so an emoji is never split. */
-function cut(query: string): string {
-  return [...query].slice(0, MAX_QUERY).join("");
-}
+const cut = (query: string): string => cutText(query, MAX_QUERY);
 
 /** Plain code-unit order, the same in every locale. "~" sorts after letters and digits. */
 export function compareText(a: string, b: string): number {

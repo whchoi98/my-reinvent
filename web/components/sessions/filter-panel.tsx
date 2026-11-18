@@ -117,7 +117,7 @@ export function FilterPanel({ index, filters, pins, t, onChange }: Props) {
   return (
     <aside aria-label={t.filterTitle}>
       <details className="panel filters" open={panelOpen} onToggle={(event) => setPanelOpen(event.currentTarget.open)}>
-        <summary>{t.filterTitle}<Chosen n={activeCount(filters)} t={t} /></summary>
+        <summary><span>{t.filterTitle}</span><Chosen n={activeCount(filters)} t={t} /></summary>
         {body}
       </details>
     </aside>

@@ -4,16 +4,17 @@ import Link from "next/link";
 
 import { useLoad } from "@/lib/data";
 import type { FacetName } from "@/lib/filters";
-import { clock, longDate } from "@/lib/format";
+import { clock, longDate, shortDate } from "@/lib/format";
 import type { Labels } from "@/lib/labels";
 import { listHref } from "@/lib/links";
 import { sessionHref } from "@/lib/nav";
+import { AWS_HOSTS, outsideHref } from "@/lib/safe-url";
 import { type Lang, type Year, whatsNewUrl } from "@/lib/site";
 import type { Text } from "@/lib/text";
 import type { IndexFile, SessionDetail, WhatsNewFile } from "@/lib/types";
 
 type Props = {
-  session: SessionDetail; index: IndexFile | null; lang: Lang; year: Year; label: Labels; t: Text;
+  session: SessionDetail; index: IndexFile | null; lang: Lang; year: Year; label: Labels; named: boolean; t: Text;
   onSeek: (sec: number) => void;
 };
 
@@ -25,8 +26,9 @@ const TAG_GROUPS: [keyof SessionDetail["tags"], FacetName][] = [
 /**
  * The side panels. A panel without content is left out. The first panel moves right under the video on
  * narrow screens (see the 980px rules in globals.css), so the chapters come first when there are any.
+ * Rows and chips that show tag names wait for the names (`named`), so no identifier shows meanwhile.
  */
-export function Rail({ session, index, lang, year, label, t, onSeek }: Props) {
+export function Rail({ session, index, lang, year, label, named, t, onSeek }: Props) {
   const tags = TAG_GROUPS.flatMap(([group, facet]) => session.tags[group].map((id) => ({ facet, id })));
   return (
     <aside className="rail" aria-label={t.facts}>
@@ -45,7 +47,7 @@ export function Rail({ session, index, lang, year, label, t, onSeek }: Props) {
           </ol>
         </section>
       )}
-      <Facts session={session} lang={lang} label={label} t={t} />
+      <Facts session={session} lang={lang} label={label} named={named} t={t} />
       {session.speakers.length > 0 && (
         <section className="panel">
           <h2>{t.speakers}</h2>
@@ -57,7 +59,7 @@ export function Rail({ session, index, lang, year, label, t, onSeek }: Props) {
           </ul>
         </section>
       )}
-      {tags.length > 0 && (
+      {named && tags.length > 0 && (
         <section className="panel">
           <h2>{t.tagsTitle}</h2>
           <ul className="tags">
@@ -75,8 +77,10 @@ export function Rail({ session, index, lang, year, label, t, onSeek }: Props) {
   );
 }
 
-function Facts({ session, lang, label, t }: Pick<Props, "session" | "lang" | "label" | "t">) {
-  const { type, level, video } = session;
+function Facts({ session, lang, label, named, t }: Pick<Props, "session" | "lang" | "label" | "named" | "t">) {
+  const { video } = session;
+  const type = named ? session.type : null;
+  const level = named ? session.level : null;
   if (!type && level === null && !video) return null;
   return (
     <section className="panel">
@@ -108,18 +112,21 @@ function RelatedNews({ session, lang, year, t }: Pick<Props, "session" | "lang" 
     <section className="panel">
       <h2>{t.relNews}</h2>
       <ul className="links">
-        {found.map(({ item, relation }) => (
-          <li key={item.id}>
-            <a href={item.url} target="_blank" rel="noopener noreferrer">{item.title[lang]}</a>
-            <small><span className="mono">{item.date}</span> · {relation === "covered" ? t.covered : t.related}</small>
-          </li>
-        ))}
+        {found.map(({ item, relation }) => {
+          const href = outsideHref(item.url, AWS_HOSTS);
+          return (
+            <li key={item.id}>
+              {href ? <a href={href} target="_blank" rel="noopener noreferrer">{item.title[lang]}</a> : item.title[lang]}
+              <small><time className="mono" dateTime={item.date}>{shortDate(item.date, lang)}</time> · {relation === "covered" ? t.covered : t.related}</small>
+            </li>
+          );
+        })}
       </ul>
     </section>
   );
 }
 
-function RelatedSessions({ session, index, lang, year, label, t }: Omit<Props, "onSeek"> & { index: IndexFile }) {
+function RelatedSessions({ session, index, lang, year, label, t }: Omit<Props, "onSeek" | "named"> & { index: IndexFile }) {
   const byKey = new Map(index.sessions.map((item) => [item.key, item]));
   const found = session.related.flatMap((key) => byKey.get(key) ?? []);
   if (found.length === 0) return null;
