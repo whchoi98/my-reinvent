@@ -15,6 +15,7 @@ from reinvent.collectors.youtube import collect_videos
 from reinvent.errors import ReinventError
 from reinvent.generate.abstracts import generate_abstracts
 from reinvent.generate.bedrock import BedrockJson
+from reinvent.generate.whatsnew import generate_whatsnew
 from reinvent.normalize.catalog import normalize_catalog
 from reinvent.normalize.model import Normalized
 from reinvent.normalize.publish import publish_sessions
@@ -115,7 +116,18 @@ def report(result) -> None:
 def generate_abstract_summaries(store: LocalStore, args: argparse.Namespace) -> None:
     result = generate_abstracts(
         store, load_normalized(store, args.year), sonnet(),
-        batch_size=args.batch_size, concurrency=args.concurrency, limit=args.limit,
+        batch_size=args.batch_size or 20, concurrency=args.concurrency, limit=args.limit,
+    )
+    report(result)
+
+
+def generate_whats_new(store: LocalStore, args: argparse.Namespace) -> None:
+    key = whatsnew_key(args.year)
+    if not store.exists(key):
+        raise ReinventError(f"{key} is missing: run collect-whatsnew --year {args.year} first")
+    result = generate_whatsnew(
+        store, store.read_json(key), sonnet(),
+        batch_size=args.batch_size or 15, concurrency=args.concurrency, limit=args.limit,
     )
     report(result)
 
@@ -136,6 +148,7 @@ COMMANDS = {
     "build": build,
     "build-whatsnew": build_whats_new,
     "generate-abstracts": generate_abstract_summaries,
+    "generate-whatsnew": generate_whats_new,
 }
 
 
@@ -148,7 +161,7 @@ def main(argv: list[str] | None = None) -> int:
         command.add_argument("--year", type=int, required=True)
         if name.startswith("generate-"):
             command.add_argument("--limit", type=int, default=None)
-            command.add_argument("--batch-size", type=int, default=20)
+            command.add_argument("--batch-size", type=int, default=None)
             command.add_argument("--concurrency", type=int, default=4)
         if name == "import-captions":
             command.add_argument("source", help="a folder, .zip or .tar.gz of caption files")

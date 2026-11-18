@@ -154,3 +154,28 @@ def test_generate_abstracts_writes_work_files(tmp_path, monkeypatch, capsys):
     assert store.read_json("work/abstract/2026/2026-AIM333.json")["oneLine"]["ko"] == "에이전트에 기억을 더하는 방법"
     assert cli.main(["--data-dir", str(tmp_path), "build", "--year", "2026"]) == 0
     assert store.read_json("public/data/2026/index.ko.json")["sessions"][0]["oneLine"] == "에이전트에 기억을 더하는 방법"
+
+
+def test_generate_whatsnew_then_build(tmp_path, monkeypatch, capsys):
+    from reinvent import cli
+    from reinvent.generate.bedrock import Usage
+
+    store = LocalStore(tmp_path)
+    store.write_json("raw/whatsnew/2026.json", {"year": 2026, "from": "2026-11-01", "to": "2026-12-04", "items": [{
+        "id": "whats-new-v2#launch-a", "date": "2026-11-17", "postedAt": "2026-11-17T18:00:00Z",
+        "title": "Introducing A", "url": "https://aws.amazon.com/a/",
+        "bodyHtml": "<p>A is new. It helps.</p>", "products": [], "categories": [],
+    }]})
+
+    class Fake:
+        model = "fake-sonnet"
+
+        def complete(self, prompt, schema, max_tokens):
+            return {"items": [{"id": "launch-a", "title": "A 출시",
+                               "summary": "A가 새로 나왔습니다. 여러 작업에 쓰는 시간을 줄이는 데 도움이 됩니다.", "category": "compute"}]}, Usage(10, 5)
+
+    monkeypatch.setattr(cli, "sonnet", lambda: Fake())
+    assert cli.main(["--data-dir", str(tmp_path), "generate-whatsnew", "--year", "2026"]) == 0
+    assert cli.main(["--data-dir", str(tmp_path), "build-whatsnew", "--year", "2026"]) == 0
+    item = store.read_json("public/data/whatsnew/2026.json")["items"][0]
+    assert (item["title"]["ko"], item["categories"]) == ("A 출시", ["compute"])

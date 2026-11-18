@@ -47,21 +47,27 @@ def category_label(slug: str) -> dict[str, str]:
     return {"ko": english, "en": english}
 
 
-def build_whatsnew(raw: dict) -> dict:
+def build_whatsnew(raw: dict, generated: dict[str, dict] | None = None) -> dict:
     """The published What's New file: items by category, without session mapping yet."""
+    from reinvent.generate.whatsnew import item_hash, public_id
+
+    generated = generated or {}
     counts: dict[str, int] = {}
     items: list[dict] = []
     for entry in raw["items"]:
-        categories = entry["categories"] or ["other"]
+        written = generated.get(public_id(entry))
+        if written and written.get("inputHash") != item_hash(entry):
+            written = None
+        categories = entry["categories"] or [written["category"] if written else "other"]
         for category in categories:
             counts[category] = counts.get(category, 0) + 1
         summary = lead(clean_text(entry["bodyHtml"]), sentences=2, limit=300)
         items.append({
-            "id": entry["id"].split("#")[-1],
+            "id": public_id(entry),
             "date": entry["date"],
             "url": entry["url"],
-            "title": {"ko": entry["title"], "en": entry["title"]},
-            "summary": {"ko": summary, "en": summary},
+            "title": {"ko": written["title"] if written else entry["title"], "en": entry["title"]},
+            "summary": {"ko": written["summary"] if written else summary, "en": summary},
             "categories": categories,
             "products": entry["products"],
             "sessions": [],
@@ -79,6 +85,8 @@ def build_whatsnew(raw: dict) -> dict:
 
 
 def publish_whatsnew(store: LocalStore, raw: dict) -> dict:
-    public = build_whatsnew(raw)
+    from reinvent.generate.whatsnew import load_generated
+
+    public = build_whatsnew(raw, load_generated(store, raw["year"]))
     store.write_json(f"public/data/whatsnew/{raw['year']}.json", public)
     return public

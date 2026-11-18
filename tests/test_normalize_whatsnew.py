@@ -63,3 +63,28 @@ def test_publish_whatsnew_writes_the_year_file(tmp_path):
     public = publish_whatsnew(store, RAW)
     assert store.read_json("public/data/whatsnew/2025.json") == public
     assert len(public["items"]) == 3
+
+
+def test_generated_korean_text_and_category_are_merged():
+    from reinvent.generate.whatsnew import item_hash
+    from reinvent.normalize.whatsnew import build_whatsnew
+
+    tagged = {"id": "whats-new-v2#launch-a", "date": "2026-11-17", "title": "Introducing A",
+              "url": "https://aws.amazon.com/a/", "bodyHtml": "<p>A is new. It helps.</p>",
+              "products": ["amazon-emr"], "categories": ["analytics"]}
+    untagged = {**tagged, "id": "whats-new-v2#launch-b", "title": "Introducing B", "categories": []}
+    stale = {**tagged, "id": "whats-new-v2#launch-c", "title": "Introducing C"}
+    generated = {
+        "launch-a": {"inputHash": item_hash(tagged), "title": "A 출시", "summary": "A가 나왔습니다. 도움이 됩니다.", "category": "compute"},
+        "launch-b": {"inputHash": item_hash(untagged), "title": "B 출시", "summary": "B가 나왔습니다. 도움이 됩니다.", "category": "compute"},
+        "launch-c": {"inputHash": "0000000000000000", "title": "옛 제목", "summary": "옛 요약입니다.", "category": "compute"},
+    }
+    public = build_whatsnew({"year": 2026, "from": "2026-11-01", "to": "2026-12-04", "items": [tagged, untagged, stale]}, generated)
+    first, second, third = public["items"]
+    assert first["title"] == {"ko": "A 출시", "en": "Introducing A"}
+    assert first["summary"]["ko"] == "A가 나왔습니다. 도움이 됩니다."
+    assert first["summary"]["en"] == "A is new. It helps."
+    assert first["categories"] == ["analytics"]
+    assert second["categories"] == ["compute"]
+    assert third["title"] == {"ko": "Introducing C", "en": "Introducing C"}
+    assert [category["id"] for category in public["categories"]] == ["analytics", "compute"]
