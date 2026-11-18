@@ -132,11 +132,13 @@ public/                                CloudFront로 공개
 ```json
 {
   "key": "2025-CMP307", "year": 2025, "code": "CMP307",
-  "title": { "ko": "…", "en": "…" }, "abstract": { "ko": "…", "en": "…" },
+  "title": { "ko": "…", "en": "…" },
+  "oneLine": { "ko": "…", "en": "…" },
+  "abstract": { "ko": "…", "en": "…" },
   "type": "breakout", "level": 300, "tags": { "topics": [], "services": [], "roles": [], "industries": [], "interests": [] },
   "speakers": [{ "name": "…", "company": "…", "title": "…" }],
   "times": [],
-  "video": { "id": "…", "url": "…", "durationSec": 2649, "publishedAt": "2025-12-07" },
+  "video": { "id": "…", "url": "…", "durationSec": 2649, "publishedAt": "2025-12-07", "thumb": "/img/2025/2025-CMP307.jpg" },
   "summary": { "ko": { "text": "…", "points": ["…"] }, "en": { "text": "…", "points": ["…"] } },
   "detail": { "ko": "마크다운", "en": "markdown" },
   "chapters": [{ "startSec": 0, "title": { "ko": "…", "en": "…" } }],
@@ -148,7 +150,7 @@ public/                                CloudFront로 공개
 }
 ```
 
-`summary`가 "간단한 요약", `detail`이 "상세 정리"다. 대본이 없는 세션은 `detail`과 `download`가 `null`이고 화면은 간단한 요약만 보여 준다.
+`summary`가 "간단한 요약", `detail`이 "상세 정리"다. 대본이 없는 세션은 `detail`과 `download`가 `null`이고 화면은 간단한 요약만 보여 준다. 초록으로 만든 요약은 한국어만 만든다. 이때 `summary.en`은 `null`이고 영어 화면은 초록을 보여 준다.
 
 ### What's New (`whatsnew/<연도>.json`)
 
@@ -225,7 +227,7 @@ Next.js(App Router), React, TypeScript로 만든다. 마크다운은 react-markd
 
 | 경로 | 화면 |
 |---|---|
-| `/<언어>` | 홈. 연도 전환, 행사 일정과 키노트, 빠른 검색, 맞춤 설정 진입 |
+| `/<언어>`, `/<언어>/<연도>` | 홈. 연도 전환, 행사 일정과 키노트, 빠른 검색, 맞춤 설정 진입 |
 | `/<언어>/<연도>/sessions` | 세션 목록. 검색창, 태그 필터, 카드와 표 보기 |
 | `/<언어>/<연도>/sessions/<key>` | 세션 상세 |
 | `/<언어>/<연도>/agenda` | 내 일정. 2026은 날짜별 동선, 2025는 시청 목록 |

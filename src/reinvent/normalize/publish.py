@@ -4,6 +4,7 @@ from dataclasses import asdict
 from datetime import datetime, timezone
 
 from reinvent.errors import ReinventError
+from reinvent.generate.store import fresh, load_abstracts
 from reinvent.normalize.labels import LEVEL_LABELS, day_label, label
 from reinvent.normalize.model import Normalized, Session, SessionTime
 from reinvent.store import LocalStore
@@ -35,13 +36,18 @@ def _time(slot: SessionTime) -> dict:
     return {"date": slot.date, "start": slot.start, "end": slot.end, "venue": slot.venue, "room": slot.room}
 
 
-def index_entry(session: Session, lang: str) -> dict:
+def one_line(session: Session, lang: str, generated: dict | None = None) -> str:
+    written = (generated or {}).get("oneLine", {}).get(lang)
+    return written or lead(pick(session.abstract, lang))
+
+
+def index_entry(session: Session, lang: str, generated: dict | None = None) -> dict:
     return {
         "key": session.key,
         "code": session.code,
         "title": original_title(session),
         "titleOriginal": original_title(session),
-        "oneLine": lead(pick(session.abstract, lang)),
+        "oneLine": one_line(session, lang, generated),
         "type": session.type,
         "level": session.level,
         "topics": session.topics,
@@ -83,13 +89,14 @@ def build_facets(normalized: Normalized, lang: str) -> dict:
     return facets
 
 
-def session_detail(session: Session, has_transcript: bool) -> dict:
+def session_detail(session: Session, has_transcript: bool, generated: dict | None = None, thumb: str | None = None) -> dict:
     video = session.video
     return {
         "key": session.key,
         "year": session.year,
         "code": session.code,
         "title": {lang: original_title(session) for lang in LANGS},
+        "oneLine": {lang: one_line(session, lang, generated) for lang in LANGS},
         "abstract": {lang: pick(session.abstract, lang) for lang in LANGS},
         "type": session.type,
         "level": session.level,
@@ -107,15 +114,18 @@ def session_detail(session: Session, has_transcript: bool) -> dict:
             "url": video.url,
             "durationSec": video.duration_sec,
             "publishedAt": video.published_at,
+            "thumb": thumb,
         } if video else None,
-        "summary": None,
+        "summary": {"ko": generated["summary"]["ko"], "en": None} if generated else None,
         "detail": None,
         "chapters": [],
         "whatsNew": [],
         "related": [],
         "download": None,
         "source": {"abstract": session.source_abstract, "transcript": has_transcript},
-        "generated": None,
+        "generated": {
+            "model": generated["model"], "at": generated["at"], "promptVersion": generated["promptVersion"],
+        } if generated else None,
     }
 
 
@@ -132,21 +142,29 @@ def publish_sessions(store: LocalStore, normalized: Normalized, *, now: datetime
     caption_index = f"raw/youtube/{year}/captions/_index.json"
     captioned = set(store.read_json(caption_index)) if store.exists(caption_index) else set()
 
+    records = load_abstracts(store, year)
+
+    def generated_for(session: Session) -> dict | None:
+        record = records.get(session.key)
+        return record if fresh(record, session) else None
+
     for lang in LANGS:
         store.write_json(f"public/data/{year}/index.{lang}.json", {
             "year": year,
             "lang": lang,
             "generatedAt": generated_at,
             "facets": build_facets(normalized, lang),
-            "sessions": [index_entry(session, lang) for session in normalized.sessions],
+            "sessions": [index_entry(session, lang, generated_for(session)) for session in normalized.sessions],
         })
 
     prefix = f"public/data/{year}/sessions"
     current: set[str] = set()
     for session in normalized.sessions:
         has_transcript = session.video is not None and session.video.id in captioned
+        image = f"public/img/{year}/{session.key}.jpg"
+        thumb = f"/img/{year}/{session.key}.jpg" if store.exists(image) else None
         key = f"{prefix}/{session.key}.json"
-        store.write_json(key, session_detail(session, has_transcript))
+        store.write_json(key, session_detail(session, has_transcript, generated_for(session), thumb))
         current.add(key)
     for key in store.list(prefix):
         if key not in current:

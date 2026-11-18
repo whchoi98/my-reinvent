@@ -3,6 +3,7 @@ from datetime import datetime, timezone
 import pytest
 
 from reinvent.errors import ReinventError
+from reinvent.generate.store import abstract_key, input_hash
 from reinvent.normalize.model import Normalized, Session, SessionTime, Speaker, Video
 from reinvent.normalize.publish import build_facets, index_entry, pick, publish_sessions, session_detail
 from reinvent.store import LocalStore
@@ -126,6 +127,7 @@ def test_session_detail_shape():
         "year": 2025,
         "code": "CMP307",
         "title": {"ko": "Graviton", "en": "Graviton"},
+        "oneLine": {"ko": "The abstract.", "en": "The abstract."},
         "abstract": {"ko": "The abstract.", "en": "The abstract."},
         "type": "breakout-session",
         "level": 300,
@@ -133,7 +135,7 @@ def test_session_detail_shape():
         "speakers": [],
         "times": [],
         "video": {"id": "vidCMP30700", "url": "https://www.youtube.com/watch?v=vidCMP30700",
-                  "durationSec": 2649, "publishedAt": "2025-12-07"},
+                  "durationSec": 2649, "publishedAt": "2025-12-07", "thumb": None},
         "summary": None,
         "detail": None,
         "chapters": [],
@@ -187,3 +189,58 @@ def test_publish_refuses_an_empty_session_list(tmp_path):
     with pytest.raises(ReinventError, match="no sessions to publish for 2025"):
         publish_sessions(store, Normalized(2025, [], {}), now=NOW)
     assert store.exists("public/data/2025/sessions/2025-OLD999.json")
+
+
+def generated_for(session):
+    return {"key": session.key, "inputHash": input_hash(session), "promptVersion": "abstract-ko-1",
+            "model": "global.anthropic.claude-sonnet-5-5", "at": "2026-11-18T09:00:00+00:00",
+            "oneLine": {"ko": "Apache Iceberg 질의를 빠르게 하는 요령"},
+            "summary": {"ko": {"text": "요약 문장입니다.", "points": ["하나", "둘", "셋"]}}}
+
+
+def test_index_entry_uses_the_generated_korean_one_liner():
+    session = catalog_session()
+    generated = generated_for(session)
+    assert index_entry(session, "ko", generated)["oneLine"] == "Apache Iceberg 질의를 빠르게 하는 요령"
+    assert index_entry(session, "en", generated)["oneLine"] == "Learn practical strategies."
+    assert index_entry(session, "ko")["oneLine"] == "Learn practical strategies."
+
+
+def test_session_detail_carries_generated_text_and_thumbnail():
+    session = video_session()
+    detail = session_detail(session, False, generated_for(session), "/img/2025/2025-CMP307.jpg")
+    assert detail["oneLine"] == {"ko": "Apache Iceberg 질의를 빠르게 하는 요령", "en": "The abstract."}
+    assert detail["summary"] == {"ko": {"text": "요약 문장입니다.", "points": ["하나", "둘", "셋"]}, "en": None}
+    assert detail["generated"] == {"model": "global.anthropic.claude-sonnet-5-5",
+                                   "at": "2026-11-18T09:00:00+00:00", "promptVersion": "abstract-ko-1"}
+    assert detail["video"]["thumb"] == "/img/2025/2025-CMP307.jpg"
+
+
+def test_session_detail_without_generated_text():
+    detail = session_detail(video_session(), False)
+    assert detail["oneLine"] == {"ko": "The abstract.", "en": "The abstract."}
+    assert detail["summary"] is None
+    assert detail["generated"] is None
+    assert detail["video"]["thumb"] is None
+
+
+def test_publish_merges_fresh_text_and_ignores_stale_text(tmp_path):
+    store = LocalStore(tmp_path)
+    session = catalog_session()
+    store.write_json(abstract_key(2026, session.key), generated_for(session))
+    publish_sessions(store, Normalized(2026, [session], LABELS_2026), now=NOW)
+    assert store.read_json("public/data/2026/index.ko.json")["sessions"][0]["oneLine"].startswith("Apache Iceberg 질의")
+    assert store.read_json("public/data/2026/sessions/2026-ANT319.json")["summary"]["ko"]["points"] == ["하나", "둘", "셋"]
+
+    session.abstract["en"] = "The catalog changed this abstract. It is new."
+    publish_sessions(store, Normalized(2026, [session], LABELS_2026), now=NOW)
+    assert store.read_json("public/data/2026/index.ko.json")["sessions"][0]["oneLine"] == "The catalog changed this abstract."
+    assert store.read_json("public/data/2026/sessions/2026-ANT319.json")["summary"] is None
+
+
+def test_publish_points_at_a_stored_thumbnail(tmp_path):
+    store = LocalStore(tmp_path)
+    session = video_session()
+    store.write_bytes("public/img/2025/2025-CMP307.jpg", b"jpeg")
+    publish_sessions(store, Normalized(2025, [session], {}), now=NOW)
+    assert store.read_json("public/data/2025/sessions/2025-CMP307.json")["video"]["thumb"] == "/img/2025/2025-CMP307.jpg"
