@@ -29,6 +29,20 @@ check "http redirects to https" "$(curl -s -o /dev/null -w '%{http_code}' "http:
 for page in /ko/2025 /ko/2026/sessions /en/2025/sessions /ko/2026/sessions/2026-KEY002 /ko/2026/agenda /ko/2025/agenda /ko/2026/whats-new; do
   check "page $page" "$(curl -s -o /dev/null -w '%{http_code}' "$BASE$page")" "200"
 done
+# Install and offline files. Content types are compared by their first characters (a charset may follow).
+type_of() { curl -s -o /dev/null -w '%{content_type}' "$BASE$1" | cut -c1-"$2"; }
+check "status of /manifest.webmanifest" "$(curl -s -o /dev/null -w '%{http_code}' "$BASE/manifest.webmanifest")" "200"
+check "type of /manifest.webmanifest" "$(type_of /manifest.webmanifest 22)" "application/manifest+json"
+check "status of /sw.js" "$(curl -s -o /dev/null -w '%{http_code}' "$BASE/sw.js")" "200"
+if type_of /sw.js 100 | grep -q 'javascript'; then
+  echo "ok    type of /sw.js"
+else
+  echo "FAIL  type of /sw.js is not javascript"
+  exit 1
+fi
+check "status of /icons/icon-512.png" "$(curl -s -o /dev/null -w '%{http_code}' "$BASE/icons/icon-512.png")" "200"
+check "type of /icons/icon-512.png" "$(type_of /icons/icon-512.png 9)" "image/png"
+check "status of /offline.html" "$(curl -s -o /dev/null -w '%{http_code}' "$BASE/offline.html")" "200"
 check "unknown year" "$(curl -s -o /dev/null -w '%{http_code}' "$BASE/ko/2027/sessions")" "404"
 check "session key of another year" "$(curl -s -o /dev/null -w '%{http_code}' "$BASE/ko/2026/sessions/2025-CMP307")" "404"
 

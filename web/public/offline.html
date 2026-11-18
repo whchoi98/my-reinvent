@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>re:Invent</title>
+<style>
+  :root { --bg: #f2f3f3; --card: #ffffff; --text: #16191f; --text-2: #545b64; --navy: #232f3e; --line: #d5dbdb; --link: #0073bb; --accent: #ff9900; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #0f1620; --card: #1a2532; --text: #e6e9ec; --text-2: #a7b1be; --navy: #1a2532; --line: #324152; --link: #6cb4f0; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; min-height: 100vh; display: flex; flex-direction: column; background: var(--bg); color: var(--text); font: 16px/1.65 -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Noto Sans KR", "Malgun Gothic", sans-serif; }
+  header { background: var(--navy); color: #ffffff; padding: max(16px, env(safe-area-inset-top)) 20px 16px; font-size: 18px; font-weight: 800; }
+  main { flex: 1; width: 100%; max-width: 520px; margin: 0 auto; padding: 32px 20px; }
+  section { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 20px; margin-bottom: 16px; }
+  h1 { margin: 0 0 8px; font-size: 20px; }
+  p { margin: 0 0 8px; color: var(--text-2); }
+  button { margin-top: 8px; padding: 10px 18px; border: 0; border-radius: 6px; background: var(--accent); color: #16191f; font: inherit; font-weight: 600; cursor: pointer; }
+  nav { display: flex; gap: 16px; padding-bottom: env(safe-area-inset-bottom); }
+  a { color: var(--link); }
+</style>
+</head>
+<body>
+<header>re:Invent</header>
+<main>
+  <section lang="ko">
+    <h1>연결이 끊겼습니다</h1>
+    <p>이 화면은 아직 저장되지 않았습니다. 연결되면 다시 열어 주세요.</p>
+    <button type="button" onclick="location.reload()">다시 시도</button>
+  </section>
+  <section lang="en">
+    <h1>You are offline</h1>
+    <p>This screen has not been saved yet. Open it again when you are back online.</p>
+    <button type="button" onclick="location.reload()">Try again</button>
+  </section>
+  <nav><a href="/ko">홈으로</a><a href="/en">Home</a></nav>
+</main>
+</body>
+</html>

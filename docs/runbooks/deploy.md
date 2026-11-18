@@ -81,6 +81,7 @@ terraform -chdir=infra/terraform/base destroy
 - WAF는 IP 하나가 5분에 10,000번 넘게 요청하면 막는다. 행사장처럼 여러 사람이 같은 IP로 접속하는 환경을 고려해 높게 잡았다. 값은 `waf_rate_limit` 변수로 바꾼다.
 - 처음 배포할 때는 `reinvent` 네임스페이스가 아직 없어서 `k8s/web/install.sh diff`가 오류로 끝난다. 그때는 `k8s/web/install.sh render`의 출력을 확인하고 적용한다.
 - 클러스터 `ow-on-gpu`를 정리하기 전에 이 사이트를 먼저 내린다. 순서가 바뀌면 ALB와 보안 그룹, 노드가 남아 VPC를 지울 수 없다.
+- 서비스 워커의 저장 규칙을 바꾸면 `web/public/sw.js`의 `VERSION`을 올린다. 올리지 않으면 이미 설치된 브라우저가 옛 규칙의 저장분을 계속 쓴다.
 - `terraform plan -out`으로 저장한 plan 파일에는 계정 값이 들어 있다. git이 무시하지만 적용한 뒤에는 지운다.
 - 요청 로그는 `terraform -chdir=infra/terraform/edge output -raw log_bucket`의 버킷 `cloudfront/` 아래에 쌓이고 90일 뒤 지워진다. 로그에는 접속 IP가 들어 있다.
 - 콘텐츠 보안 정책은 `infra/terraform/edge/content-security-policy.txt`에 있다. Terraform, 로컬 미리보기, 배포 확인이 모두 이 파일을 읽는다.

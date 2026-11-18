@@ -85,7 +85,7 @@ button, input, select { font: inherit; color: inherit; }
 /* These boxes clip what overflows them, so the ring is drawn inside the control. */
 :is(.seg, .seg-page, .fopts, .wchips) :focus-visible { outline-offset: -3px; }
 .mono { font-family: var(--mono); }
-.wrap { max-width: 1200px; margin: 0 auto; padding: 0 24px; }
+.wrap { max-width: 1200px; margin: 0 auto; padding: 0 max(24px, env(safe-area-inset-right)) 0 max(24px, env(safe-area-inset-left)); }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 /* Off screen until it has the focus: the first stop of the keyboard on every page. */
 .skip { position: absolute; left: 12px; top: -100px; z-index: 10; padding: 8px 14px; border: 1px solid var(--text-2); border-radius: var(--r-control); background: var(--surface); color: var(--text); font-size: 14px; font-weight: 600; }
@@ -93,7 +93,7 @@ button, input, select { font: inherit; color: inherit; }
 .skip:focus-visible { outline-color: var(--accent); }
 
 /* Header */
-.top { background: var(--navy); color: var(--navy-text); border-bottom: 1px solid var(--navy-line); }
+.top { background: var(--navy); color: var(--navy-text); border-bottom: 1px solid var(--navy-line); padding-top: env(safe-area-inset-top); }
 .top-in { display: flex; align-items: center; gap: 28px; min-height: 60px; }
 .brand { display: flex; align-items: baseline; gap: 8px; color: var(--navy-text); font-size: 18px; white-space: nowrap; }
 .brand:hover { text-decoration: none; }
@@ -389,7 +389,7 @@ details.filters[open] > summary::after, .filters details[open] > summary::after 
 .md .seek:hover { text-decoration: underline; }
 
 /* Footer */
-.foot { border-top: 1px solid var(--line); padding: 22px 0 36px; font-size: 14px; color: var(--text-2); }
+.foot { border-top: 1px solid var(--line); padding: 22px 0 calc(36px + env(safe-area-inset-bottom)); font-size: 14px; color: var(--text-2); }
 .foot p { margin: 0 0 6px; max-width: 60em; }
 .foot ul { display: flex; flex-wrap: wrap; gap: 6px 20px; margin: 10px 0 0; padding: 0; list-style: none; }
 
@@ -419,7 +419,7 @@ details.filters[open] > summary::after, .filters details[open] > summary::after 
   .travel { padding-left: 112px; }
 }
 @media (max-width: 760px) {
-  .wrap { padding: 0 16px; }
+  .wrap { padding: 0 max(16px, env(safe-area-inset-right)) 0 max(16px, env(safe-area-inset-left)); }
   .hero { padding-top: 24px; }
   .hero h1 { font-size: 26px; }
   .week { grid-template-columns: minmax(0, 1fr); }
