@@ -122,9 +122,11 @@ export const ko = {
   chatToolSearch: "세션을 찾는 중", chatToolNews: "공지를 찾는 중", chatToolSession: "세션 내용을 읽는 중", chatToolDocs: "AWS 문서를 찾는 중",
   chatErrRate: "잠시 뒤에 다시 물어봐 주세요. 짧은 시간에 질문이 많았습니다.",
   chatErrBudget: "오늘 준비한 답변 한도를 모두 썼습니다. 내일 다시 이용해 주세요.",
-  chatErrBlocked: "보안 필터가 이 질문을 막았습니다. 표현을 바꿔 보세요.",
+  chatErrBlocked: "보안 필터가 이 질문을 막았습니다. 표현을 바꿔 보세요. 새 대화로 다시 시작해도 됩니다.",
   chatErrOffline: "연결이 끊겼습니다. 연결되면 다시 시도해 주세요.",
   chatErrFailed: "답을 만들지 못했습니다. 다시 시도해 주세요.",
+  chatArrived: "답변이 도착했습니다.",
+  chatLoadFailed: "도우미를 불러오지 못했습니다. 연결을 확인하고 다시 시도해 주세요.",
 };
 
 export type Text = typeof ko;

@@ -1,3 +1,4 @@
+import { isBlankText } from "./validate";
 import type { ChatErrorCode, ChatEvent, ChatMessage, ChatRequest } from "./types";
 
 export type ChatFailure = ChatErrorCode | "failed" | "blocked" | "offline";
@@ -17,7 +18,7 @@ export function fitMessages(messages: ChatMessage[], maxBytes = 6500): ChatMessa
   const cut: ChatMessage[] = [];
   for (const message of messages) {
     const content = [...message.content.trim()].slice(0, LIMIT[message.role]).join("");
-    if (content) cut.push({ role: message.role, content });
+    if (!isBlankText(content)) cut.push({ role: message.role, content });
   }
   const kept = cut.slice(-MAX_MESSAGES);
   while (kept.length > 1 && size(kept) > maxBytes) kept.shift();
@@ -100,9 +101,23 @@ async function failure(response: Response): Promise<StreamResult> {
 
 /**
  * Asks /api/chat and reports each event as it arrives. An abort by the caller ends quietly with
- * `{ ok: true }`; the caller knows it aborted and keeps the text it already got.
+ * `{ ok: true }`; the caller knows it aborted and keeps the text it already got. A 403 for a request with
+ * history is retried once with the last message only.
  */
 export async function streamChat(
+  request: ChatRequest,
+  handlers: { onEvent(event: ChatEvent): void; signal?: AbortSignal },
+): Promise<StreamResult> {
+  const first = await streamOnce(request, handlers);
+  // A firewall rule that reads the body can block a whole conversation because of one earlier answer.
+  // The question alone is sent once more, without the history.
+  if (!first.ok && first.code === "blocked" && request.messages.length > 1) {
+    return streamOnce({ ...request, messages: request.messages.slice(-1) }, handlers);
+  }
+  return first;
+}
+
+async function streamOnce(
   request: ChatRequest,
   handlers: { onEvent(event: ChatEvent): void; signal?: AbortSignal },
 ): Promise<StreamResult> {

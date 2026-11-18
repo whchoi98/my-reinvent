@@ -1,15 +1,32 @@
 "use client";
 
-import dynamic from "next/dynamic";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ComponentType } from "react";
 
 import type { Lang } from "@/lib/site";
 import { text } from "@/lib/text";
 
-// The window (panel, messages, Markdown) is a separate chunk, fetched when it is first opened.
-const ChatWindow = dynamic(() => import("@/components/chat/chat-window"), { ssr: false });
+type WindowProps = { lang: Lang; open: boolean; onClose(): void };
+
+// The window (panel, messages, Markdown) is a separate chunk, fetched when it is first opened. The import is
+// made here, not by next/dynamic, so a chunk that cannot be fetched (offline, or an old tab after a deploy)
+// shows a small message with a retry instead of taking the page down.
+const loadWindow = () => import("@/components/chat/chat-window");
 
 const OPEN_KEY = "ri.chat.open";
+
+/** Shown in the window's place when its code could not be loaded. */
+export function ChatLoadFailed({ lang, onRetry, onClose }: { lang: Lang; onRetry(): void; onClose(): void }) {
+  const t = text(lang);
+  return (
+    <section className="chat-fail" role="alert">
+      <p>{t.chatLoadFailed}</p>
+      <div>
+        <button type="button" className="btn btn-primary" onClick={onRetry}>{t.chatRetry}</button>
+        <button type="button" className="btn" onClick={onClose}>{t.chatClose}</button>
+      </div>
+    </section>
+  );
+}
 
 /**
  * The floating AI assistant's launcher. It lives in the root layout, so it survives navigation. Nothing is
@@ -21,6 +38,9 @@ export function ChatWidget({ lang }: { lang: Lang }) {
   const [open, setOpen] = useState(false);
   const [loaded, setLoaded] = useState(false);
   const [ready, setReady] = useState(false);
+  const [WindowView, setWindowView] = useState<ComponentType<WindowProps> | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
   const launcher = useRef<HTMLButtonElement>(null);
   const wasOpen = useRef(false);
 
@@ -35,6 +55,17 @@ export function ChatWidget({ lang }: { lang: Lang }) {
     }
     setReady(true);
   }, []);
+  useEffect(() => {
+    if (!loaded) return;
+    let current = true;
+    loadWindow().then(
+      (module) => current && setWindowView(() => module.default),
+      () => current && setFailed(true),
+    );
+    return () => {
+      current = false;
+    };
+  }, [loaded, attempt]);
   useEffect(() => {
     if (!ready) return;
     try {
@@ -66,7 +97,17 @@ export function ChatWidget({ lang }: { lang: Lang }) {
           </svg>
         </button>
       )}
-      {loaded && <ChatWindow lang={lang} open={open} onClose={() => setOpen(false)} />}
+      {loaded && WindowView && <WindowView lang={lang} open={open} onClose={() => setOpen(false)} />}
+      {loaded && !WindowView && failed && open && (
+        <ChatLoadFailed
+          lang={lang}
+          onRetry={() => {
+            setFailed(false);
+            setAttempt((n) => n + 1);
+          }}
+          onClose={() => setOpen(false)}
+        />
+      )}
     </>
   );
 }

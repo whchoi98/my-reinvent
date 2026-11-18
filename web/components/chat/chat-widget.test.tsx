@@ -7,7 +7,7 @@ import { text } from "@/lib/text";
 import type { Lang } from "@/lib/site";
 
 import { ChatPanel, type ChatPanelProps } from "./chat-panel";
-import { ChatWidget } from "./chat-widget";
+import { ChatLoadFailed, ChatWidget } from "./chat-widget";
 
 const noop = () => undefined;
 const escaped = (value: string) => value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/'/g, "&#x27;");
@@ -37,7 +37,7 @@ describe("loading on demand", () => {
     const source = readFileSync(new URL("./chat-widget.tsx", import.meta.url), "utf8");
     const imports = source.split("\n").filter((line) => /^import /.test(line));
     expect(imports.join("\n")).not.toMatch(/chat-window|chat-panel|chat-message|markdown|react-markdown|lib\/chat\/client/);
-    expect(source).toContain("dynamic(() => import(");
+    expect(source).toContain('import("@/components/chat/chat-window")');
   });
 });
 
@@ -53,7 +53,8 @@ describe("ChatPanel open", () => {
       for (const example of [t.chatEx1, t.chatEx2, t.chatEx3]) {
         expect(html).toContain(`>${escaped(example)}</button>`);
       }
-      expect(html).toContain('aria-live="polite"');
+      expect(html).not.toContain("aria-live");
+      expect(html).toMatch(/<p class="sr" role="status">/);
       expect(html).not.toContain("aria-modal");
     }
     expect(text("ko").chatNotice).toBe("AI가 만든 답이라 틀릴 수 있습니다. 대화는 저장하지 않습니다.");
@@ -98,10 +99,18 @@ describe("ChatPanel open", () => {
     expect(panel("ko", { streaming: true, status: "aws_knowledge" })).toContain("AWS 문서를 찾는 중");
   });
 
-  it("announces an error once, through the list's live region", () => {
+  it("has one hidden status line, and the message list is not a live region", () => {
     const html = panel("ko", { error: "failed", messages: [{ role: "user", content: "q" }] });
     expect(html).not.toContain('role="alert"');
-    expect(html.match(/aria-live=/g)).toHaveLength(1);
+    expect(html).not.toContain("aria-live");
+    expect(html.match(/role="status"/g)).toHaveLength(1);
+    expect(html).toContain(`<p class="sr" role="status">${text("ko").chatErrFailed}</p>`);
+  });
+
+  it("says the tool status in the status line while a tool runs, and nothing otherwise", () => {
+    const busy = panel("en", { streaming: true, status: "get_session", messages: [{ role: "user", content: "q" }, { role: "assistant", content: "" }] });
+    expect(busy).toContain(`<p class="sr" role="status">${text("en").chatToolSession}</p>`);
+    expect(panel("en", { streaming: true, messages: [{ role: "user", content: "q" }, { role: "assistant", content: "partial" }] })).toContain('<p class="sr" role="status"></p>');
   });
 
   it("opens AWS links of an answer in a new tab and no others", () => {
@@ -121,5 +130,39 @@ describe("ChatPanel open", () => {
     }
     expect(text("ko").chatErrRate).toBe("잠시 뒤에 다시 물어봐 주세요. 짧은 시간에 질문이 많았습니다.");
     expect(text("ko").chatErrFailed).toBe("답을 만들지 못했습니다. 다시 시도해 주세요.");
+  });
+});
+
+describe("ChatLoadFailed", () => {
+  it("explains the failure with a retry and a close button in each language", () => {
+    for (const lang of ["ko", "en"] as const) {
+      const t = text(lang);
+      const html = renderToStaticMarkup(<ChatLoadFailed lang={lang} onRetry={noop} onClose={noop} />);
+      expect(html).toContain(t.chatLoadFailed);
+      expect(html).toContain(`>${t.chatRetry}</button>`);
+      expect(html).toContain(`>${t.chatClose}</button>`);
+    }
+    expect(text("ko").chatLoadFailed).toBe("도우미를 불러오지 못했습니다. 연결을 확인하고 다시 시도해 주세요.");
+    expect(text("en").chatLoadFailed).toBe("The assistant could not be loaded. Check your connection and try again.");
+  });
+
+  it("the widget does not render the fallback or an error before anything is loaded", () => {
+    expect(renderToStaticMarkup(<ChatWidget lang="ko" />)).not.toContain(text("ko").chatLoadFailed);
+  });
+});
+
+describe("blocked text and footer room", () => {
+  it("adds the new-conversation sentence to the blocked text", () => {
+    expect(text("ko").chatErrBlocked).toBe("보안 필터가 이 질문을 막았습니다. 표현을 바꿔 보세요. 새 대화로 다시 시작해도 됩니다.");
+    expect(text("en").chatErrBlocked).toBe("A security filter blocked this question. Try rewording it. You can also start a new conversation.");
+    expect(text("ko").chatArrived).toBe("답변이 도착했습니다.");
+    expect(text("en").chatArrived).toBe("The answer has arrived.");
+  });
+
+  it("gives the footer room for the launcher on phones", () => {
+    const css = readFileSync(new URL("../../app/globals.css", import.meta.url), "utf8");
+    const narrow = css.slice(css.indexOf("@media (max-width: 599px)"));
+    expect(narrow.slice(0, narrow.indexOf("@media (pointer"))).toContain(".foot { padding-bottom: calc(88px + env(safe-area-inset-bottom)); }");
+    expect(css).toContain("padding: 22px 0 calc(36px + env(safe-area-inset-bottom))");
   });
 });

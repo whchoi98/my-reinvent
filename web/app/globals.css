@@ -487,12 +487,17 @@ details.filters[open] > summary::after, .filters details[open] > summary::after 
 .chat-form textarea::placeholder { color: var(--text-2); }
 .chat-form .btn { flex: none; }
 .sizable .chat-form { padding-right: 28px; }
+.chat-fail { position: fixed; z-index: 41; right: max(16px, env(safe-area-inset-right)); bottom: max(16px, env(safe-area-inset-bottom)); width: min(360px, calc(100vw - 32px)); padding: 14px 16px; border: 1px solid var(--line); border-radius: var(--r-control); background: var(--surface); color: var(--text); box-shadow: 0 8px 24px rgba(22, 29, 38, 0.25); }
+.chat-fail p { margin: 0 0 12px; font-size: 14px; line-height: 1.5; }
+.chat-fail div { display: flex; gap: 8px; }
 .chat-grip { position: absolute; right: 0; bottom: 0; width: 20px; height: 20px; cursor: nwse-resize; touch-action: none; }
 .chat-grip::after { content: ""; position: absolute; right: 4px; bottom: 4px; width: 9px; height: 9px; border-right: 2px solid var(--text-2); border-bottom: 2px solid var(--text-2); }
 @media (max-width: 599px) {
   .chat-win { inset: 0; width: auto; height: auto; border: 0; border-radius: 0; box-shadow: none; }
   .chat-head { padding-top: env(safe-area-inset-top); }
   .chat-drag { cursor: default; }
+  /* The fixed launcher would otherwise sit over the footer links at the end of every page. */
+  .foot { padding-bottom: calc(88px + env(safe-area-inset-bottom)); }
   .chat-big, .chat-grip { display: none; }
   .chat-form, .sizable .chat-form { padding-right: 12px; padding-bottom: max(10px, env(safe-area-inset-bottom)); }
   .chat-win :is(.chat-tool, .chat-form .btn) { min-height: 44px; min-width: 44px; }

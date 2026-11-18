@@ -1,4 +1,5 @@
 import type { ChatMessage } from "./types";
+import { isBlankText } from "./validate";
 
 export type View = { w: number; h: number };
 export type Box = { x: number; y: number; w: number; h: number };
@@ -64,7 +65,7 @@ export function parseMessages(raw: string | null): ChatMessage[] {
     const messages = value.filter(
       (item): item is ChatMessage =>
         !!item && typeof item === "object" && ((item as ChatMessage).role === "user" || (item as ChatMessage).role === "assistant") &&
-        typeof (item as ChatMessage).content === "string" && (item as ChatMessage).content !== "",
+        typeof (item as ChatMessage).content === "string" && !isBlankText((item as ChatMessage).content),
     );
     return messages.slice(-MAX_STORED).map(({ role, content }) => ({ role, content }));
   } catch {

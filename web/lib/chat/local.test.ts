@@ -5,6 +5,12 @@ import { bigBox, clampBox, defaultBox, parseBox, parseMessages, resizeBox } from
 const inside = (box: { x: number; y: number; w: number; h: number }, view: { w: number; h: number }) =>
   box.x >= 0 && box.y >= 0 && box.x + box.w <= view.w && box.y + box.h <= view.h;
 
+describe("parseMessages zero-width text", () => {
+  it("drops stored messages that are only zero-width characters", () => {
+    expect(parseMessages(JSON.stringify([{ role: "user", content: "\u200b \u200c" }, { role: "user", content: "a" }]))).toEqual([{ role: "user", content: "a" }]);
+  });
+});
+
 describe("window geometry", () => {
   const view = { w: 1280, h: 800 };
 

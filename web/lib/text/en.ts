@@ -125,7 +125,9 @@ export const en: Text = {
   chatToolSearch: "Searching sessions", chatToolNews: "Searching announcements", chatToolSession: "Reading the session", chatToolDocs: "Searching AWS docs",
   chatErrRate: "Please try again in a moment. There were many questions in a short time.",
   chatErrBudget: "Today's answer limit has been reached. Please come back tomorrow.",
-  chatErrBlocked: "A security filter blocked this question. Try rewording it.",
+  chatErrBlocked: "A security filter blocked this question. Try rewording it. You can also start a new conversation.",
   chatErrOffline: "The connection was lost. Try again when you are back online.",
   chatErrFailed: "Could not produce an answer. Please try again.",
+  chatArrived: "The answer has arrived.",
+  chatLoadFailed: "The assistant could not be loaded. Check your connection and try again.",
 };

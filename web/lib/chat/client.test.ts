@@ -149,6 +149,12 @@ function sseResponse(chunks: string[], init: ResponseInit = { status: 200 }): Re
 
 const request: ChatRequest = { lang: "ko", messages: [{ role: "user", content: "안녕" }] };
 
+describe("zero-width text", () => {
+  it("is dropped from the messages to send", () => {
+    expect(fitMessages([{ role: "user", content: "\u200b\ufeff" }, { role: "user", content: "hi" }])).toEqual([{ role: "user", content: "hi" }]);
+  });
+});
+
 describe("streamChat", () => {
   const withFetch = (impl: (input: string, init: RequestInit) => Promise<Response>) => {
     const original = globalThis.fetch;
@@ -194,6 +200,44 @@ describe("streamChat", () => {
       } finally {
         restore();
       }
+    }
+  });
+
+  it("retries a blocked follow-up once with only the last message", async () => {
+    const bodies: { messages: unknown[] }[] = [];
+    const restore = withFetch(async (_url, init) => {
+      bodies.push(JSON.parse(String(init.body)));
+      if (bodies.length === 1) return new Response("blocked", { status: 403 });
+      return sseResponse([`data: {"type":"text","text":"ok"}\n\ndata: {"type":"done","cached":false}\n\n`]);
+    });
+    try {
+      const events: ChatEvent[] = [];
+      const followUp: ChatRequest = { lang: "en", messages: [{ role: "user", content: "a" }, { role: "assistant", content: "169.254.169.254" }, { role: "user", content: "b" }] };
+      expect(await streamChat(followUp, { onEvent: (event) => events.push(event) })).toEqual({ ok: true });
+      expect(bodies).toHaveLength(2);
+      expect(bodies[0].messages).toHaveLength(3);
+      expect(bodies[1].messages).toEqual([{ role: "user", content: "b" }]);
+      expect(events.map((e) => e.type)).toEqual(["text", "done"]);
+    } finally {
+      restore();
+    }
+  });
+
+  it("does not retry a blocked single message, and reports blocked when the retry is blocked too", async () => {
+    let calls = 0;
+    const restore = withFetch(async () => {
+      calls++;
+      return new Response("blocked", { status: 403 });
+    });
+    try {
+      expect(await streamChat(request, { onEvent: () => undefined })).toEqual({ ok: false, code: "blocked" });
+      expect(calls).toBe(1);
+      calls = 0;
+      const followUp: ChatRequest = { lang: "en", messages: [{ role: "user", content: "a" }, { role: "assistant", content: "x" }, { role: "user", content: "b" }] };
+      expect(await streamChat(followUp, { onEvent: () => undefined })).toEqual({ ok: false, code: "blocked" });
+      expect(calls).toBe(2);
+    } finally {
+      restore();
     }
   });
 

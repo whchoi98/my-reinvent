@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } fr
 
 import { MessageList } from "@/components/chat/chat-message";
 import type { ChatFailure } from "@/lib/chat/client";
+import { isBlankText } from "@/lib/chat/validate";
 import { FULL_SCREEN_BELOW, KEY_STEP, clampBox, resizeBox, type Box } from "@/lib/chat/local";
 import type { ChatMessage, ToolName } from "@/lib/chat/types";
 import type { Lang } from "@/lib/site";
@@ -78,9 +79,18 @@ export function ChatPanel(props: ChatPanelProps) {
   const phone = usePhone();
   const close = useRef(props.onClose);
   close.current = props.onClose;
+  const [arrived, setArrived] = useState(false);
+  const wasStreaming = useRef(streaming);
   const gesture = useRef<{ kind: "move" | "size"; px: number; py: number; start: Box } | null>(null);
 
   useEffect(() => input.current?.focus(), []);
+  // The screen reader hears that an answer finished, once, instead of every chunk of it.
+  useEffect(() => {
+    if (streaming) setArrived(false);
+    else if (wasStreaming.current && !error && messages.at(-1)?.role === "assistant" && messages.at(-1)?.content) setArrived(true);
+    if (messages.length === 0) setArrived(false);
+    wasStreaming.current = streaming;
+  }, [streaming, error, messages]);
   // Esc closes the window wherever the focus is, except while an input method is composing text.
   useEffect(() => {
     const onKey = (event: globalThis.KeyboardEvent) => {
@@ -125,7 +135,7 @@ export function ChatPanel(props: ChatPanelProps) {
 
   const submit = () => {
     const question = draft.trim();
-    if (!question || streaming) return;
+    if (isBlankText(question) || streaming) return;
     setDraft("");
     stick.current = true;
     props.onSend(question);
@@ -144,7 +154,8 @@ export function ChatPanel(props: ChatPanelProps) {
     props.onReset();
     input.current?.focus();
   };
-  const examples = [t.chatEx1, t.chatEx2, t.chatEx3];
+  const examples = [t.chatEx1, t.chatEx2, t.chatEx3].filter((example) => !isBlankText(example));
+  const announcement = streaming && status ? (t[TOOL_TEXT[status]] as string) : error ? (t[ERROR_TEXT[error]] as string) : arrived ? t.chatArrived : "";
   const style = { "--cx": `${box.x}px`, "--cy": `${box.y}px`, "--cw": `${box.w}px`, "--ch": `${box.h}px` } as React.CSSProperties;
 
   return (
@@ -187,11 +198,10 @@ export function ChatPanel(props: ChatPanelProps) {
         </div>
       </header>
       <p className="chat-note">{t.chatNotice}</p>
+      <p className="sr" role="status">{announcement}</p>
       <div
         className="chat-list"
         ref={list}
-        aria-live="polite"
-        aria-busy={streaming}
         onScroll={(event) => {
           const el = event.currentTarget;
           stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
@@ -241,7 +251,7 @@ export function ChatPanel(props: ChatPanelProps) {
             <span>{t.chatStop}</span>
           </button>
         ) : (
-          <button type="submit" className="btn btn-primary" aria-label={t.chatSend} disabled={draft.trim() === ""}>
+          <button type="submit" className="btn btn-primary" aria-label={t.chatSend} disabled={isBlankText(draft)}>
             <span>{t.chatSend}</span>
           </button>
         )}
