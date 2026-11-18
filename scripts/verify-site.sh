@@ -43,6 +43,22 @@ fi
 check "status of /icons/icon-512.png" "$(curl -s -o /dev/null -w '%{http_code}' "$BASE/icons/icon-512.png")" "200"
 check "type of /icons/icon-512.png" "$(type_of /icons/icon-512.png 9)" "image/png"
 check "status of /offline.html" "$(curl -s -o /dev/null -w '%{http_code}' "$BASE/offline.html")" "200"
+# The assistant: wrong calls are refused, one real question streams an answer.
+check "chat with an empty body" "$(curl -s -o /dev/null -w '%{http_code}' -X POST "$BASE/api/chat")" "400"
+check "chat with GET" "$(curl -s -o /dev/null -w '%{http_code}' "$BASE/api/chat")" "405"
+chat_out="$(mktemp)"
+trap 'rm -f "$chat_out"' EXIT
+chat_meta="$(curl -s -o "$chat_out" -w '%{http_code} %{content_type}' --max-time 90 -X POST "$BASE/api/chat" \
+  -H 'Content-Type: application/json' \
+  --data '{"lang":"ko","messages":[{"role":"user","content":"re:Invent 2026은 언제 열리나요?"}]}')"
+check "chat answer status" "${chat_meta%% *}" "200"
+check "chat answer type" "$(printf '%s' "${chat_meta#* }" | cut -c1-17)" "text/event-stream"
+if grep -q '"type":"done"' "$chat_out"; then
+  echo "ok    chat answer ends with a done event"
+else
+  echo "FAIL  chat answer has no done event"
+  exit 1
+fi
 check "unknown year" "$(curl -s -o /dev/null -w '%{http_code}' "$BASE/ko/2027/sessions")" "404"
 check "session key of another year" "$(curl -s -o /dev/null -w '%{http_code}' "$BASE/ko/2026/sessions/2025-CMP307")" "404"
 

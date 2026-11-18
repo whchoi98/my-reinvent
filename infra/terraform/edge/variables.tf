@@ -39,3 +39,9 @@ variable "log_retention_days" {
   type        = number
   default     = 90
 }
+
+variable "waf_chat_rate_limit" {
+  description = "Requests one IP address may send to /api/chat in five minutes"
+  type        = number
+  default     = 100
+}

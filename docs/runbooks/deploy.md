@@ -7,8 +7,9 @@
 | 위치 | 내용 |
 |---|---|
 | `infra/terraform/base` | 이미지 저장소(ECR), 콘텐츠 버킷(S3), 내부 ALB의 보안 그룹 |
+| `infra/terraform/chat` | AI 도우미의 DynamoDB 테이블, `web` Pod의 IAM 역할, 역할을 `reinvent` 네임스페이스의 `web` 서비스 계정에 잇는 Pod Identity 연결 |
 | `k8s/web` | 전용 NodePool, 웹 Deployment와 Service, 내부 ALB를 만드는 Ingress |
-| `infra/terraform/edge` | CloudFront 배포, VPC origin, WAF, 버킷 정책, 보안 응답 헤더, 요청 로그 버킷 |
+| `infra/terraform/edge` | CloudFront 배포, VPC origin, WAF(공통 규칙, 전체 속도 제한, `/api/chat` 속도 제한), 버킷 정책, 보안 응답 헤더, 요청 로그 버킷 |
 | `scripts/` | 이미지 빌드, 데이터 올리기, 배포 확인, 로컬 미리보기 |
 
 Terraform 상태는 각 폴더의 로컬 파일이고 git이 추적하지 않는다. 배포 주소, 계정 ID, 이미지 주소는 저장소에 적지 않는다.
@@ -22,27 +23,32 @@ Terraform 상태는 각 폴더의 로컬 파일이고 git이 추적하지 않는
 terraform -chdir=infra/terraform/base init
 terraform -chdir=infra/terraform/base apply
 
-# 2. 이미지
+# 2. AI 도우미의 테이블과 권한 (base의 상태를 읽으므로 base 다음에 적용한다)
+terraform -chdir=infra/terraform/chat init
+terraform -chdir=infra/terraform/chat apply
+
+# 3. 이미지
 scripts/build-web.sh
 
-# 3. 클러스터 접속 정보와 워크로드
+# 4. 클러스터 접속 정보와 워크로드
 aws eks update-kubeconfig --region ap-northeast-2 --name ow-on-gpu --kubeconfig .kubeconfig
 k8s/web/install.sh diff
 k8s/web/install.sh apply
 
-# 4. 공개 경로
+# 5. 공개 경로
 terraform -chdir=infra/terraform/edge init
 terraform -chdir=infra/terraform/edge apply
 
-# 5. 데이터
+# 6. 데이터
 scripts/publish-data.sh
 
-# 6. 확인
+# 7. 확인
 scripts/verify-site.sh
 ```
 
-- 3번에서 Karpenter가 Graviton 노드를 새로 띄우므로 몇 분 걸린다.
-- 4번의 CloudFront 배포는 10분 안팎 걸린다.
+- `k8s/web/install.sh`는 `chat`의 `chat_table`과 `base`의 `content_bucket` 출력을 읽어 Pod의 환경 변수로 넣는다. 2번을 건너뛰면 어떤 출력이 없는지 한 줄을 알리고 멈춘다.
+- 4번에서 Karpenter가 Graviton 노드를 새로 띄우므로 몇 분 걸린다.
+- 5번의 CloudFront 배포는 10분 안팎 걸린다.
 - 주소는 `terraform -chdir=infra/terraform/edge output -raw site_domain`으로 본다.
 
 ## 배포 전 확인
@@ -58,10 +64,28 @@ scripts/verify-site.sh
 | 새 기기, 또는 `data/`를 지운 뒤 | 먼저 `scripts/pull-data.sh`로 `raw/`, `work/`, 그림을 내려받는다. 그러지 않고 `build`와 `publish-data.sh`를 돌리면 생성한 한국어 글이 없는 데이터가 만들어지고, `publish-data.sh`가 올리기를 거부한다 |
 | 생성한 글과 썸네일 | `uv run reinvent generate-abstracts --year 2026`, `uv run reinvent generate-whatsnew --year <연도>`, `uv run reinvent collect-thumbnails --year 2025`을 돌린 뒤 위의 데이터 줄을 실행한다. 생성 명령은 Bedrock의 Sonnet 5.5를 부르므로 비용이 든다. 이미 만든 항목은 다시 만들지 않는다 |
 | 2025 세션의 요약과 상세 정리 | `uv run reinvent generate-sessions --year 2025`(자막이 있고 기록이 없는 세션 전부) 또는 `--keys 2025-AIM331,2025-CMP307`(고른 세션)을 돌린 뒤 `build`와 `publish-data.sh`를 실행한다. 세션 하나에 Sonnet 5.5를 세 번 부르고 공개 단가로 0.2달러 안팎이 든다. 전체는 1,027개라 몇 시간이 걸린다. 중간에 멈춰도 끝난 세션은 남고, 다시 실행하면 남은 세션만 한다. 실패한 세션은 로그에 이유가 나오고 다시 실행하면 다시 시도한다 |
+| AI 도우미의 테이블, 권한 | `terraform -chdir=infra/terraform/chat apply`를 먼저 하고, 이어서 `k8s/web/install.sh apply`로 Pod를 다시 띄운다. Pod Identity 연결을 새로 만들었다면 Pod가 자격 증명을 받도록 다시 띄운다 |
 | 매니페스트 | `k8s/web/install.sh diff`, `k8s/web/install.sh apply` |
 | CloudFront, WAF | `terraform -chdir=infra/terraform/edge apply` |
 
 데이터는 CloudFront가 5분 동안, 그림은 하루 동안 캐시한다. 데이터는 올린 뒤 5분 안에 반영된다.
+
+## AI 도우미의 한도와 비용
+
+한도는 `web` Deployment의 환경 변수로 바꾼다. 값이 숫자가 아니거나 0 이하면 기본값을 쓴다. 값을 바꾸려면 `k8s/web/web.yaml`의 `env`에 줄을 더하고 `k8s/web/install.sh apply`를 실행한다.
+
+| 환경 변수 | 기본값 | 뜻 |
+|---|---|---|
+| `CHAT_IP_LIMIT` | 20 | 방문자 한 명이 한 구간에 보낼 수 있는 질문 수 |
+| `CHAT_IP_WINDOW_SEC` | 600 | 위 구간의 길이(초) |
+| `CHAT_DAILY_BUDGET_USD` | 10 | 하루(UTC) 모델 사용 예산(달러). 넘으면 안내 문구를 돌려준다 |
+| `CHAT_CACHE_TTL_SEC` | 86400 | 같은 첫 질문의 답을 저장해 두는 시간(초) |
+
+- 비용 상한은 하루 예산 10달러다. 한 달 내내 한도에 닿아도 모델 비용은 300달러 안팎이다. 실제로는 답 캐시와 짧은 질문 덕분에 훨씬 적다. Haiku 5.5의 공개 단가는 100만 토큰당 입력 0.10달러, 출력 0.50달러다.
+- 하루 예산은 DynamoDB 테이블에 마이크로달러로 쌓는다. Pod마다 따로 세지 않으므로 Pod 수를 늘려도 상한은 같다.
+- WAF의 `/api/chat` 속도 제한은 IP 하나에 5분 100회다. `infra/terraform/edge`의 `waf_chat_rate_limit` 변수로 바꾸고 `edge`를 다시 적용한다. WAF가 먼저 막고, 그다음 Pod의 방문자별 한도와 하루 예산이 막는다.
+- 테이블은 요청 수(방문자와 날짜를 해시한 값만 쓴다), 하루 사용액, 답 캐시를 담고 `expiresAt`이 지나면 지운다. 대화 내용은 저장하지 않는다.
+- Pod의 권한은 Haiku 5.5 호출, 이 테이블의 읽기와 쓰기, 콘텐츠 버킷 `public/`의 읽기뿐이다.
 
 ## 내리기
 
@@ -70,6 +94,7 @@ scripts/verify-site.sh
 ```bash
 terraform -chdir=infra/terraform/edge destroy
 k8s/web/install.sh render | kubectl --kubeconfig .kubeconfig delete -f -
+terraform -chdir=infra/terraform/chat destroy
 terraform -chdir=infra/terraform/base destroy
 ```
 
@@ -78,7 +103,7 @@ terraform -chdir=infra/terraform/base destroy
 - `work/`는 한 곳에서만 쓴다. 지금은 이 저장소의 `data/work/`이고, 생성 작업을 클러스터로 옮기면 그쪽이 쓰고 로컬은 `pull-data.sh`로 받기만 한다.
 - 클러스터 `ow-on-gpu`는 다른 실습과 함께 쓴다. `reinvent` 네임스페이스와 `reinvent` NodePool 밖의 자원은 건드리지 않는다.
 - `infra/terraform/edge`는 Ingress가 만든 ALB를 태그로 찾는다. Ingress를 지우고 다시 만들면 ALB가 바뀌므로 `edge`를 다시 적용한다.
-- WAF는 IP 하나가 5분에 10,000번 넘게 요청하면 막는다. 행사장처럼 여러 사람이 같은 IP로 접속하는 환경을 고려해 높게 잡았다. 값은 `waf_rate_limit` 변수로 바꾼다.
+- WAF는 IP 하나가 5분에 10,000번 넘게 요청하면 막는다. 행사장처럼 여러 사람이 같은 IP로 접속하는 환경을 고려해 높게 잡았다. 값은 `waf_rate_limit` 변수로 바꾼다. `/api/chat`만 따로 세는 규칙은 5분에 100번이고 `waf_chat_rate_limit` 변수로 바꾼다.
 - 처음 배포할 때는 `reinvent` 네임스페이스가 아직 없어서 `k8s/web/install.sh diff`가 오류로 끝난다. 그때는 `k8s/web/install.sh render`의 출력을 확인하고 적용한다.
 - 클러스터 `ow-on-gpu`를 정리하기 전에 이 사이트를 먼저 내린다. 순서가 바뀌면 ALB와 보안 그룹, 노드가 남아 VPC를 지울 수 없다.
 - 서비스 워커의 저장 규칙을 바꾸면 `web/public/sw.js`의 `VERSION`을 올린다. 올리지 않으면 이미 설치된 브라우저가 옛 규칙의 저장분을 계속 쓴다.

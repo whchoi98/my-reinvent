@@ -17,8 +17,22 @@ fi
 WEB_IMAGE="$(cat "$HERE/.image")"
 export WEB_IMAGE
 
+# Names of the assistant's table and of the content bucket come from Terraform outputs.
+read_output() {
+  local dir="$1" name="$2" value
+  value="$(terraform -chdir="$ROOT/infra/terraform/$dir" output -raw "$name" 2>/dev/null)" || value=""
+  if [ -z "$value" ]; then
+    echo "the output $name of infra/terraform/$dir is missing: run terraform init and apply in infra/terraform/base and infra/terraform/chat first" >&2
+    exit 1
+  fi
+  printf '%s' "$value"
+}
+CHAT_TABLE="$(read_output chat chat_table)"
+CONTENT_BUCKET="$(read_output base content_bucket)"
+export CHAT_TABLE CONTENT_BUCKET
+
 render() {
-  kubectl kustomize "$HERE" | envsubst '$WEB_IMAGE $CLUSTER_NAME'
+  kubectl kustomize "$HERE" | envsubst '$WEB_IMAGE $CLUSTER_NAME $CHAT_TABLE $CONTENT_BUCKET'
 }
 
 # The cluster is shared and other kubeconfigs exist on this machine: refuse to act on another one.

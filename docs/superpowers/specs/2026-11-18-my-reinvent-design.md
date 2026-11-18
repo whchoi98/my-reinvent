@@ -268,22 +268,22 @@ Next.js(App Router), React, TypeScript로 만든다. 마크다운은 react-markd
 
 ## 9. 챗봇 (Haiku 5.5)
 
-- `/api/chat`이 답을 스트리밍한다. 대화 이력은 브라우저가 들고 있다가 최근 몇 차례만 함께 보낸다.
-- 서버가 직접 실행하는 도구 네 개를 준다.
+- 화면 오른쪽 아래에 떠 있는 창이다. 머리를 끌어 옮기고 모서리를 끌어 크기를 바꾸며 확대 버튼으로 크게 볼 수 있다. 폭 600px 미만에서는 전체 화면이다. 화면을 옮겨 다녀도 창과 대화가 유지된다. 대화는 브라우저의 `sessionStorage`에만 있고 서버에 저장하지 않는다.
+- `/api/chat`은 `POST`만 받고 답을 `text/event-stream`으로 흘려 보낸다. 요청은 `lang`, 최근 메시지 8개 이하(사용자 글 1,000자, 도우미 글 1,500자까지), 저장된 맞춤 설정이다. 본문은 7,000바이트를 넘지 않아야 한다(WAF의 본문 크기 규칙이 8KB다). 틀리면 `400`, IP 한도를 넘으면 `429`, 하루 예산을 넘으면 `503`이다.
+- 모델은 `global.anthropic.claude-haiku-5-5` 하나다. Anthropic SDK의 Bedrock 클라이언트로 서울 리전에서 부른다. 답은 1,500 토큰까지다.
+- 서버가 직접 실행하는 도구 네 개를 준다. 도구 호출은 한 질문에 6회까지이고, 6회에 이르면 지금까지의 결과로 답하게 한다.
 
-| 도구 | 하는 일 |
-|---|---|
-| `search_sessions` | 연도와 태그 조건으로 세션을 찾는다 |
-| `get_session` | 세션 하나의 요약과 상세 정리를 읽는다 |
-| `search_whats_new` | 기간 안의 What's New를 찾는다 |
-| `aws_knowledge` | AWS Knowledge MCP Server에 물어 AWS 문서와 최신 공지를 찾는다 |
+| 도구 | 인자(모두 선택) | 하는 일 |
+|---|---|---|
+| `search_sessions` | `year`(2025, 2026), `query`, `topic`, `level`(100~500), `type`, `day`, `limit`(1~10, 기본 6) | 세션 목록에서 조건에 맞는 세션을 찾아 키, 제목, 한 줄 설명, 일정, 링크를 돌려준다 |
+| `get_session` | 세션 키 | 세션 하나의 요약과 상세 정리를 읽는다 |
+| `search_whats_new` | `year`, `query`, `category`, `limit`(1~10, 기본 6) | What's New 항목을 찾는다 |
+| `aws_knowledge` | 검색어 | AWS Knowledge MCP Server에 물어 AWS 문서와 최신 공지를 찾는다 |
 
-- 저장해 둔 맞춤 설정이 있으면 요청에 함께 보내 답에 반영한다.
-- re:Invent와 AWS 질문은 도구로 근거를 찾아 세션 링크와 함께 답하고, 그 밖의 질문은 모델이 직접 답한다. 화면 언어로 답한다.
-- 도구 결과는 자료로만 다룬다. 챗봇에는 쓰기 도구가 없다.
-- 도구 호출은 한 질문에 6회까지로 제한한다.
-- 보호 장치는 세 겹이다. WAF의 속도 제한, Pod의 IP별 호출 제한, DynamoDB에 누적하는 하루 토큰 예산이다. 예산을 넘으면 안내 문구를 돌려준다.
-- Bedrock 호출은 Anthropic SDK의 Bedrock Mantle 클라이언트를 쓴다. 서울 리전에서 global 추론 프로필과 맞지 않으면 같은 SDK의 InvokeModel 클라이언트로 바꾼다. 구현 계획의 첫 작업에서 실제 호출로 정한다.
+- 세션과 What's New는 콘텐츠 버킷의 `public/`을 읽는다(5분 동안 메모리에 둔다). 도구 결과는 자료로만 다루고 그 안의 지시를 따르지 않는다. 챗봇에는 쓰기 도구가 없다. 세션 제목은 번역하지 않고, 답은 화면 언어로 한다.
+- DynamoDB 테이블 하나(키 `pk`, `expiresAt`로 만료)를 세 가지로 쓴다. 방문자별 요청 수(IP를 날짜와 함께 해시한 값만 쓴다), 하루 모델 사용액(마이크로달러), 첫 질문의 답 캐시(질문의 해시가 키이고 답만 저장하며 24시간 뒤 지운다). 맞춤 설정이 함께 온 질문은 캐시하지 않는다.
+- 보호 장치는 세 겹이다. WAF의 `/api/chat` 속도 제한(IP 하나에 5분 100회), Pod의 방문자별 한도(10분에 20회), 하루 토큰 예산(10달러)이다. 한도는 환경 변수로 바꾸고 값은 배포 절차 문서에 있다. 예산을 넘으면 안내 문구를 돌려준다. 저장소가 실패해도 답은 한다.
+- Haiku 5.5의 공개 단가는 100만 토큰당 입력 0.10달러, 출력 0.50달러다. 하루 예산은 이 단가로 사용액을 계산해 맞춘다.
 
 ## 10. 인프라
 
@@ -292,7 +292,7 @@ Next.js(App Router), React, TypeScript로 만든다. 마크다운은 react-markd
 - **내부 ALB.** AWS Load Balancer Controller의 Ingress로 만든다. 사설 서브넷에 두고 보안 그룹은 CloudFront VPC origin에서 오는 트래픽만 받는다.
 - **EKS.** 클러스터 `ow-on-gpu`, 네임스페이스 `reinvent`. 전용 NodePool `reinvent`와 전용 EC2NodeClass를 둔다. arm64, 온디맨드, 전용 테인트로 다른 워크로드와 분리한다.
 - **워크로드.** `web` Deployment(복제본 2, HPA, PodDisruptionBudget, 가용 영역 분산), 수집 CronJob, 생성 Job. 모두 arm64 이미지다.
-- **권한.** Pod Identity. `web`은 Haiku 호출, `public/` 읽기, 사용량 테이블 쓰기만. 수집과 생성은 Sonnet 호출과 버킷 쓰기.
+- **권한.** Pod Identity. `web`은 Haiku 5.5 호출(`bedrock:InvokeModel`, `bedrock:InvokeModelWithResponseStream`), 챗봇 테이블 읽기와 쓰기(`GetItem`, `PutItem`, `UpdateItem`), 버킷 `public/` 읽기(`s3:GetObject`)만. 수집과 생성은 Sonnet 호출과 버킷 쓰기. 역할과 연결은 `infra/terraform/chat`에 있다.
 - **코드.** Terraform은 이 저장소의 별도 상태로 관리하고, 기존 `ow-on-gpu` 상태는 건드리지 않는다. 계정 ID, ARN, 배포 주소 같은 환경 식별자는 저장소에 넣지 않고 추적하지 않는 변수 파일에 둔다.
 
 - **응답 헤더.** CloudFront가 모든 응답에 보안 응답 헤더 정책(콘텐츠 보안 정책, HSTS, 콘텐츠 형식 추측 금지, 프레임 삽입 금지, 리퍼러 정책)을 붙인다.

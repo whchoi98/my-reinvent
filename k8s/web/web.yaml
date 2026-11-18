@@ -69,6 +69,13 @@ spec:
             # connection that the server has already closed.
             - name: KEEP_ALIVE_TIMEOUT
               value: "125000"
+            # The AI assistant: its table, the content bucket (public/ only) and the region.
+            - name: CHAT_TABLE
+              value: ${CHAT_TABLE}
+            - name: CONTENT_BUCKET
+              value: ${CONTENT_BUCKET}
+            - name: AWS_REGION
+              value: ap-northeast-2
           resources:
             requests:
               cpu: 250m
