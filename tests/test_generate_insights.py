@@ -1,0 +1,332 @@
+import copy
+from datetime import datetime, timezone
+
+import pytest
+
+from reinvent.errors import GenerateError
+from reinvent.generate.bedrock import Usage
+from reinvent.generate.insights import (
+    INSIGHT_VERSION, current, generate_insights, insight_hash, insight_key, insight_problems,
+    load_insights, source_text,
+)
+from reinvent.store import LocalStore
+
+NOW = datetime(2026, 11, 18, 9, 0, tzinfo=timezone.utc)
+
+BODY = (
+    "<p>AWS Transit Gateway now supports Gateway Load Balancer endpoints. "
+    "You can attach up to 1,000 appliances to m7g.large instances in 30 Regions.</p>"
+)
+
+KO = {
+    "headline": "AWS Transit Gateway, Gateway Load Balancer 연동 지원",
+    "benefit": "보안 장비 연결 간소화",
+    "lead": [
+        "AWS Transit Gateway가 Gateway Load Balancer Endpoint를 지원합니다.",
+        "보안 장비를 Transit Gateway에 직접 연결할 수 있습니다.",
+    ],
+    "features": [
+        {"title": "Endpoint 연결", "points": ["Endpoint 직접 연결 지원", "Route Table 자동 구성"]},
+        {"title": "규모", "points": ["1000개 장비 연결 지원", "30개 리전 지원"]},
+    ],
+    "regions": "30개 리전에서 사용할 수 있습니다.",
+    "pricing": "별도 요금은 발표에 명시되지 않음",
+    "oneLine": "Transit Gateway에서 Gateway Load Balancer Endpoint를 쓸 수 있습니다.",
+    "takeaway": ["중앙 집중형 보안 검사 구조를 쓰는 팀에 의미가 있습니다."],
+}
+EN = {
+    "headline": "AWS Transit Gateway now supports Gateway Load Balancer endpoints",
+    "benefit": "Simpler security appliance attachment",
+    "lead": [
+        "AWS Transit Gateway supports Gateway Load Balancer endpoints.",
+        "Security appliances attach to Transit Gateway directly.",
+    ],
+    "features": [
+        {"title": "Endpoint attachment", "points": ["Direct endpoint attachment", "Automatic route table setup"]},
+        {"title": "Scale", "points": ["Up to 1000 appliances", "Available in 30 Regions"]},
+    ],
+    "regions": "Available in 30 Regions.",
+    "pricing": "No separate pricing is stated in the announcement.",
+    "oneLine": "Transit Gateway can use Gateway Load Balancer endpoints.",
+    "takeaway": ["Relevant for teams that centralize traffic inspection."],
+}
+GOOD = {"ko": KO, "en": EN}
+
+
+def entry(suffix, body=BODY, title=None):
+    return {
+        "id": f"whats-new-v2#{suffix}", "date": "2026-11-17", "postedAt": "2026-11-17T18:00:00Z",
+        "title": title or f"Introducing {suffix}", "url": f"https://aws.amazon.com/about-aws/whats-new/2026/11/{suffix}/",
+        "bodyHtml": body, "products": ["aws-transit-gateway"], "categories": ["networking"],
+    }
+
+
+def raw(*entries):
+    return {"year": 2026, "from": "2026-10-01", "to": "2026-12-31", "fetchedAt": "x", "items": list(entries)}
+
+
+def changed(path, value):
+    """GOOD with one place replaced; path is a tuple of keys and indexes."""
+    answer = copy.deepcopy(GOOD)
+    target = answer
+    for step in path[:-1]:
+        target = target[step]
+    target[path[-1]] = value
+    return answer
+
+
+SOURCE = source_text(entry("a"))
+
+
+def problems(answer):
+    return insight_problems(answer, SOURCE)
+
+
+def test_a_good_answer_has_no_problems():
+    assert problems(GOOD) == []
+
+
+@pytest.mark.parametrize("path, value, expected", [
+    (("ko", "lead"), [], "ko.lead: 0 items"),
+    (("ko", "lead"), ["가나다라마바사아자차 하나.", "가나다라마바사아자차 둘.", "가나다라마바사아자차 셋."], "ko.lead: 3 items"),
+    (("en", "takeaway"), [], "en.takeaway: 0 items"),
+    (("en", "takeaway"), ["Ten chars ok."] * 3, "en.takeaway: 3 items"),
+    (("ko", "features"), [], "ko.features: 0 items"),
+    (("en", "features"), [EN["features"][0]] * 4, "en.features: 4 items"),
+    (("ko", "features", 1, "points"), ["하나만 있습니다"], "ko.features[1].points: 1 items"),
+    (("ko", "features", 1, "points"), ["가나", "다라", "마바", "사아", "자차"], "ko.features[1].points: 5 items"),
+])
+def test_the_number_of_entries_is_checked(path, value, expected):
+    answer = changed(path, value)
+    assert expected in problems(answer)
+
+
+def test_both_languages_need_the_same_number_of_groups():
+    answer = copy.deepcopy(GOOD)
+    answer["en"]["features"] = answer["en"]["features"][:1]
+    assert any("features" in problem and "same" in problem for problem in problems(answer))
+
+
+def test_korean_text_needs_hangul_and_english_text_must_have_none():
+    assert "ko.lead[0]: no Korean" in problems(changed(("ko", "lead", 0), "Transit Gateway supports endpoints."))
+    assert "ko.headline: no Korean" in problems(changed(("ko", "headline"), "AWS Transit Gateway endpoints"))
+    assert "en.oneLine: has Korean" in problems(changed(("en", "oneLine"), "Transit Gateway 지원 Endpoint"))
+    assert "en.features[0].title: has Korean" in problems(changed(("en", "features", 0, "title"), "엔드포인트 연결"))
+
+
+@pytest.mark.parametrize("mark", ["!", "🎉", "1️⃣", "—", "→", "·", "http://example.com", "☀", "✅"])
+def test_marks_that_are_not_allowed(mark):
+    for lang, field in (("ko", "oneLine"), ("en", "pricing")):
+        text = {"ko": "Transit Gateway에서 Endpoint를 쓸 수 있습니다 ", "en": "No separate pricing is stated "}[lang] + mark
+        assert any(problem.startswith(f"{lang}.{field}:") for problem in problems(changed((lang, field), text)))
+
+
+def test_marks_are_found_inside_nested_text():
+    assert problems(changed(("en", "features", 0, "points", 1), "Automatic setup!"))
+    assert problems(changed(("ko", "takeaway", 0), "의미가 있는 변경입니다 → 확인하세요."))
+
+
+def test_numbers_must_come_from_the_source():
+    assert any("number 80 is not in the source" in p for p in problems(changed(("en", "oneLine"), "Up to 80% fewer steps in setup")))
+    assert any("number 80 is not in the source" in p for p in problems(changed(("ko", "oneLine"), "설정 단계가 80% 줄어듭니다 정말로")))
+
+
+def test_numbers_that_are_fine():
+    # "1000" for "1,000"; the title counts as source; single digits and names with digits are not checked
+    assert problems(changed(("en", "oneLine"), "Attach 1000 appliances to m7g.large in 3 steps")) == []
+    title_source = source_text(entry("a")) + " Introducing 2026 Edition"
+    assert insight_problems(changed(("en", "oneLine"), "The 2026 edition adds support"), title_source) == []
+    assert any("number 2026" in p for p in problems(changed(("en", "oneLine"), "The 2026 edition adds support")))
+
+
+def test_a_trailing_period_and_commas_are_ignored_when_comparing():
+    source = SOURCE + " It supports 2,500. Another 1,500.5 limit."
+    answer = changed(("en", "oneLine"), "Supports 2500. And 1500.5 items")
+    assert insight_problems(answer, source) == []
+
+
+@pytest.mark.parametrize("path, short, long", [
+    (("ko", "headline"), "가나다", "가" * 91),
+    (("en", "headline"), "Abc", "A" * 141),
+    (("ko", "benefit"), "가", "가" * 51),
+    (("en", "benefit"), "A", "A" * 91),
+    (("ko", "features", 0, "points", 0), "가", "가" * 141),
+    (("en", "features", 0, "points", 0), "A", "A" * 141),
+    (("ko", "regions"), "가", "가" * 401),
+    (("en", "pricing"), "A", "A" * 401),
+    (("ko", "oneLine"), "가나다라마바사아자", "가" * 301),
+    (("en", "lead", 0), "Too short", "A" * 601),
+    (("ko", "takeaway", 0), "가나다라마바사아자", "가" * 601),
+])
+def test_lengths(path, short, long):
+    assert problems(changed(path, short)), "too short"
+    assert problems(changed(path, long)), "too long"
+
+
+def test_length_limits_are_inclusive():
+    assert problems(changed(("ko", "headline"), "가" * 90)) == []
+    assert problems(changed(("en", "headline"), "A" * 140)) == []
+    assert problems(changed(("ko", "benefit"), "가나")) == []
+
+
+@pytest.mark.parametrize("answer", [None, [], {}, {"ko": KO}, {"ko": KO, "en": "x"}, {"ko": KO, "en": {**EN, "lead": "text"}}])
+def test_a_malformed_answer_is_reported_not_raised(answer):
+    assert problems(answer)
+
+
+def test_source_text_is_the_first_6000_characters_of_the_cleaned_body():
+    long = entry("a", body="<p>" + "word " * 3000 + "</p>")
+    assert len(source_text(long)) == 6000
+    assert source_text(entry("a")).startswith("AWS Transit Gateway now supports")
+
+
+def test_the_hash_follows_the_title_and_the_body():
+    base = insight_hash(entry("a"))
+    assert len(base) == 16 and base == insight_hash(entry("a"))
+    assert insight_hash(entry("a", body="<p>Other</p>")) != base
+    assert insight_hash(entry("a", title="Another title")) != base
+
+
+def test_keys_and_currency():
+    assert insight_key(2026, "a") == "work/insights/2026/a.json"
+    record = {"inputHash": insight_hash(entry("a")), "promptVersion": INSIGHT_VERSION, **GOOD}
+    assert current(record, entry("a")) == GOOD
+    assert current(None, entry("a")) is None
+    assert current({**record, "promptVersion": "insight-0"}, entry("a")) is None
+    assert current(record, entry("a", body="<p>Other</p>")) is None
+
+
+class Scripted:
+    model = "fake-sonnet"
+
+    def __init__(self, *answers, usage=Usage(100, 50)):
+        self.answers = list(answers)
+        self.usage = usage
+        self.prompts = []
+
+    def complete(self, prompt, schema, max_tokens, system=None):
+        self.prompts.append(prompt)
+        answer = self.answers.pop(0) if self.answers else GOOD
+        if isinstance(answer, Exception):
+            raise answer
+        return answer, self.usage
+
+
+def run(store, items, model, **options):
+    logs = []
+    result = generate_insights(store, raw(*items), model, now=NOW, log=logs.append, **options)
+    return result, logs
+
+
+def test_writes_one_record_per_announcement(tmp_path):
+    store, model = LocalStore(tmp_path), Scripted()
+    result, logs = run(store, [entry("a"), entry("b")], model)
+    assert (result.written, result.skipped, result.failed) == (2, 0, [])
+    assert (result.usage.input_tokens, result.usage.output_tokens) == (200, 100)
+    record = store.read_json("work/insights/2026/a.json")
+    assert record["inputHash"] == insight_hash(entry("a"))
+    assert (record["promptVersion"], record["model"], record["at"]) == (INSIGHT_VERSION, "fake-sonnet", "2026-11-18T09:00:00+00:00")
+    assert (record["ko"], record["en"]) == (KO, EN)
+    assert store.exists("work/insights/2026/b.json")
+    assert len(logs) == 2 and all("written (100 in, 50 out)" in log for log in logs)
+    assert "Introducing a" in model.prompts[0] and "AWS Transit Gateway now supports" in model.prompts[0]
+    assert "{title}" not in model.prompts[0]
+
+
+def test_a_second_run_calls_nothing(tmp_path):
+    store = LocalStore(tmp_path)
+    run(store, [entry("a"), entry("b")], Scripted())
+    model = Scripted()
+    result, _ = run(store, [entry("a"), entry("b")], model)
+    assert (result.written, result.skipped) == (0, 2)
+    assert model.prompts == []
+
+
+def test_a_changed_body_or_prompt_version_is_written_again(tmp_path):
+    store = LocalStore(tmp_path)
+    run(store, [entry("a"), entry("b")], Scripted())
+    record = store.read_json("work/insights/2026/b.json")
+    store.write_json("work/insights/2026/b.json", {**record, "promptVersion": "insight-0"})
+    model = Scripted()
+    result, _ = run(store, [entry("a", body="<p>AWS Transit Gateway now supports Gateway Load Balancer endpoints. Attach 1,000 appliances in 30 Regions.</p>"), entry("b")], model)
+    assert (result.written, result.skipped) == (2, 0)
+    assert len(model.prompts) == 2
+
+
+def test_a_bad_first_answer_is_retried_with_the_reason(tmp_path):
+    store = LocalStore(tmp_path)
+    bad = changed(("en", "oneLine"), "Up to 80% fewer steps in setup")
+    model = Scripted(bad)
+    result, _ = run(store, [entry("a")], model)
+    assert (result.written, result.failed) == (1, [])
+    assert len(model.prompts) == 2
+    assert "앞선 답은 다음 이유로 쓸 수 없었다: " in model.prompts[1]
+    assert "en.oneLine: number 80 is not in the source" in model.prompts[1]
+    assert model.prompts[1].endswith("같은 문제가 없도록 처음부터 다시 쓴다.")
+    assert "앞선 답은" not in model.prompts[0]
+    assert (result.usage.input_tokens, result.usage.output_tokens) == (200, 100)
+
+
+def test_two_bad_answers_fail_and_the_last_one_is_kept(tmp_path):
+    store = LocalStore(tmp_path)
+    first, last = changed(("en", "oneLine"), "Up to 80% fewer steps"), changed(("en", "oneLine"), "Up to 90% fewer steps")
+    result, logs = run(store, [entry("a")], Scripted(first, last))
+    assert (result.written, result.failed) == (0, ["a"])
+    assert not store.exists("work/insights/2026/a.json")
+    assert store.read_json("work/rejected/insights/2026/a.json") == last
+    assert (result.usage.input_tokens, result.usage.output_tokens) == (200, 100)
+    assert "a: failed: " in logs[0] and "number 90" in logs[0]
+
+
+def test_a_refusal_counts_as_a_failure_and_the_next_one_goes_on(tmp_path):
+    store = LocalStore(tmp_path)
+    model = Scripted(GenerateError("refused"), GenerateError("refused"))
+    result, _ = run(store, [entry("a"), entry("b")], model, concurrency=1)
+    assert (result.written, result.failed) == (1, ["a"])
+    assert store.exists("work/insights/2026/b.json")
+
+
+def test_an_unreadable_record_is_written_again(tmp_path):
+    store = LocalStore(tmp_path)
+    store.write_bytes("work/insights/2026/a.json", b"{not json")
+    result, _ = run(store, [entry("a")], Scripted())
+    assert (result.written, result.skipped) == (1, 0)
+    assert store.read_json("work/insights/2026/a.json")["ko"] == KO
+
+
+def test_keys_and_limit(tmp_path):
+    store = LocalStore(tmp_path)
+    items = [entry("a"), entry("b"), entry("c")]
+    result, _ = run(store, items, Scripted(), keys=["b", "c"])
+    assert result.written == 2 and not store.exists("work/insights/2026/a.json")
+    result, _ = run(LocalStore(tmp_path / "two"), items, Scripted(), limit=2)
+    assert result.written == 2
+    assert LocalStore(tmp_path / "two").exists("work/insights/2026/a.json")
+    assert not LocalStore(tmp_path / "two").exists("work/insights/2026/c.json")
+
+
+def test_unknown_keys_are_reported_as_failed(tmp_path):
+    result, logs = run(LocalStore(tmp_path), [entry("a")], Scripted(), keys=["nope"])
+    assert result.failed == ["nope"] and result.written == 0
+    assert "nope: failed: no such announcement" in logs[0]
+
+
+def test_it_stops_starting_work_after_failures_in_a_row(tmp_path):
+    store = LocalStore(tmp_path)
+    model = Scripted(*[GenerateError("refused")] * 20)
+    items = [entry(name) for name in "abcdefgh"]
+    result, logs = run(store, items, model, concurrency=1, stop_after_failures=2)
+    assert result.written == 0 and len(result.failed) == 2
+    assert len(model.prompts) == 4  # two announcements, two tries each
+    assert any("stopping" in log for log in logs)
+
+
+def test_load_insights_skips_files_it_cannot_read(tmp_path):
+    store = LocalStore(tmp_path)
+    run(store, [entry("a"), entry("b")], Scripted())
+    store.write_bytes("work/insights/2026/broken.json", b"{not json")
+    store.write_json("work/insights/2026/list.json", [1, 2])
+    loaded = load_insights(store, 2026)
+    assert sorted(loaded) == ["a", "b"]
+    assert loaded["a"]["ko"] == KO
+    assert load_insights(store, 2025) == {}

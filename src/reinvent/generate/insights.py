@@ -1,0 +1,363 @@
+from __future__ import annotations
+
+import hashlib
+import re
+import threading
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from datetime import datetime, timezone
+
+from reinvent.errors import GenerateError
+from reinvent.generate.batch import GenerateResult
+from reinvent.generate.bedrock import JsonModel, Usage
+from reinvent.generate.sessions import _attempt
+from reinvent.generate.style import has_hangul
+from reinvent.generate.whatsnew import public_id
+from reinvent.store import LocalStore
+from reinvent.text import clean_text
+
+INSIGHT_VERSION = "insight-1"
+SOURCE_LIMIT = 6000
+MAX_TOKENS = 6000  # an answer is about 1,500 tokens in two languages; thinking counts toward this
+RETRY_REASON_LIMIT = 400
+
+_TEXT = {"type": "string"}
+_PARAGRAPHS = {"type": "array", "items": _TEXT}
+_INSIGHT = {
+    "type": "object", "additionalProperties": False,
+    "required": ["headline", "benefit", "lead", "features", "regions", "pricing", "oneLine", "takeaway"],
+    "properties": {
+        "headline": _TEXT, "benefit": _TEXT, "lead": _PARAGRAPHS,
+        "features": {"type": "array", "items": {
+            "type": "object", "additionalProperties": False, "required": ["title", "points"],
+            "properties": {"title": _TEXT, "points": {"type": "array", "items": _TEXT}},
+        }},
+        "regions": _TEXT, "pricing": _TEXT, "oneLine": _TEXT, "takeaway": _PARAGRAPHS,
+    },
+}
+# The array sizes are not in the schema (structured output does not accept minItems/maxItems);
+# insight_problems counts them.
+SCHEMA = {
+    "type": "object", "additionalProperties": False, "required": ["ko", "en"],
+    "properties": {"ko": _INSIGHT, "en": _INSIGHT},
+}
+
+PROMPT = """\
+AWS What's New 공지 하나를 읽고, 바쁜 엔지니어가 1분 안에 핵심을 파악할 수 있는 정리를 한국어(ko)와 영어(en)로 만든다. 두 언어는 같은 내용, 같은 구성이다.
+
+항목:
+- headline: 무엇이 나왔거나 바뀌었는지. 명사구로 끝낸다. 예: "AWS Transit Gateway, Gateway Load Balancer Native Integration 출시". 70자 이내(영어는 110자 이내).
+- benefit: 그래서 무엇이 좋아지는지를 한 구절로. 예: "보안 Inspection Architecture 간소화". 30자 이내(영어는 60자 이내).
+- lead: 문단 1~2개. 첫 문단은 무엇이 나왔는지 한 문장, 둘째 문단은 그것으로 달라지는 점을 1~2문장으로 쓴다.
+- features: 주요 특징 묶음. 묶음마다 title(짧은 명사구)과 points(2~4개)를 둔다. 묶음 수는 공지의 분량에 맞춘다. 리전 확장이나 버전 추가 같은 짧은 공지는 1개, 일반 공지는 2개, 큰 출시는 3개까지. points는 한 줄 명사구로 쓴다("~ 지원", "~ 자동 생성", "~ 불필요").
+- regions: 지원 리전. 본문에 적힌 대로 한 줄로 쓴다. 본문에 없으면 한국어는 "발표에 명시되지 않음", 영어는 "Not stated in the announcement".
+- pricing: 가격 정보 한 줄. 본문에 요금 설명이 없으면 그렇게 쓰고("별도 요금은 발표에 명시되지 않음"), 확인할 곳이 본문에 있으면 덧붙인다.
+- oneLine: 이 공지를 한 문장으로 줄인 말. 누가 한 말처럼 꾸미지 않는다.
+- takeaway: 문단 1~2개. 이번 변경의 핵심이 무엇인지와 어떤 환경이나 팀에 의미가 있는지를 쓴다. lead를 되풀이하지 않는다.
+
+지킬 것:
+- 본문과 제목에 있는 내용만 쓴다. 본문에 없는 수치, 기능, 리전, 요금, 효과를 더하지 않는다.
+- AWS 서비스와 기능 이름, 인스턴스 유형, 회사 이름은 원문 표기 그대로 둔다. 업계에서 영어로 쓰는 기술 용어는 한국어 정리에서도 영어로 둔다(Endpoint, Route Table, Workload 등).
+- 한국어 문장은 "~합니다"체로 쓴다. points와 headline, benefit은 명사구다.
+- 과장 표현("혁신적", "강력한", "획기적", "완벽한")과 느낌표, 이모지를 쓰지 않는다.
+- 엠대시(—), 화살표(→), 가운데점(·)을 쓰지 않는다.
+- 문장을 "오늘"이나 "이제"로 시작하지 않는다.
+- 날짜와 링크는 넣지 않는다(화면이 따로 보여 준다).
+
+공지 제목: {title}
+
+공지 본문:
+{body}"""
+
+RETRY = """
+앞선 답은 다음 이유로 쓸 수 없었다: {problems}
+같은 문제가 없도록 처음부터 다시 쓴다."""
+
+
+def insight_key(year: int, public: str) -> str:
+    return f"work/insights/{year}/{public}.json"
+
+
+def source_text(entry: dict) -> str:
+    return clean_text(entry.get("bodyHtml"))[:SOURCE_LIMIT]
+
+
+def insight_hash(entry: dict) -> str:
+    source = f"{entry['title']}\n{source_text(entry)}"
+    return hashlib.sha256(source.encode("utf-8")).hexdigest()[:16]
+
+
+def current(record: dict | None, entry: dict) -> dict | None:
+    """The two-language insight of a record when it was written from this announcement and prompt, else None."""
+    if (
+        isinstance(record, dict)
+        and record.get("inputHash") == insight_hash(entry)
+        and record.get("promptVersion") == INSIGHT_VERSION
+        and isinstance(record.get("ko"), dict) and isinstance(record.get("en"), dict)
+    ):
+        return {"ko": record["ko"], "en": record["en"]}
+    return None
+
+
+def read_record(store: LocalStore, key: str) -> dict | None:
+    """A work record, or None when it is missing or cannot be read (it is then written again)."""
+    try:
+        record = store.read_json(key) if store.exists(key) else None
+    except (ValueError, OSError):
+        return None
+    return record if isinstance(record, dict) else None
+
+
+def load_insights(store: LocalStore, year: int) -> dict[str, dict]:
+    """Public id -> work record, for every readable record of a year."""
+    found: dict[str, dict] = {}
+    prefix = f"work/insights/{year}/"
+    for key in store.list(prefix):
+        name = key[len(prefix):]
+        if "/" in name or not name.endswith(".json"):
+            continue
+        record = read_record(store, key)
+        if record is not None:
+            found[name[: -len(".json")]] = record
+    return found
+
+
+# --- checks -------------------------------------------------------------------------------------
+
+_NUMBER = re.compile(r"\d[\d,.]*\d")
+_MARKS = ("!", "—", "→", "·", "http")
+LENGTHS = {  # field: (shortest, longest) per language
+    "headline": {"ko": (4, 90), "en": (4, 140)},
+    "benefit": {"ko": (2, 50), "en": (2, 90)},
+}
+POINT_LENGTH = (2, 140)
+LINE_LENGTH = (2, 400)  # regions, pricing
+ONE_LINE_LENGTH = (10, 300)
+PARAGRAPH_LENGTH = (10, 600)  # lead, takeaway
+TITLE_LENGTH = (2, 100)
+
+
+def _emoji(char: str) -> bool:
+    code = ord(char)
+    return 0x1F000 <= code <= 0x1FAFF or 0x2600 <= code <= 0x27BF or code in (0xFE0F, 0x20E3)
+
+
+def _numbers(text: str) -> set[str]:
+    return {found.replace(",", "") for found in _NUMBER.findall(text)}
+
+
+def _text_problems(path: str, lang: str, value: object, bounds: tuple[int, int], known: set[str], hangul: bool) -> list[str]:
+    if not isinstance(value, str):
+        return [f"{path}: not a string"]
+    problems: list[str] = []
+    low, high = bounds
+    if not low <= len(value) <= high:
+        problems.append(f"{path}: length {len(value)} outside {low}-{high}")
+    if lang == "ko" and hangul and not has_hangul(value):
+        problems.append(f"{path}: no Korean")
+    if lang == "en" and has_hangul(value):
+        problems.append(f"{path}: has Korean")
+    for mark in _MARKS:
+        if mark in value.lower():
+            problems.append(f"{path}: uses {mark}")
+    if any(_emoji(char) for char in value):
+        problems.append(f"{path}: has an emoji")
+    for number in sorted(_numbers(value) - known):
+        problems.append(f"{path}: number {number} is not in the source")
+    return problems
+
+
+def _list_problems(path: str, value: object, low: int, high: int) -> list[str]:
+    if not isinstance(value, list):
+        return [f"{path}: not a list"]
+    if not low <= len(value) <= high:
+        return [f"{path}: {len(value)} items"]
+    return []
+
+
+def _language_problems(lang: str, insight: object, known: set[str]) -> list[str]:
+    if not isinstance(insight, dict):
+        return [f"{lang}: not an object"]
+    problems: list[str] = []
+
+    def text(field: str, value: object, bounds: tuple[int, int], hangul: bool = False) -> None:
+        problems.extend(_text_problems(f"{lang}.{field}", lang, value, bounds, known, hangul))
+
+    for field in ("headline", "benefit"):
+        text(field, insight.get(field), LENGTHS[field][lang], hangul=True)
+    text("regions", insight.get("regions"), LINE_LENGTH)
+    text("pricing", insight.get("pricing"), LINE_LENGTH)
+    text("oneLine", insight.get("oneLine"), ONE_LINE_LENGTH, hangul=True)
+    for field in ("lead", "takeaway"):
+        value = insight.get(field)
+        counted = _list_problems(f"{lang}.{field}", value, 1, 2)
+        problems.extend(counted)
+        if isinstance(value, list):
+            for index, paragraph in enumerate(value):
+                text(f"{field}[{index}]", paragraph, PARAGRAPH_LENGTH, hangul=True)
+    features = insight.get("features")
+    problems.extend(_list_problems(f"{lang}.features", features, 1, 3))
+    if isinstance(features, list):
+        for index, group in enumerate(features):
+            if not isinstance(group, dict):
+                problems.append(f"{lang}.features[{index}]: not an object")
+                continue
+            text(f"features[{index}].title", group.get("title"), TITLE_LENGTH)
+            points = group.get("points")
+            problems.extend(_list_problems(f"{lang}.features[{index}].points", points, 2, 4))
+            if isinstance(points, list):
+                for number, point in enumerate(points):
+                    text(f"features[{index}].points[{number}]", point, POINT_LENGTH)
+    return problems
+
+
+def insight_problems(answer: object, source: str) -> list[str]:
+    """Why an answer cannot be used, as "<lang>.<field>: <reason>" lines. Empty when it can.
+
+    `source` is the announcement text the answer must stay within: its numbers of two or more digits
+    have to appear there (commas and a trailing period do not matter).
+    """
+    if not isinstance(answer, dict):
+        return ["answer: not an object"]
+    known = _numbers(source)
+    problems: list[str] = []
+    for lang in ("ko", "en"):
+        problems.extend(_language_problems(lang, answer.get(lang), known))
+    ko, en = answer.get("ko"), answer.get("en")
+    if isinstance(ko, dict) and isinstance(en, dict):
+        ko_groups, en_groups = ko.get("features"), en.get("features")
+        if isinstance(ko_groups, list) and isinstance(en_groups, list) and len(ko_groups) != len(en_groups):
+            problems.append(f"features: ko has {len(ko_groups)} groups and en has {len(en_groups)}, they must be the same")
+    return problems
+
+
+# --- generation ---------------------------------------------------------------------------------
+
+
+def build_prompt(entry: dict, why: str | None) -> str:
+    prompt = PROMPT.format(title=entry["title"], body=source_text(entry))
+    if why:
+        prompt += RETRY.format(problems=why[:RETRY_REASON_LIMIT])
+    return prompt
+
+
+def write_insight(
+    store: LocalStore, year: int, entry: dict, model: JsonModel, clock: Callable[[], str],
+    usage: Usage, retried: list[str],
+) -> None:
+    public = public_id(entry)
+    source = f"{entry['title']}\n{source_text(entry)}"
+
+    def step(why: str | None) -> tuple[dict, Usage]:
+        answer, spent = model.complete(build_prompt(entry, why), SCHEMA, MAX_TOKENS)
+        problems = insight_problems(answer, source)
+        if problems:
+            raise GenerateError("; ".join(problems), usage=spent, answer=answer)
+        return answer, spent
+
+    answer = _attempt(
+        step, usage, retried,
+        keep=lambda rejected: store.write_json(f"work/rejected/insights/{year}/{public}.json", rejected),
+    )
+    store.write_json(insight_key(year, public), {
+        "inputHash": insight_hash(entry), "promptVersion": INSIGHT_VERSION,
+        "model": model.model, "at": clock(), "ko": answer["ko"], "en": answer["en"],
+    })
+
+
+def generate_insights(
+    store: LocalStore,
+    raw: dict,
+    model: JsonModel,
+    *,
+    keys: list[str] | None = None,
+    limit: int | None = None,
+    concurrency: int = 6,
+    stop_after_failures: int = 10,
+    now: datetime | None = None,
+    log: Callable[[str], None] = print,
+) -> GenerateResult:
+    """Write a Korean and an English insight for every announcement that has no current one.
+
+    One model call per announcement, a second one when the answer breaks a rule. A run stops starting
+    announcements after `stop_after_failures` failures in a row; the ones already running finish.
+    """
+    year = raw["year"]
+    by_id = {public_id(entry): entry for entry in raw["items"]}
+    result = GenerateResult()
+    if keys is None:
+        chosen = list(by_id.values())
+    else:
+        chosen = []
+        for key in dict.fromkeys(keys):
+            if key in by_id:
+                chosen.append(by_id[key])
+            else:
+                result.failed.append(key)
+                log(f"{key}: failed: no such announcement")
+    todo: list[dict] = []
+    for entry in chosen:
+        fresh = current(read_record(store, insight_key(year, public_id(entry))), entry)
+        if fresh is not None:
+            result.skipped += 1
+        else:
+            todo.append(entry)
+    if limit is not None:
+        todo = todo[:limit]
+
+    def clock() -> str:
+        return (now or datetime.now(timezone.utc)).isoformat(timespec="seconds")
+
+    lock = threading.Lock()
+    state = {"in_a_row": 0, "stopped": False}
+
+    def work(entry: dict) -> tuple[str, str | None, Usage, list[str], bool]:
+        public = public_id(entry)
+        usage = Usage()
+        retried: list[str] = []
+        with lock:
+            if state["stopped"]:
+                return public, None, usage, retried, False
+        try:
+            write_insight(store, year, entry, model, clock, usage, retried)
+            failure = None
+        except GenerateError as error:
+            failure = str(error)
+        with lock:
+            state["in_a_row"] = 0 if failure is None else state["in_a_row"] + 1
+            if state["in_a_row"] >= stop_after_failures:
+                state["stopped"] = True
+        return public, failure, usage, retried, True
+
+    with ThreadPoolExecutor(max_workers=max(1, concurrency)) as pool:
+        futures = [pool.submit(work, entry) for entry in todo]
+        done, announced = 0, False
+        try:
+            for future in as_completed(futures):
+                public, failure, usage, retried, started = future.result()
+                if not started:
+                    continue
+                done += 1
+                result.usage.add(usage)
+                if failure is None:
+                    result.written += 1
+                    again = f"; retried after: {'; '.join(retried)}" if retried else ""
+                    log(f"{done}/{len(todo)} {public}: written ({usage.input_tokens} in, {usage.output_tokens} out{again})")
+                    continue
+                result.failed.append(public)
+                log(f"{done}/{len(todo)} {public}: failed: {failure}")
+                if state["stopped"] and not announced:
+                    announced = True
+                    log(f"stopping: {stop_after_failures} announcements in a row failed; "
+                        "the ones not started yet are left untouched")
+        except BaseException:
+            log("stopping: waiting for the announcements already running; the queued ones are cancelled")
+            with lock:
+                state["stopped"] = True
+            pool.shutdown(wait=True, cancel_futures=True)  # queued announcements must not start and make paid calls
+            log(
+                f"so far: written {result.written}, failed {len(result.failed)}, "
+                f"tokens in {result.usage.input_tokens}, out {result.usage.output_tokens}"
+            )
+            raise
+    return result

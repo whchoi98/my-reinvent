@@ -17,11 +17,12 @@ class Event:
     start: date  # first day of the event
     end: date  # last day of the event
     whatsnew_from: date  # first day of the What's New window
+    whatsnew_to: date  # last day of the What's New window (may lie in the future)
 
 
 EVENTS: dict[int, Event] = {
-    2025: Event(2025, date(2025, 12, 1), date(2025, 12, 5), date(2025, 11, 1)),
-    2026: Event(2026, date(2026, 11, 30), date(2026, 12, 4), date(2026, 11, 1)),
+    2025: Event(2025, date(2025, 12, 1), date(2025, 12, 5), date(2025, 1, 1), date(2025, 12, 31)),
+    2026: Event(2026, date(2026, 11, 30), date(2026, 12, 4), date(2026, 10, 1), date(2026, 12, 31)),
 }
 
 

@@ -16,6 +16,7 @@ from reinvent.collectors.youtube import collect_videos
 from reinvent.errors import ReinventError
 from reinvent.generate.abstracts import generate_abstracts
 from reinvent.generate.bedrock import BedrockJson
+from reinvent.generate.insights import generate_insights
 from reinvent.generate.sessions import generate_sessions
 from reinvent.generate.whatsnew import generate_whatsnew
 from reinvent.normalize.catalog import normalize_catalog
@@ -61,7 +62,7 @@ def collect_catalog(store: LocalStore, args: argparse.Namespace) -> None:
 def collect_whats_new(store: LocalStore, args: argparse.Namespace) -> None:
     event = config.event(args.year)
     with httpx.Client(timeout=40) as client:
-        raw = collect_whatsnew(client, args.year, event.whatsnew_from, event.end)
+        raw = collect_whatsnew(client, args.year, event.whatsnew_from, event.whatsnew_to)
     store.write_json(whatsnew_key(args.year), raw)
     print(f"what's new items: {len(raw['items'])}")
 
@@ -195,6 +196,28 @@ def generate_session_writeups(store: LocalStore, args: argparse.Namespace) -> No
     report(result)
 
 
+def generate_whats_new_insights(store: LocalStore, args: argparse.Namespace) -> None:
+    if args.limit is not None and args.limit < 1:
+        raise ReinventError("--limit must be at least 1")
+    if args.concurrency < 1:
+        raise ReinventError("--concurrency must be at least 1")
+    if args.stop_after_failures < 1:
+        raise ReinventError("--stop-after-failures must be at least 1")
+    keys = None
+    if args.keys is not None:
+        keys = [key.strip() for key in args.keys.split(",") if key.strip()]
+        if not keys:
+            raise ReinventError("--keys was given but names no announcement")
+    key = whatsnew_key(args.year)
+    if not store.exists(key):
+        raise ReinventError(f"{key} is missing: run collect-whatsnew --year {args.year} first")
+    result = generate_insights(
+        store, store.read_json(key), sonnet(),
+        keys=keys, limit=args.limit, concurrency=args.concurrency, stop_after_failures=args.stop_after_failures,
+    )
+    report(result)
+
+
 def build_whats_new(store: LocalStore, args: argparse.Namespace) -> None:
     key = whatsnew_key(args.year)
     if not store.exists(key):
@@ -220,6 +243,7 @@ COMMANDS = {
     "generate-abstracts": generate_abstract_summaries,
     "generate-whatsnew": generate_whats_new,
     "generate-sessions": generate_session_writeups,
+    "generate-insights": generate_whats_new_insights,
     "collect-thumbnails": collect_thumbs,
 }
 
@@ -236,11 +260,11 @@ def main(argv: list[str] | None = None) -> int:
         if name in ("generate-abstracts", "generate-whatsnew"):
             command.add_argument("--batch-size", type=int, default=None)
         if name.startswith("generate-"):
-            command.add_argument("--concurrency", type=int, default=4)
-        if name == "generate-sessions":
+            command.add_argument("--concurrency", type=int, default=6 if name == "generate-insights" else 4)
+        if name in ("generate-sessions", "generate-insights"):
             command.add_argument("--stop-after-failures", type=int, default=10,
-                                 help="stop starting sessions after this many failures in a row (default: 10)")
-            command.add_argument("--keys", default=None, help="comma-separated session keys (default: every session with a caption)")
+                                 help="stop starting items after this many failures in a row (default: 10)")
+            command.add_argument("--keys", default=None, help="comma-separated keys (default: every session with a caption, every announcement)")
         if name == "import-captions":
             command.add_argument("source", help="a folder, .zip or .tar.gz of caption files")
         command.set_defaults(handler=handler)

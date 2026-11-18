@@ -363,3 +363,65 @@ def test_build_names_generated_tags_with_the_catalog_vocabulary(tmp_path, monkey
     entry = store.read_json("public/data/2025/index.ko.json")["sessions"][0]
     assert entry["hasDetail"] is True and entry["oneLine"].startswith("Graviton")
     assert store.read_json("public/data/2025/sessions/2025-CMP307.json")["chapters"][1]["startSec"] == 600
+
+
+def test_collect_whatsnew_uses_the_window_of_the_event(tmp_path, monkeypatch):
+    from datetime import date
+
+    seen = []
+
+    def fake(client, year, start, end):
+        seen.append((year, start, end))
+        return {"year": year, "from": start.isoformat(), "to": end.isoformat(), "fetchedAt": "x", "items": []}
+
+    monkeypatch.setattr("reinvent.cli.collect_whatsnew", fake)
+    assert run(tmp_path, "collect-whatsnew", "--year", "2025") == 0
+    assert run(tmp_path, "collect-whatsnew", "--year", "2026") == 0
+    assert seen == [(2025, date(2025, 1, 1), date(2025, 12, 31)), (2026, date(2026, 10, 1), date(2026, 12, 31))]
+
+
+def test_generate_insights_passes_its_options(tmp_path, monkeypatch, capsys):
+    from reinvent import cli
+    from reinvent.generate.batch import GenerateResult
+
+    store = LocalStore(tmp_path)
+    store.write_json("raw/whatsnew/2025.json", WHATSNEW)
+    seen = {}
+
+    def fake(store_, raw, model, **options):
+        seen.update(raw=raw, model=model, **options)
+        return GenerateResult(written=2)
+
+    monkeypatch.setattr(cli, "sonnet", lambda: "the-model")
+    monkeypatch.setattr(cli, "generate_insights", fake)
+    assert run(tmp_path, "generate-insights", "--year", "2025", "--keys", "a, b,", "--limit", "5",
+               "--concurrency", "3", "--stop-after-failures", "4") == 0
+    assert seen["raw"] == WHATSNEW and seen["model"] == "the-model"
+    assert (seen["keys"], seen["limit"], seen["concurrency"], seen["stop_after_failures"]) == (["a", "b"], 5, 3, 4)
+    assert "written: 2" in capsys.readouterr().out
+    assert run(tmp_path, "generate-insights", "--year", "2025") == 0
+    assert (seen["keys"], seen["limit"], seen["concurrency"], seen["stop_after_failures"]) == (None, None, 6, 10)
+
+
+def test_generate_insights_needs_the_collected_announcements(tmp_path, monkeypatch, capsys):
+    from reinvent import cli
+
+    monkeypatch.setattr(cli, "sonnet", lambda: (_ for _ in ()).throw(AssertionError("no model call")))
+    assert run(tmp_path, "generate-insights", "--year", "2026") == 1
+    err = capsys.readouterr().err
+    assert "raw/whatsnew/2026.json is missing" in err and "collect-whatsnew --year 2026" in err
+
+
+@pytest.mark.parametrize("option, value, message", [
+    ("--limit", "0", "--limit must be at least 1"),
+    ("--concurrency", "0", "--concurrency must be at least 1"),
+    ("--stop-after-failures", "0", "--stop-after-failures must be at least 1"),
+    ("--keys", " , ", "--keys was given but names no announcement"),
+])
+def test_generate_insights_refuses_bad_options(tmp_path, monkeypatch, capsys, option, value, message):
+    from reinvent import cli
+
+    LocalStore(tmp_path).write_json("raw/whatsnew/2025.json", WHATSNEW)
+    monkeypatch.setattr(cli, "sonnet", lambda: (_ for _ in ()).throw(AssertionError("no model call")))
+    assert run(tmp_path, "generate-insights", "--year", "2025", option, value) == 1
+    assert message in capsys.readouterr().err

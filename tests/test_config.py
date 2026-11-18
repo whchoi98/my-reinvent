@@ -18,9 +18,14 @@ def test_event_dates():
     assert config.event(2026).start.isoformat() == "2026-11-30"
     assert config.event(2026).end.isoformat() == "2026-12-04"
     assert config.event(2025).start.isoformat() == "2025-12-01"
-    assert config.event(2025).whatsnew_from.isoformat() == "2025-11-01"
     with pytest.raises(ConfigError):
         config.event(2024)
+
+
+def test_whatsnew_windows():
+    window = lambda year: (config.event(year).whatsnew_from.isoformat(), config.event(year).whatsnew_to.isoformat())
+    assert window(2025) == ("2025-01-01", "2025-12-31")
+    assert window(2026) == ("2026-10-01", "2026-12-31")
 
 
 def test_youtube_key_prefers_environment(isolated, monkeypatch):

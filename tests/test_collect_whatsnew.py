@@ -147,3 +147,15 @@ def test_missing_link_is_an_error():
     handler, _ = paged([[raw]])
     with pytest.raises(CollectError, match="whats-new-v2#a"):
         collect_whatsnew(client_for(handler), 2025, START, END)
+
+
+def test_an_end_date_after_the_newest_post_still_returns_every_post_in_the_window():
+    handler, seen = paged([
+        [entry("b", "2025-12-02T17:00:00Z"), entry("a", "2025-06-20T17:00:00Z")],
+        [entry("old", "2024-12-30T17:00:00Z")],
+        [entry("never-read", "2024-01-01T17:00:00Z")],
+    ])
+    result = collect_whatsnew(client_for(handler), 2025, date(2025, 1, 1), date(2025, 12, 31), now=NOW)
+    assert seen == [0, 1]
+    assert (result["from"], result["to"]) == ("2025-01-01", "2025-12-31")
+    assert [item["id"] for item in result["items"]] == ["whats-new-v2#b", "whats-new-v2#a"]
