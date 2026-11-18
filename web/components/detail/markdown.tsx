@@ -5,7 +5,7 @@ import { insidePath } from "@/lib/safe-url";
 
 const SEEK = /^#t=(\d+)$/;
 
-/** A write-up in Markdown. Raw HTML in the source is not rendered; images come only from the site's /img/ folder. */
+/** A write-up in Markdown. Raw HTML is not rendered, images come only from /img/, and only time links are links. */
 export function Markdown({ source, onSeek }: { source: string; onSeek?: (sec: number) => void }) {
   return (
     <div className="md">
@@ -19,10 +19,8 @@ export function Markdown({ source, onSeek }: { source: string; onSeek?: (sec: nu
               if (!onSeek) return <span>{children}</span>;
               return <button type="button" className="seek" data-seek={sec} onClick={() => onSeek(sec)}>{children}</button>;
             }
-            if (href && /^(https?:)?\/\//.test(href)) {
-              return <a href={href} target="_blank" rel="noopener noreferrer">{children}</a>;
-            }
-            return <a href={href}>{children}</a>;
+            // The write-ups are generated: only time links may become links.
+            return <span>{children}</span>;
           },
           img({ src, alt }) {
             const path = typeof src === "string" ? insidePath(src, "/img/") : null;

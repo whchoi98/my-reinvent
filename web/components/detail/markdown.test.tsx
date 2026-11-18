@@ -19,21 +19,24 @@ describe("Markdown", () => {
     expect(html).not.toContain("<img");
   });
 
-  it("opens outside links in a new tab and turns time links into buttons", () => {
-    const html = renderToStaticMarkup(<Markdown source={"[문서](https://docs.aws.amazon.com/) [09:45](#t=585) [안쪽](/ko)"} onSeek={() => {}} />);
-    expect(html).toContain('<a href="https://docs.aws.amazon.com/" target="_blank" rel="noopener noreferrer">문서</a>');
+  it("turns time links into buttons", () => {
+    const html = renderToStaticMarkup(<Markdown source={"[09:45](#t=585)"} onSeek={() => {}} />);
     expect(html).toContain('<button type="button" class="seek" data-seek="585">09:45</button>');
-    expect(html).toContain('<a href="/ko">안쪽</a>');
+  });
+
+  it("renders links that are not time links as plain text", () => {
+    for (const href of ["https://docs.aws.amazon.com/", "/ko", "javascript:alert(1)"]) {
+      const html = renderToStaticMarkup(<Markdown source={`[글자](${href})`} onSeek={() => {}} />);
+      expect(html, href).not.toContain("<a");
+      expect(html, href).toContain("글자");
+    }
+    const seek = renderToStaticMarkup(<Markdown source={"[09:45](#t=585)"} onSeek={() => {}} />);
+    expect(seek).toContain('data-seek="585"');
   });
 
   it("does not keep a javascript: link", () => {
     const html = renderToStaticMarkup(<Markdown source={"[x](javascript:alert(1))"} />);
     expect(html).not.toContain("javascript:");
-  });
-
-  it("opens protocol-relative links in a new tab", () => {
-    const html = renderToStaticMarkup(<Markdown source={"[y](//example.com/a)"} />);
-    expect(html).toContain('target="_blank" rel="noopener noreferrer"');
   });
 
   it("draws an image only from the site's own image folder, lazily", () => {
