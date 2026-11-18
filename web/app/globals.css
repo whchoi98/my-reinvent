@@ -338,6 +338,7 @@ main { padding: 8px 0 56px; }
 .prefs-box .pick-form { border-right: 0; border-top: 1px solid var(--line); }
 
 /* What's New */
+.phead + .input + .chips { margin-top: 12px; }
 .wgroup { margin-top: 24px; }
 .wgroup h2 { margin: 0 0 10px; font-size: 16px; font-weight: 700; }
 .wgroup h2 .mono { font-weight: 400; }
