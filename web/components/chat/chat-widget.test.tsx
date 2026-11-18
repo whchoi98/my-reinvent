@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
@@ -30,6 +32,15 @@ describe("ChatWidget closed", () => {
   });
 });
 
+describe("loading on demand", () => {
+  it("does not import the window, its messages or Markdown statically from the launcher", () => {
+    const source = readFileSync(new URL("./chat-widget.tsx", import.meta.url), "utf8");
+    const imports = source.split("\n").filter((line) => /^import /.test(line));
+    expect(imports.join("\n")).not.toMatch(/chat-window|chat-panel|chat-message|markdown|react-markdown|lib\/chat\/client/);
+    expect(source).toContain("dynamic(() => import(");
+  });
+});
+
 describe("ChatPanel open", () => {
   it("is a named dialog with the notice and three example questions in each language", () => {
     for (const lang of ["ko", "en"] as const) {
@@ -55,6 +66,8 @@ describe("ChatPanel open", () => {
     expect(html).toContain("--cw:400px");
     expect(html).toContain('aria-pressed="false"');
     expect(html).toContain('class="chat-grip"');
+    expect(html).toContain('role="group"');
+    expect(html).toContain('tabindex="0"');
     const big = panel("ko", { big: true });
     expect(big).toContain('aria-pressed="true"');
     expect(big).not.toContain('class="chat-grip"');
@@ -83,6 +96,18 @@ describe("ChatPanel open", () => {
     expect(busy).not.toContain(`aria-label="${text("en").chatSend}"`);
     expect(busy).toContain(text("en").chatToolSearch);
     expect(panel("ko", { streaming: true, status: "aws_knowledge" })).toContain("AWS 문서를 찾는 중");
+  });
+
+  it("announces an error once, through the list's live region", () => {
+    const html = panel("ko", { error: "failed", messages: [{ role: "user", content: "q" }] });
+    expect(html).not.toContain('role="alert"');
+    expect(html.match(/aria-live=/g)).toHaveLength(1);
+  });
+
+  it("opens AWS links of an answer in a new tab and no others", () => {
+    const html = panel("ko", { messages: [{ role: "assistant", content: "[문서](https://docs.aws.amazon.com/a) [나쁨](https://evil.example/)" }] });
+    expect(html).toContain('<a href="https://docs.aws.amazon.com/a" target="_blank" rel="noopener noreferrer">문서</a>');
+    expect(html).not.toContain("evil.example");
   });
 
   it("shows each error in its own words with a retry button", () => {

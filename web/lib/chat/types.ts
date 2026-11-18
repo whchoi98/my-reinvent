@@ -8,6 +8,7 @@ export type ToolName = "search_sessions" | "get_session" | "search_whats_new" | 
 export type ChatEvent =
   | { type: "status"; tool: ToolName }
   | { type: "text"; text: string }
+  | { type: "reset" }
   | { type: "done"; cached: boolean }
   | { type: "error"; code: "failed" };
 export type ChatErrorCode = "invalid" | "rate" | "budget";

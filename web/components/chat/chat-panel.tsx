@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
 
-import { Bubble } from "@/components/chat/chat-message";
+import { MessageList } from "@/components/chat/chat-message";
 import type { ChatFailure } from "@/lib/chat/client";
 import { FULL_SCREEN_BELOW, KEY_STEP, clampBox, resizeBox, type Box } from "@/lib/chat/local";
 import type { ChatMessage, ToolName } from "@/lib/chat/types";
@@ -44,6 +44,18 @@ const ERROR_TEXT: Record<ChatFailure, keyof Text> = {
 };
 const ARROWS: Record<string, [number, number]> = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
 
+/** Whether the window fills the screen (a phone), kept up to date when the browser window changes size. */
+function usePhone(): boolean {
+  const [phone, setPhone] = useState(() => typeof window !== "undefined" && window.innerWidth < FULL_SCREEN_BELOW);
+  useEffect(() => {
+    const update = () => setPhone(window.innerWidth < FULL_SCREEN_BELOW);
+    update();
+    window.addEventListener("resize", update);
+    return () => window.removeEventListener("resize", update);
+  }, []);
+  return phone;
+}
+
 const view = () => ({ w: window.innerWidth, h: window.innerHeight });
 const fullScreen = () => window.innerWidth < FULL_SCREEN_BELOW;
 
@@ -63,9 +75,20 @@ export function ChatPanel(props: ChatPanelProps) {
   const input = useRef<HTMLTextAreaElement>(null);
   const list = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
+  const phone = usePhone();
+  const close = useRef(props.onClose);
+  close.current = props.onClose;
   const gesture = useRef<{ kind: "move" | "size"; px: number; py: number; start: Box } | null>(null);
 
   useEffect(() => input.current?.focus(), []);
+  // Esc closes the window wherever the focus is, except while an input method is composing text.
+  useEffect(() => {
+    const onKey = (event: globalThis.KeyboardEvent) => {
+      if (event.key === "Escape" && !event.isComposing) close.current();
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, []);
   useEffect(() => {
     const el = list.current;
     if (el && stick.current) el.scrollTop = el.scrollHeight;
@@ -113,25 +136,28 @@ export function ChatPanel(props: ChatPanelProps) {
       submit();
     }
   };
+  const ask = (question: string) => {
+    props.onSend(question);
+    input.current?.focus();
+  };
+  const reset = () => {
+    props.onReset();
+    input.current?.focus();
+  };
   const examples = [t.chatEx1, t.chatEx2, t.chatEx3];
   const style = { "--cx": `${box.x}px`, "--cy": `${box.y}px`, "--cw": `${box.w}px`, "--ch": `${box.h}px` } as React.CSSProperties;
 
   return (
     <section
-      className="chat-win"
+      className={big ? "chat-win" : "chat-win sizable"}
       role="dialog"
       aria-label={t.chatName}
       style={style}
-      onKeyDown={(event) => {
-        if (event.key === "Escape") props.onClose();
-      }}
     >
       <header className="chat-head">
         <div
           className="chat-drag"
-          tabIndex={0}
-          role="group"
-          aria-label={t.chatMove}
+          {...(phone ? {} : { tabIndex: 0, role: "group", "aria-label": t.chatMove })}
           onPointerDown={begin("move")}
           onPointerMove={drag}
           onPointerUp={end}
@@ -143,7 +169,7 @@ export function ChatPanel(props: ChatPanelProps) {
         </div>
         <div className="chat-tools">
           {messages.length > 0 && (
-            <button type="button" className="chat-tool chat-new" onClick={props.onReset}>{t.chatNew}</button>
+            <button type="button" className="chat-tool chat-new" onClick={reset}>{t.chatNew}</button>
           )}
           <button
             type="button"
@@ -179,16 +205,14 @@ export function ChatPanel(props: ChatPanelProps) {
           <div className="chat-intro">
             <p>{t.chatIntro}</p>
             {examples.map((example) => (
-              <button key={example} type="button" className="chat-ex" onClick={() => props.onSend(example)}>{example}</button>
+              <button key={example} type="button" className="chat-ex" onClick={() => ask(example)}>{example}</button>
             ))}
           </div>
         )}
-        {messages.map((message, index) =>
-          message.role === "assistant" && message.content === "" ? null : <Bubble key={index} message={message} />,
-        )}
+        <MessageList messages={messages} />
         {streaming && status && <p className="chat-status">{t[TOOL_TEXT[status]] as string}</p>}
         {error && (
-          <div className="cm cm-bot chat-error" role="alert">
+          <div className="cm cm-bot chat-error">
             <p>{t[ERROR_TEXT[error]] as string}</p>
             <button type="button" className="btn" onClick={props.onRetry}>{t.chatRetry}</button>
           </div>
@@ -226,6 +250,7 @@ export function ChatPanel(props: ChatPanelProps) {
         <div
           className="chat-grip"
           aria-hidden="true"
+          title={t.chatResize}
           onPointerDown={begin("size")}
           onPointerMove={drag}
           onPointerUp={end}

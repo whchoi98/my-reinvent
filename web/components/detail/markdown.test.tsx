@@ -65,12 +65,17 @@ describe("Markdown", () => {
     it("keeps everything else as plain text", () => {
       for (const href of [
         "https://docs.aws.amazon.com/", "//evil.example/ko/x", "/ko", "/other/ko/x", "/ko/../data/x", "/ko/x?a=1", "/ko/x#y",
-        "javascript:alert(1)", "/img/a.png", "/api/chat", "ko/x",
+        "javascript:alert(1)", "/img/a.png", "/api/chat", "ko/x", "/ko\\x", "/ko/%2e%2e/x", "/ko/a b", "data:text/html,x",
       ]) {
         const html = renderToStaticMarkup(<Markdown source={`[글자](${href})`} insideLinks />);
         expect(html, href).not.toContain("<a");
         expect(html, href).toContain("글자");
       }
+    });
+
+    it("never opens AWS links without awsLinks", () => {
+      const html = renderToStaticMarkup(<Markdown source={"[문서](https://docs.aws.amazon.com/a)"} insideLinks />);
+      expect(html).not.toContain("<a");
     });
 
     it("still turns time links into buttons", () => {
@@ -82,6 +87,28 @@ describe("Markdown", () => {
       const html = renderToStaticMarkup(<Markdown source={"[세션](/ko/sessions/2026-ANT319)"} />);
       expect(html).not.toContain("<a");
       expect(html).toContain("세션");
+    });
+  });
+
+  describe("awsLinks", () => {
+    it("opens the two AWS hosts in a new tab", () => {
+      const html = renderToStaticMarkup(<Markdown source={"[공지](https://aws.amazon.com/about-aws/whats-new/x/) [문서](https://docs.aws.amazon.com/a)"} awsLinks />);
+      expect(html).toContain('<a href="https://aws.amazon.com/about-aws/whats-new/x/" target="_blank" rel="noopener noreferrer">공지</a>');
+      expect(html).toContain('<a href="https://docs.aws.amazon.com/a" target="_blank" rel="noopener noreferrer">문서</a>');
+    });
+
+    it("keeps every other link as plain text", () => {
+      for (const href of ["http://aws.amazon.com/a", "https://aws.amazon.com.evil.com/", "https://aws.amazon.com@evil.com/", "https://aws.amazon.com:444/", "javascript:alert(1)", "/ko/sessions/x"]) {
+        const html = renderToStaticMarkup(<Markdown source={`[글자](${href})`} awsLinks />);
+        expect(html, href).not.toContain("<a");
+        expect(html, href).toContain("글자");
+      }
+    });
+
+    it("does not make session links when only awsLinks is on, and works together with insideLinks", () => {
+      const html = renderToStaticMarkup(<Markdown source={"[세션](/ko/sessions/x) [문서](https://docs.aws.amazon.com/a)"} insideLinks awsLinks />);
+      expect(html).toContain('<a href="/ko/sessions/x">세션</a>');
+      expect(html).toContain('target="_blank"');
     });
   });
 });

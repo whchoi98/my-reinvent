@@ -7,7 +7,7 @@ const MAX_MESSAGES = 8;
 const LIMIT: Record<ChatMessage["role"], number> = { user: 1000, assistant: 1500 };
 const encoder = new TextEncoder();
 
-const size = (messages: ChatMessage[]) => encoder.encode(JSON.stringify(messages)).length;
+const size = (value: unknown) => encoder.encode(JSON.stringify(value)).length;
 
 /**
  * The messages to send: trimmed, cut to the server's limits, at most 8, and small enough for the body
@@ -24,6 +24,31 @@ export function fitMessages(messages: ChatMessage[], maxBytes = 6500): ChatMessa
   return kept;
 }
 
+/**
+ * What to send: the messages fitted to the server's limits, and the whole JSON body (language, messages,
+ * preferences) within `maxBytes`. The oldest messages give way first; then the preferences are left out; the
+ * last message always stays, cut shorter only if it alone cannot fit.
+ */
+export function fitRequest(request: ChatRequest, maxBytes = 6800): ChatRequest {
+  const messages = fitMessages(request.messages, Infinity);
+  const out: ChatRequest = { ...request, messages };
+  const fits = () => size(out) <= maxBytes;
+  while (out.messages.length > 1 && !fits()) out.messages = out.messages.slice(1);
+  if (!fits() && out.prefs) delete out.prefs;
+  while (!fits() && out.messages[0].content.length > 1) {
+    const last = out.messages[0];
+    out.messages = [{ ...last, content: [...last.content].slice(0, Math.floor([...last.content].length * 0.8)).join("") }];
+  }
+  return out;
+}
+
+/** The answer text shown so far after one more event: text is added, a reset clears it. */
+export function applyEvent(shown: string, event: ChatEvent): string {
+  if (event.type === "text") return shown + event.text;
+  if (event.type === "reset") return "";
+  return shown;
+}
+
 const TOOLS = ["search_sessions", "get_session", "search_whats_new", "aws_knowledge"];
 
 function parseEvent(data: string): ChatEvent | null {
@@ -31,6 +56,7 @@ function parseEvent(data: string): ChatEvent | null {
     const value = JSON.parse(data) as Record<string, unknown>;
     if (value.type === "status" && typeof value.tool === "string" && TOOLS.includes(value.tool)) return value as ChatEvent;
     if (value.type === "text" && typeof value.text === "string") return value as ChatEvent;
+    if (value.type === "reset") return { type: "reset" };
     if (value.type === "done" && typeof value.cached === "boolean") return value as ChatEvent;
     if (value.type === "error" && value.code === "failed") return value as ChatEvent;
   } catch {
@@ -68,6 +94,7 @@ async function failure(response: Response): Promise<StreamResult> {
       // Not the server's own answer.
     }
   }
+  if (response.status === 429) return { ok: false, code: "rate" };
   return { ok: false, code: "failed" };
 }
 

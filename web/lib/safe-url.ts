@@ -28,3 +28,18 @@ export function insidePath(path: string, prefix: string): string | null {
   if (!PLAIN_PATH.test(path) || !path.startsWith(prefix) || path.includes("..") || path.startsWith("//")) return null;
   return path;
 }
+
+const AWS_LINK_HOSTS = ["aws.amazon.com", "docs.aws.amazon.com"];
+
+/** The address when it is a plain https link to exactly aws.amazon.com or docs.aws.amazon.com, otherwise null. */
+export function awsHref(href: string | undefined): string | null {
+  if (!href || !href.startsWith("https://") || /[\s\\\u0000-\u001f]/.test(href)) return null;
+  let parsed: URL;
+  try {
+    parsed = new URL(href);
+  } catch {
+    return null;
+  }
+  if (parsed.protocol !== "https:" || parsed.username || parsed.password || parsed.port) return null;
+  return AWS_LINK_HOSTS.includes(parsed.hostname) ? parsed.href : null;
+}

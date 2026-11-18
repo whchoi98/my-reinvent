@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { fitMessages, readEvents, streamChat } from "./client";
+import { applyEvent, fitMessages, fitRequest, readEvents, streamChat } from "./client";
 import type { ChatEvent, ChatMessage, ChatRequest } from "./types";
 
 const bytes = (messages: ChatMessage[]) => new TextEncoder().encode(JSON.stringify(messages)).length;
@@ -44,6 +44,64 @@ describe("fitMessages", () => {
   it("keeps the last message even when it alone is over the limit", () => {
     const out = fitMessages([{ role: "user", content: "x".repeat(1000) }], 100);
     expect(out).toHaveLength(1);
+  });
+});
+
+const bodyBytes = (request: ChatRequest) => new TextEncoder().encode(JSON.stringify(request)).length;
+
+describe("fitRequest", () => {
+  const prefs = {
+    position: "" as const, role: "솔루션 아키텍트", industry: "금융",
+    topics: Array.from({ length: 60 }, (_, i) => `주제-${"가".repeat(30)}${i}`),
+    interests: Array.from({ length: 60 }, (_, i) => `관심-${"나".repeat(30)}${i}`),
+  };
+
+  it("leaves a request that fits unchanged", () => {
+    const request: ChatRequest = { lang: "ko", messages: [{ role: "user", content: "안녕" }], prefs };
+    const small = { ...request, prefs: { ...prefs, topics: ["a"], interests: ["b"] } };
+    expect(fitRequest(small)).toEqual(small);
+  });
+
+  it("keeps the whole body under 7,000 bytes for a long Korean conversation with large prefs", () => {
+    const messages: ChatMessage[] = [];
+    for (let i = 0; i < 4; i++) messages.push({ role: "user", content: "가".repeat(1000) }, { role: "assistant", content: "나".repeat(1500) });
+    messages.push({ role: "user", content: "다".repeat(1000) });
+    const out = fitRequest({ lang: "ko", messages, prefs });
+    expect(bodyBytes(out)).toBeLessThanOrEqual(6800);
+    expect(out.messages.at(-1)?.content).toBe("다".repeat(1000));
+  });
+
+  it("drops prefs only when the last message alone does not fit with them", () => {
+    const request: ChatRequest = { lang: "ko", messages: [{ role: "user", content: "가".repeat(1000) }], prefs };
+    const out = fitRequest(request);
+    expect(out.prefs).toBeUndefined();
+    expect(out.messages).toHaveLength(1);
+    expect(bodyBytes(out)).toBeLessThanOrEqual(6800);
+  });
+
+  it("still fits when the last message is full of characters that JSON escapes", () => {
+    const out = fitRequest({ lang: "en", messages: [{ role: "user", content: '"\n'.repeat(400) }], prefs });
+    expect(bodyBytes(out)).toBeLessThanOrEqual(6800);
+    expect(out.messages).toHaveLength(1);
+  });
+});
+
+describe("applyEvent", () => {
+  it("adds text, clears everything shown so far on reset, and ignores other events", () => {
+    let shown = "";
+    for (const event of [
+      { type: "text", text: "도구를 부르겠습니다. " },
+      { type: "status", tool: "search_sessions" },
+      { type: "reset" },
+      { type: "text", text: "답" },
+      { type: "text", text: "입니다" },
+    ] as ChatEvent[]) shown = applyEvent(shown, event);
+    expect(shown).toBe("답입니다");
+    expect(applyEvent("a", { type: "done", cached: false })).toBe("a");
+  });
+
+  it("reads a reset event from the stream", () => {
+    expect(readEvents('data: {"type":"reset"}\n\n')).toEqual({ events: [{ type: "reset" }], rest: "" });
   });
 });
 
@@ -125,6 +183,8 @@ describe("streamChat", () => {
       [503, '{"code":"budget"}', "budget"],
       [503, "<html>down</html>", "failed"],
       [403, "<html>blocked</html>", "blocked"],
+      [429, "Too Many Requests", "rate"],
+      [429, null, "rate"],
       [500, null, "failed"],
     ];
     for (const [status, body, code] of cases) {

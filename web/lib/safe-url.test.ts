@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { insidePath, outsideHref } from "./safe-url";
+import { awsHref, insidePath, outsideHref } from "./safe-url";
 
 describe("outsideHref", () => {
   const hosts = ["aws.amazon.com"];
@@ -42,5 +42,24 @@ describe("insidePath", () => {
     expect(insidePath("javascript:alert(1)", "/img/")).toBeNull();
     expect(insidePath("https://www.example.com/img/x.jpg", "/img/")).toBeNull();
     expect(insidePath("", "/img/")).toBeNull();
+  });
+});
+
+describe("awsHref", () => {
+  it("keeps https links to the two AWS hosts", () => {
+    expect(awsHref("https://aws.amazon.com/about-aws/whats-new/2026/11/x/")).toBe("https://aws.amazon.com/about-aws/whats-new/2026/11/x/");
+    expect(awsHref("https://docs.aws.amazon.com/bedrock/latest/userguide/a.html#b")).toBe("https://docs.aws.amazon.com/bedrock/latest/userguide/a.html#b");
+  });
+
+  it("refuses everything else", () => {
+    for (const href of [
+      "http://aws.amazon.com/a", "https://evil.com/aws.amazon.com", "https://aws.amazon.com.evil.com/", "https://aws.amazon.com@evil.com/",
+      "https://aws.amazon.com:8443/a", "https://aws.amazon.com:443@evil.com/", "https://user:pw@aws.amazon.com/", "javascript:alert(1)", "//aws.amazon.com/a",
+      "HTTPS://aws.amazon.com/a", "Https://aws.amazon.com/a", "https://console.aws.amazon.com/", "https://evilaws.amazon.com/", "https://sub.docs.aws.amazon.com/",
+      "https://aws.amazon.com\\@evil.com/", " https://aws.amazon.com/a", "https://aws.amazon.com/a b", "https://aws.amazon.com/\n", "/ko/x", "aws.amazon.com", "",
+    ]) {
+      expect(awsHref(href), JSON.stringify(href)).toBeNull();
+    }
+    expect(awsHref(undefined)).toBeNull();
   });
 });
