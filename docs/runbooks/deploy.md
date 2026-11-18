@@ -64,11 +64,30 @@ scripts/verify-site.sh
 | 새 기기, 또는 `data/`를 지운 뒤 | 먼저 `scripts/pull-data.sh`로 `raw/`, `work/`, 그림을 내려받는다. 그러지 않고 `build`와 `publish-data.sh`를 돌리면 생성한 한국어 글이 없는 데이터가 만들어지고, `publish-data.sh`가 올리기를 거부한다 |
 | 생성한 글과 썸네일 | `uv run reinvent generate-abstracts --year 2026`, `uv run reinvent generate-whatsnew --year <연도>`, `uv run reinvent collect-thumbnails --year 2025`을 돌린 뒤 위의 데이터 줄을 실행한다. 생성 명령은 Bedrock의 Sonnet 5.5를 부르므로 비용이 든다. 이미 만든 항목은 다시 만들지 않는다 |
 | 2025 세션의 요약과 상세 정리 | `uv run reinvent generate-sessions --year 2025`(자막이 있고 기록이 없는 세션 전부) 또는 `--keys 2025-AIM331,2025-CMP307`(고른 세션)을 돌린 뒤 `build`와 `publish-data.sh`를 실행한다. 세션 하나에 Sonnet 5.5를 세 번 부르고 공개 단가로 0.2달러 안팎이 든다. 전체는 1,027개라 몇 시간이 걸린다. 중간에 멈춰도 끝난 세션은 남고, 다시 실행하면 남은 세션만 한다. 실패한 세션은 로그에 이유가 나오고 다시 실행하면 다시 시도한다 |
-| AI 도우미의 테이블, 권한 | `terraform -chdir=infra/terraform/chat apply`를 먼저 하고, 이어서 `k8s/web/install.sh apply`로 Pod를 다시 띄운다. Pod Identity 연결을 새로 만들었다면 Pod가 자격 증명을 받도록 다시 띄운다 |
+| AI 도우미를 처음 켜거나 권한, 비밀 값이 바뀜 | 아래 "AI 도우미 켜기"의 순서를 따른다 |
 | 매니페스트 | `k8s/web/install.sh diff`, `k8s/web/install.sh apply` |
 | CloudFront, WAF | `terraform -chdir=infra/terraform/edge apply` |
 
 데이터는 CloudFront가 5분 동안, 그림은 하루 동안 캐시한다. 데이터는 올린 뒤 5분 안에 반영된다.
+
+## AI 도우미 켜기
+
+이미 떠 있는 사이트에 도우미를 켜는 순서다. 순서를 지켜야 하는 이유가 있다.
+
+1. `terraform -chdir=infra/terraform/chat init`, `terraform -chdir=infra/terraform/chat apply`. 테이블, 역할, Pod Identity 연결, 방문자 해시용 비밀 값을 만든다. 3번의 `install.sh`가 이 출력을 읽으므로 가장 먼저 한다.
+2. `terraform -chdir=infra/terraform/edge apply`. `/api/chat`의 속도 제한 규칙이 있어야 하므로 엔드포인트가 답하기 전에 적용한다.
+3. 되돌릴 때를 위해 먼저 `cat k8s/web/.image`로 지금 이미지 태그를 적어 둔다. 그다음 `scripts/build-web.sh`, `k8s/web/install.sh diff`, `k8s/web/install.sh apply`.
+4. 이미지나 매니페스트는 그대로이고 연결이나 비밀 값만 바뀌었다면 `kubectl -n reinvent rollout restart deploy/web`을 실행한다. Pod는 시작할 때 Pod Identity 자격 증명을 받는다.
+5. `scripts/verify-site.sh`를 실행하고 Pod 로그에 DynamoDB나 Bedrock 오류가 없는지 본다. 도우미는 저장소가 실패해도 답하므로 테이블 이름이 틀리거나 권한이 빠지면 로그에서만 보인다.
+
+`install.sh apply`는 비밀 값을 `reinvent` 네임스페이스의 Secret `web-chat`(키 `hashSecret`)으로 만들거나 갱신한다. `render`와 `diff`는 값을 출력하지 않는다.
+
+다시 끄는 방법은 둘 중 하나다.
+
+- 적어 둔 태그를 `k8s/web/.image`에 쓰고 `k8s/web/install.sh apply`를 실행한다.
+- `kubectl -n reinvent rollout undo deploy/web`을 실행한다.
+
+테이블, 역할, WAF 규칙은 그대로 둬도 된다. 쓰이지 않는 동안 비용이 거의 들지 않는다.
 
 ## AI 도우미의 한도와 비용
 
@@ -94,6 +113,7 @@ scripts/verify-site.sh
 ```bash
 terraform -chdir=infra/terraform/edge destroy
 k8s/web/install.sh render | kubectl --kubeconfig .kubeconfig delete -f -
+kubectl --kubeconfig .kubeconfig -n reinvent delete secret web-chat   # install.sh apply가 만든 Secret
 terraform -chdir=infra/terraform/chat destroy
 terraform -chdir=infra/terraform/base destroy
 ```

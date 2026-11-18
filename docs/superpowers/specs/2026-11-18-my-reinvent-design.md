@@ -273,12 +273,12 @@ Next.js(App Router), React, TypeScript로 만든다. 마크다운은 react-markd
 - 모델은 `global.anthropic.claude-haiku-5-5` 하나다. Anthropic SDK의 Bedrock 클라이언트로 서울 리전에서 부른다. 답은 1,500 토큰까지다.
 - 서버가 직접 실행하는 도구 네 개를 준다. 도구 호출은 한 질문에 6회까지이고, 6회에 이르면 지금까지의 결과로 답하게 한다.
 
-| 도구 | 인자(모두 선택) | 하는 일 |
+| 도구 | 인자(`key`와 `query`만 필수, 나머지는 선택) | 하는 일 |
 |---|---|---|
 | `search_sessions` | `year`(2025, 2026), `query`, `topic`, `level`(100~500), `type`, `day`, `limit`(1~10, 기본 6) | 세션 목록에서 조건에 맞는 세션을 찾아 키, 제목, 한 줄 설명, 일정, 링크를 돌려준다 |
-| `get_session` | 세션 키 | 세션 하나의 요약과 상세 정리를 읽는다 |
+| `get_session` | `key`(필수) | 세션 하나의 요약과 상세 정리를 읽는다 |
 | `search_whats_new` | `year`, `query`, `category`, `limit`(1~10, 기본 6) | What's New 항목을 찾는다 |
-| `aws_knowledge` | 검색어 | AWS Knowledge MCP Server에 물어 AWS 문서와 최신 공지를 찾는다 |
+| `aws_knowledge` | `query`(필수) | AWS Knowledge MCP Server에 물어 AWS 문서와 최신 공지를 찾는다 |
 
 - 세션과 What's New는 콘텐츠 버킷의 `public/`을 읽는다(5분 동안 메모리에 둔다). 도구 결과는 자료로만 다루고 그 안의 지시를 따르지 않는다. 챗봇에는 쓰기 도구가 없다. 세션 제목은 번역하지 않고, 답은 화면 언어로 한다.
 - DynamoDB 테이블 하나(키 `pk`, `expiresAt`로 만료)를 세 가지로 쓴다. 방문자별 요청 수(IP를 날짜와 함께 해시한 값만 쓴다), 하루 모델 사용액(마이크로달러), 첫 질문의 답 캐시(질문의 해시가 키이고 답만 저장하며 24시간 뒤 지운다). 맞춤 설정이 함께 온 질문은 캐시하지 않는다.

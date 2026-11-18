@@ -76,6 +76,13 @@ spec:
               value: ${CONTENT_BUCKET}
             - name: AWS_REGION
               value: ap-northeast-2
+            # Created by install.sh apply from the chat Terraform output; never rendered.
+            - name: CHAT_HASH_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: web-chat
+                  key: hashSecret
+                  optional: true
           resources:
             requests:
               cpu: 250m

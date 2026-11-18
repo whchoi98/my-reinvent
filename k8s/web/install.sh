@@ -18,13 +18,20 @@ WEB_IMAGE="$(cat "$HERE/.image")"
 export WEB_IMAGE
 
 # Names of the assistant's table and of the content bucket come from Terraform outputs.
+if ! command -v terraform >/dev/null 2>&1; then
+  echo "terraform is not installed or not on PATH" >&2
+  exit 1
+fi
+
 read_output() {
-  local dir="$1" name="$2" value
-  value="$(terraform -chdir="$ROOT/infra/terraform/$dir" output -raw "$name" 2>/dev/null)" || value=""
-  if [ -z "$value" ]; then
-    echo "the output $name of infra/terraform/$dir is missing: run terraform init and apply in infra/terraform/base and infra/terraform/chat first" >&2
+  local dir="$1" name="$2" value err
+  err="$(mktemp)"
+  if ! value="$(terraform -chdir="$ROOT/infra/terraform/$dir" output -raw "$name" 2>"$err")" || [ -z "$value" ]; then
+    echo "cannot read the output $name of infra/terraform/$dir (apply infra/terraform/base and infra/terraform/chat first): $(tr '\n' ' ' <"$err")" >&2
+    rm -f "$err"
     exit 1
   fi
+  rm -f "$err"
   printf '%s' "$value"
 }
 CHAT_TABLE="$(read_output chat chat_table)"
@@ -63,6 +70,10 @@ case "$MODE" in
     ;;
   apply)
     require_cluster
+    # The hash secret goes straight from Terraform into a Secret; it is never echoed or rendered.
+    read_output chat chat_hash_secret \
+      | kubectl -n reinvent create secret generic web-chat --from-file=hashSecret=/dev/stdin --dry-run=client -o yaml \
+      | kubectl apply -f -
     render | kubectl apply -f -
     kubectl -n reinvent rollout status deploy/web --timeout=600s
     ;;

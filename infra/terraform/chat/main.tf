@@ -64,7 +64,8 @@ resource "aws_iam_role_policy" "web" {
         Effect = "Allow"
         Action = ["bedrock:InvokeModel", "bedrock:InvokeModelWithResponseStream"]
         Resource = [
-          "arn:${local.partition}:bedrock:*::foundation-model/anthropic.claude-haiku-5-5*",
+          "arn:${local.partition}:bedrock:::foundation-model/anthropic.claude-haiku-5-5*",
+          "arn:${local.partition}:bedrock:${var.region}::foundation-model/anthropic.claude-haiku-5-5*",
           "arn:${local.partition}:bedrock:${var.region}:${local.account_id}:inference-profile/global.anthropic.claude-haiku-5-5",
         ]
       },
@@ -89,4 +90,11 @@ resource "aws_eks_pod_identity_association" "web" {
   namespace       = var.namespace
   service_account = var.service_account
   role_arn        = aws_iam_role.web.arn
+}
+
+# Secret that the web pods mix into the hash of a visitor's address, so stored ids cannot be
+# reversed by trying every address. install.sh hands it to the pods as a Kubernetes Secret.
+resource "random_password" "hash" {
+  length  = 48
+  special = false
 }
