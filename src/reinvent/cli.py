@@ -16,6 +16,7 @@ from reinvent.collectors.youtube import collect_videos
 from reinvent.errors import ReinventError
 from reinvent.generate.abstracts import generate_abstracts
 from reinvent.generate.bedrock import BedrockJson
+from reinvent.generate.sessions import generate_sessions
 from reinvent.generate.whatsnew import generate_whatsnew
 from reinvent.normalize.catalog import normalize_catalog
 from reinvent.normalize.model import Normalized
@@ -153,6 +154,31 @@ def generate_whats_new(store: LocalStore, args: argparse.Namespace) -> None:
     report(result)
 
 
+def tag_vocabulary(store: LocalStore) -> dict[str, dict[str, str]] | None:
+    """Tag names of the catalog year, or None when that catalog was never collected."""
+    year = config.TAG_VOCABULARY_YEAR
+    snapshots = [key for key in store.list(catalog_prefix(year)) if key.rsplit("/", 1)[-1].startswith("sessions-")]
+    if not snapshots:
+        return None
+    return normalize_catalog(store.read_json(snapshots[-1])["items"], year).labels
+
+
+def generate_session_writeups(store: LocalStore, args: argparse.Namespace) -> None:
+    normalized = load_normalized(store, args.year)
+    vocabulary = tag_vocabulary(store)
+    if vocabulary is None:
+        raise ReinventError(
+            f"the {config.TAG_VOCABULARY_YEAR} catalog is missing: its tag names are needed; "
+            f"run collect-catalog --year {config.TAG_VOCABULARY_YEAR} or scripts/pull-data.sh"
+        )
+    keys = [key.strip() for key in args.keys.split(",") if key.strip()] if args.keys else None
+    result = generate_sessions(
+        store, normalized, sonnet(), vocabulary,
+        keys=keys, limit=args.limit, concurrency=args.concurrency,
+    )
+    report(result)
+
+
 def build_whats_new(store: LocalStore, args: argparse.Namespace) -> None:
     key = whatsnew_key(args.year)
     if not store.exists(key):
@@ -177,6 +203,7 @@ COMMANDS = {
     "build-whatsnew": build_whats_new,
     "generate-abstracts": generate_abstract_summaries,
     "generate-whatsnew": generate_whats_new,
+    "generate-sessions": generate_session_writeups,
     "collect-thumbnails": collect_thumbs,
 }
 
@@ -190,9 +217,12 @@ def main(argv: list[str] | None = None) -> int:
         command.add_argument("--year", type=int, required=True)
         if name.startswith("generate-") or name == "collect-thumbnails":
             command.add_argument("--limit", type=int, default=None)
-        if name.startswith("generate-"):
+        if name in ("generate-abstracts", "generate-whatsnew"):
             command.add_argument("--batch-size", type=int, default=None)
+        if name.startswith("generate-"):
             command.add_argument("--concurrency", type=int, default=4)
+        if name == "generate-sessions":
+            command.add_argument("--keys", default=None, help="comma-separated session keys (default: every session with a caption)")
         if name == "import-captions":
             command.add_argument("source", help="a folder, .zip or .tar.gz of caption files")
         command.set_defaults(handler=handler)

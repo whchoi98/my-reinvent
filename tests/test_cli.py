@@ -245,3 +245,42 @@ def test_generate_abstracts_fails_when_nothing_was_written(tmp_path, monkeypatch
     err = capsys.readouterr().err
     assert err.startswith("error: nothing was written")
     assert len(err.strip().splitlines()) == 1
+
+
+def test_generate_sessions_writes_work_records(tmp_path, monkeypatch, capsys):
+    from session_samples import CAPTION, ScriptedModel
+
+    from reinvent import cli
+
+    store = LocalStore(tmp_path)
+    store.write_json("raw/youtube/2025/videos.json", VIDEOS)
+    store.write_json("raw/catalog/2026/sessions-2026-11-18.json", {"total": 1, "items": [CATALOG_ITEM]})
+    store.write_json("raw/youtube/2025/captions/_index.json", {"vidCMP30700": {"lang": "en", "asr": False, "events": 2}})
+    store.write_bytes("raw/youtube/2025/captions/vidCMP30700.json3", CAPTION)
+    monkeypatch.setattr(cli, "sonnet", lambda: ScriptedModel())
+    assert cli.main(["--data-dir", str(tmp_path), "generate-sessions", "--year", "2025", "--keys", "2025-CMP307"]) == 0
+    assert "written: 1" in capsys.readouterr().out
+    assert store.read_json("work/detail/2025/2025-CMP307.json")["oneLine"]["ko"].startswith("Graviton")
+    assert store.read_json("work/facts/2025/2025-CMP307.json")["facts"]["tags"]["topics"] == []
+
+
+def test_generate_sessions_needs_the_catalog_for_its_tag_names(tmp_path, monkeypatch, capsys):
+    from reinvent import cli
+
+    LocalStore(tmp_path).write_json("raw/youtube/2025/videos.json", VIDEOS)
+    monkeypatch.setattr(cli, "sonnet", lambda: (_ for _ in ()).throw(AssertionError("no model call")))
+    assert cli.main(["--data-dir", str(tmp_path), "generate-sessions", "--year", "2025"]) == 1
+    assert "catalog" in capsys.readouterr().err
+
+
+def test_generate_sessions_refuses_an_unknown_key(tmp_path, monkeypatch, capsys):
+    from session_samples import ScriptedModel
+
+    from reinvent import cli
+
+    store = LocalStore(tmp_path)
+    store.write_json("raw/youtube/2025/videos.json", VIDEOS)
+    store.write_json("raw/catalog/2026/sessions-2026-11-18.json", {"total": 1, "items": [CATALOG_ITEM]})
+    monkeypatch.setattr(cli, "sonnet", lambda: ScriptedModel())
+    assert cli.main(["--data-dir", str(tmp_path), "generate-sessions", "--year", "2025", "--keys", "2025-NOPE"]) == 1
+    assert "2025-NOPE" in capsys.readouterr().err

@@ -1,0 +1,146 @@
+from __future__ import annotations
+
+import json
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
+from typing import TypeVar
+
+from reinvent.errors import GenerateError, ReinventError
+from reinvent.generate.batch import ATTEMPTS, GenerateResult
+from reinvent.generate.bedrock import JsonModel, Usage
+from reinvent.generate.facts import FACTS_VERSION, Vocabulary, extract_facts
+from reinvent.generate.store import detail_key, facts_key, written_from
+from reinvent.generate.writeup import (
+    WRITE_VERSION, find_unsupported, fix_style, korean_problems, remove_unsupported, write_up,
+)
+from reinvent.normalize.model import Normalized, Session
+from reinvent.store import LocalStore
+from reinvent.transcript import caption_key, paragraphs, render, source_hash
+
+T = TypeVar("T")
+
+
+def _attempt(call: Callable[[], tuple[T, Usage]], usage: Usage) -> T:
+    """Run one model step, and once more when it fails. The tokens of failed tries are counted too."""
+    failure = "no attempt was made"
+    for _ in range(ATTEMPTS):
+        try:
+            value, spent = call()
+        except GenerateError as error:
+            if error.usage is not None:
+                usage.add(error.usage)
+            failure = str(error)
+            continue
+        usage.add(spent)
+        return value
+    raise GenerateError(failure)
+
+
+def _read(store: LocalStore, key: str) -> dict | None:
+    return store.read_json(key) if store.exists(key) else None
+
+
+def write_session(
+    store: LocalStore, session: Session, caption: bytes, source: str,
+    model: JsonModel, vocabulary: Vocabulary, at: str, usage: Usage,
+) -> None:
+    """Facts, texts, verification and style check for one session. Writes its two work records.
+
+    `usage` collects the tokens of every call, also when the session fails half way.
+    """
+    try:
+        rows = paragraphs(json.loads(caption))
+    except ValueError:
+        raise GenerateError("the caption is not JSON") from None
+    if not rows:
+        raise GenerateError("the caption has no text")
+    transcript = render(rows)
+    year, key = session.year, session.key
+    duration = session.video.duration_sec if session.video else 0
+
+    record = _read(store, facts_key(year, key))
+    if written_from(record, source, FACTS_VERSION):
+        facts = record["facts"]
+    else:
+        facts = _attempt(lambda: extract_facts(model, session, transcript, vocabulary), usage)
+        store.write_json(facts_key(year, key), {
+            "key": key, "inputHash": source, "promptVersion": FACTS_VERSION,
+            "model": model.model, "at": at, "facts": facts,
+        })
+
+    texts = _attempt(lambda: write_up(model, session, transcript, facts), usage)
+    reported = _attempt(lambda: find_unsupported(model, session, transcript, texts), usage)
+    texts, removed = remove_unsupported(texts, reported)
+    style_fixed = bool(korean_problems(texts))
+    if style_fixed:
+        checked = texts
+        texts = _attempt(lambda: fix_style(model, checked, duration), usage)
+    store.write_json(detail_key(year, key), {
+        "key": key, "inputHash": source, "promptVersion": WRITE_VERSION, "factsVersion": FACTS_VERSION,
+        "model": model.model, "at": at, **texts, "removed": removed, "styleFixed": style_fixed,
+    })
+
+
+def generate_sessions(
+    store: LocalStore,
+    normalized: Normalized,
+    model: JsonModel,
+    vocabulary: Vocabulary,
+    *,
+    keys: list[str] | None = None,
+    limit: int | None = None,
+    concurrency: int = 4,
+    now: datetime | None = None,
+    log: Callable[[str], None] = print,
+) -> GenerateResult:
+    """Write the summary and the write-up of every session that has a caption and no current record."""
+    year = normalized.year
+    by_key = {session.key: session for session in normalized.sessions}
+    if keys is not None:
+        unknown = [key for key in keys if key not in by_key]
+        if unknown:
+            raise ReinventError(f"unknown session keys for {year}: {', '.join(unknown[:5])}")
+    chosen = [by_key[key] for key in keys] if keys is not None else normalized.sessions
+    index_key = f"raw/youtube/{year}/captions/_index.json"
+    captioned = set(store.read_json(index_key)) if store.exists(index_key) else set()
+
+    result = GenerateResult()
+    todo: list[tuple[Session, str]] = []
+    for session in chosen:
+        if session.video is None or session.video.id not in captioned:
+            if keys is not None:  # asked for by name, so say why nothing happens
+                result.failed.append(session.key)
+                log(f"{session.key}: failed: no caption")
+            continue
+        source = source_hash(session, store.read_bytes(caption_key(year, session.video.id)))
+        detail = _read(store, detail_key(year, session.key))
+        facts = _read(store, facts_key(year, session.key))
+        if written_from(detail, source, WRITE_VERSION) and written_from(facts, source, FACTS_VERSION):
+            result.skipped += 1
+            continue
+        todo.append((session, source))
+    if limit is not None:
+        todo = todo[:limit]
+    at = (now or datetime.now(timezone.utc)).isoformat(timespec="seconds")
+
+    def work(item: tuple[Session, str]) -> tuple[str, str | None, Usage]:
+        session, source = item
+        usage = Usage()
+        try:
+            caption = store.read_bytes(caption_key(year, session.video.id))
+            write_session(store, session, caption, source, model, vocabulary, at, usage)
+        except GenerateError as error:
+            return session.key, str(error), usage
+        return session.key, None, usage
+
+    with ThreadPoolExecutor(max_workers=max(1, concurrency)) as pool:
+        for done, (key, failure, usage) in enumerate(pool.map(work, todo), start=1):
+            result.usage.add(usage)
+            if failure is None:
+                result.written += 1
+                log(f"{done}/{len(todo)} {key}: written ({usage.input_tokens} in, {usage.output_tokens} out)")
+            else:
+                result.failed.append(key)
+                log(f"{done}/{len(todo)} {key}: failed: {failure}")
+    return result
