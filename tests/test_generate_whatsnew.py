@@ -108,7 +108,7 @@ def test_invalid_answer_is_not_written(tmp_path):
 def test_validate():
     assert validate(good("x")) == []
     assert validate({**good("x"), "title": "Amazon EMR Serverless agent"}) == ["title has no Korean"]
-    assert validate({**good("x"), "title": "가" * 91}) == ["title length 91"]
+    assert validate({**good("x"), "title": "가" * 141}) == ["title length 141"]
     assert validate({**good("x"), "summary": "짧습니다."}) == ["summary is too short"]
     assert validate({**good("x"), "category": "nonsense"}) == ["unknown category nonsense"]
     assert validate({**good("x"), "summary": good("x")["summary"] + " A → B"}) == ["summary uses →"]

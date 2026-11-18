@@ -15,6 +15,7 @@ from reinvent.text import clean_text
 
 PROMPT_VERSION = "whatsnew-ko-1"
 BODY_LIMIT = 1500
+MAX_TITLE = 140  # some originals list several version numbers and run past 120 characters
 TOKENS_PER_ITEM = 500  # an answer for one announcement is about 200 tokens
 THINKING_ROOM = 4000  # thinking counts toward max_tokens
 
@@ -80,7 +81,7 @@ def validate(answer: dict) -> list[str]:
     title, summary, category = answer.get("title", ""), answer.get("summary", ""), answer.get("category", "")
     if not has_hangul(title):
         problems.append("title has no Korean")
-    if not 4 <= len(title) <= 90:
+    if not 4 <= len(title) <= MAX_TITLE:
         problems.append(f"title length {len(title)}")
     if not has_hangul(summary) or len(summary) < 30:
         problems.append("summary is too short")
