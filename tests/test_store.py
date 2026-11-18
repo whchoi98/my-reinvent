@@ -36,3 +36,11 @@ def test_exists_and_overwrite_leave_no_temporary_files(tmp_path):
 def test_rejects_keys_that_escape_the_root(tmp_path, key):
     with pytest.raises(ValueError):
         LocalStore(tmp_path).path(key)
+
+
+def test_delete_removes_a_file_and_ignores_a_missing_one(tmp_path):
+    store = LocalStore(tmp_path)
+    store.write_json("a/b.json", [1])
+    store.delete("a/b.json")
+    assert not store.exists("a/b.json")
+    store.delete("a/b.json")

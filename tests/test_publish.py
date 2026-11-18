@@ -1,5 +1,8 @@
 from datetime import datetime, timezone
 
+import pytest
+
+from reinvent.errors import ReinventError
 from reinvent.normalize.model import Normalized, Session, SessionTime, Speaker, Video
 from reinvent.normalize.publish import build_facets, index_entry, pick, publish_sessions, session_detail
 from reinvent.store import LocalStore
@@ -167,3 +170,20 @@ def test_publish_writes_both_indexes_and_one_file_per_session(tmp_path):
         "public/data/2025/sessions/2025-CMP307.json",
         "public/data/2025/sessions/2025-yt-vidNOCAP000.json",
     ]
+
+
+def test_publish_removes_detail_files_of_sessions_that_are_gone(tmp_path):
+    store = LocalStore(tmp_path)
+    store.write_json("public/data/2025/sessions/2025-OLD999.json", {"key": "2025-OLD999"})
+    store.write_json("public/data/2026/sessions/2026-KEEP01.json", {"key": "2026-KEEP01"})
+    publish_sessions(store, Normalized(2025, [video_session()], {}), now=NOW)
+    assert store.list("public/data/2025/sessions") == ["public/data/2025/sessions/2025-CMP307.json"]
+    assert store.exists("public/data/2026/sessions/2026-KEEP01.json")
+
+
+def test_publish_refuses_an_empty_session_list(tmp_path):
+    store = LocalStore(tmp_path)
+    store.write_json("public/data/2025/sessions/2025-OLD999.json", {"key": "2025-OLD999"})
+    with pytest.raises(ReinventError, match="no sessions to publish for 2025"):
+        publish_sessions(store, Normalized(2025, [], {}), now=NOW)
+    assert store.exists("public/data/2025/sessions/2025-OLD999.json")

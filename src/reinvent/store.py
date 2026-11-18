@@ -48,6 +48,10 @@ class LocalStore:
         text = json.dumps(obj, ensure_ascii=False, separators=(",", ":"))
         self.write_bytes(key, text.encode("utf-8"))
 
+    def delete(self, key: str) -> None:
+        """Remove a file. A key that does not exist is not an error."""
+        self.path(key).unlink(missing_ok=True)
+
     def list(self, prefix: str) -> list[str]:
         base = self.path(prefix)
         if not base.is_dir():

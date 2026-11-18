@@ -3,6 +3,7 @@ from __future__ import annotations
 from dataclasses import asdict
 from datetime import datetime, timezone
 
+from reinvent.errors import ReinventError
 from reinvent.normalize.labels import LEVEL_LABELS, day_label, label
 from reinvent.normalize.model import Normalized, Session, SessionTime
 from reinvent.store import LocalStore
@@ -119,8 +120,14 @@ def session_detail(session: Session, has_transcript: bool) -> dict:
 
 
 def publish_sessions(store: LocalStore, normalized: Normalized, *, now: datetime | None = None) -> None:
-    """Write the two index files and one detail file per session under public/data/<year>/."""
+    """Write the two index files and one detail file per session under public/data/<year>/.
+
+    Detail files of sessions that are no longer in the list are removed, so the folder can be
+    synced to the bucket as it is. An empty list is refused: it would wipe the published year.
+    """
     year = normalized.year
+    if not normalized.sessions:
+        raise ReinventError(f"no sessions to publish for {year}")
     generated_at = (now or datetime.now(timezone.utc)).isoformat(timespec="seconds")
     caption_index = f"raw/youtube/{year}/captions/_index.json"
     captioned = set(store.read_json(caption_index)) if store.exists(caption_index) else set()
@@ -133,6 +140,14 @@ def publish_sessions(store: LocalStore, normalized: Normalized, *, now: datetime
             "facets": build_facets(normalized, lang),
             "sessions": [index_entry(session, lang) for session in normalized.sessions],
         })
+
+    prefix = f"public/data/{year}/sessions"
+    current: set[str] = set()
     for session in normalized.sessions:
         has_transcript = session.video is not None and session.video.id in captioned
-        store.write_json(f"public/data/{year}/sessions/{session.key}.json", session_detail(session, has_transcript))
+        key = f"{prefix}/{session.key}.json"
+        store.write_json(key, session_detail(session, has_transcript))
+        current.add(key)
+    for key in store.list(prefix):
+        if key not in current:
+            store.delete(key)
