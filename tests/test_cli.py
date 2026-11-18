@@ -1,0 +1,116 @@
+import json
+import zipfile
+from datetime import datetime, timezone
+
+from reinvent.cli import main
+from reinvent.store import LocalStore
+
+CATALOG_ITEM = {
+    "code": "ANT319-R",
+    "title": "Tips for querying Apache Iceberg",
+    "abstract": "Learn practical strategies.",
+    "type": "Chalk talk",
+    "times": [{"date": "2026-11-30", "startTime": "16:00", "endTime": "17:00", "room": "MGM Grand | Level 3"}],
+    "attributevalues": [{"attribute_id": "Topic", "value": "Analytics"}],
+    "participants": [],
+}
+
+VIDEOS = {"year": 2025, "videos": [{
+    "id": "vidCMP30700",
+    "url": "https://www.youtube.com/watch?v=vidCMP30700",
+    "title": "AWS re:Invent 2025 - Graviton (CMP307)",
+    "description": "The abstract.\n\nLearn more:\n",
+    "publishedAt": "2025-12-07T11:28:32Z",
+    "durationSec": 2649,
+    "hasCaption": True,
+    "viewCount": 10,
+    "playlists": ["AWS re:Invent 2025 - Compute"],
+}]}
+
+WHATSNEW = {"year": 2025, "from": "2025-11-01", "to": "2025-12-05", "fetchedAt": "x", "items": [{
+    "id": "whats-new-v2#launch-a", "date": "2025-11-20", "postedAt": "2025-11-20T17:00:00Z",
+    "title": "Headline", "url": "https://aws.amazon.com/x", "bodyHtml": "<p>Body.</p>",
+    "products": ["amazon-eks"], "categories": ["containers"],
+}]}
+
+
+def run(tmp_path, *args):
+    return main(["--data-dir", str(tmp_path), *args])
+
+
+def test_build_uses_the_latest_catalog_snapshot(tmp_path, capsys):
+    store = LocalStore(tmp_path)
+    store.write_json("raw/catalog/2026/sessions-2026-11-17.json", {"total": 0, "items": []})
+    store.write_json("raw/catalog/2026/sessions-2026-11-18.json", {"total": 1, "items": [CATALOG_ITEM]})
+    assert run(tmp_path, "build", "--year", "2026") == 0
+    assert "sessions: 1" in capsys.readouterr().out
+    index = store.read_json("public/data/2026/index.ko.json")
+    assert [s["key"] for s in index["sessions"]] == ["2026-ANT319"]
+    assert store.exists("public/data/2026/sessions/2026-ANT319.json")
+
+
+def test_build_falls_back_to_videos(tmp_path):
+    store = LocalStore(tmp_path)
+    store.write_json("raw/youtube/2025/videos.json", VIDEOS)
+    assert run(tmp_path, "build", "--year", "2025") == 0
+    assert store.read_json("public/data/2025/sessions/2025-CMP307.json")["video"]["id"] == "vidCMP30700"
+
+
+def test_build_without_raw_data_fails_with_a_message(tmp_path, capsys):
+    assert run(tmp_path, "build", "--year", "2025") == 1
+    assert "error: no raw data for 2025" in capsys.readouterr().err
+
+
+def test_import_captions_reports_counts(tmp_path, capsys):
+    store = LocalStore(tmp_path)
+    store.write_json("raw/youtube/2025/videos.json", VIDEOS)
+    bundle = tmp_path / "captions-2025.zip"
+    with zipfile.ZipFile(bundle, "w") as archive:
+        archive.writestr("vidCMP30700.en.json3", json.dumps({"events": [{"segs": [{"utf8": "hello"}]}]}))
+    assert run(tmp_path, "import-captions", "--year", "2025", str(bundle)) == 0
+    assert "imported: 1" in capsys.readouterr().out
+    assert store.exists("raw/youtube/2025/captions/vidCMP30700.json3")
+    assert run(tmp_path, "build", "--year", "2025") == 0
+    assert store.read_json("public/data/2025/sessions/2025-CMP307.json")["source"]["transcript"] is True
+
+
+def test_import_captions_needs_the_video_list(tmp_path, capsys):
+    assert run(tmp_path, "import-captions", "--year", "2025", str(tmp_path)) == 1
+    assert "collect-youtube" in capsys.readouterr().err
+
+
+def test_build_whatsnew(tmp_path, capsys):
+    store = LocalStore(tmp_path)
+    store.write_json("raw/whatsnew/2025.json", WHATSNEW)
+    assert run(tmp_path, "build-whatsnew", "--year", "2025") == 0
+    assert "what's new items: 1 in 1 categories" in capsys.readouterr().out
+    assert store.read_json("public/data/whatsnew/2025.json")["items"][0]["id"] == "launch-a"
+    assert run(tmp_path, "build-whatsnew", "--year", "2026") == 1
+
+
+def test_collect_catalog_skips_when_today_is_already_collected(tmp_path, capsys, monkeypatch):
+    today = datetime.now(timezone.utc).date().isoformat()
+    store = LocalStore(tmp_path)
+    store.write_json(f"raw/catalog/2026/sessions-{today}.json", {"total": 1, "items": [CATALOG_ITEM]})
+    # No access values are available: if the command tried to fetch, it would fail with a ConfigError.
+    monkeypatch.setenv("REINVENT_CONFIG_DIR", str(tmp_path / "no-config"))
+    monkeypatch.delenv("CATALOG_API_PROFILE_ID", raising=False)
+    monkeypatch.delenv("CATALOG_WIDGET_ID", raising=False)
+    assert run(tmp_path, "collect-catalog", "--year", "2026") == 0
+    assert "already collected today" in capsys.readouterr().out
+
+
+def test_import_captions_reports_a_missing_bundle(tmp_path, capsys):
+    store = LocalStore(tmp_path)
+    store.write_json("raw/youtube/2025/videos.json", VIDEOS)
+    assert run(tmp_path, "import-captions", "--year", "2025", str(tmp_path / "missing.zip")) == 1
+    assert "does not exist" in capsys.readouterr().err
+
+
+def test_import_captions_reports_an_unusable_bundle(tmp_path, capsys):
+    store = LocalStore(tmp_path)
+    store.write_json("raw/youtube/2025/videos.json", VIDEOS)
+    plain = tmp_path / "captions.txt"
+    plain.write_text("not an archive")
+    assert run(tmp_path, "import-captions", "--year", "2025", str(plain)) == 1
+    assert "not a folder" in capsys.readouterr().err
