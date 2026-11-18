@@ -202,6 +202,10 @@ def writeup_problems(answer: dict, facts: dict, duration_sec: int) -> list[str]:
         problems.append("detail.ko is too short")
     if len((detail.get("en") or "").split()) < 80:
         problems.append("detail.en is too short")
+    # The model sometimes ends an answer early. The closing section the prompt asks for shows a text is whole.
+    for lang, heading in (("ko", "## 정리"), ("en", "## Takeaways")):
+        if heading not in (detail.get(lang) or ""):
+            problems.append(f"detail.{lang} has no closing section")
     given = sorted(chapter.get("startSec") for chapter in chapters if isinstance(chapter.get("startSec"), int))
     titled = all((chapter.get("ko") or "").strip() and (chapter.get("en") or "").strip() for chapter in chapters)
     if given != [chapter["startSec"] for chapter in facts["chapters"]] or not titled:

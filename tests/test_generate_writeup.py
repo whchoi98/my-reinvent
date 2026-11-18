@@ -472,3 +472,10 @@ def test_a_rejected_write_up_carries_the_answer_for_diagnosis():
 
 def test_the_write_task_forbids_e_mail_addresses():
     assert "전자우편 주소도 쓰지 않는다" in write_task(2649)
+
+
+def test_a_write_up_without_its_closing_section_is_cut_off():
+    # The model sometimes ends an answer early; the closing section is the proof that a text is whole.
+    cut = answer(detail={"ko": KO_DETAIL.replace("## 정리", "## 끝"), "en": EN_DETAIL.replace("## Takeaways", "## End")})
+    problems = writeup_problems(cut, FACTS, 2649)
+    assert "detail.ko has no closing section" in problems and "detail.en has no closing section" in problems
