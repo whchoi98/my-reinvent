@@ -7,7 +7,7 @@ from reinvent.errors import GenerateError
 from reinvent.generate.bedrock import Usage
 from reinvent.generate.session_prompt import SYSTEM
 from reinvent.generate.writeup import (
-    assemble, find_unsupported, fix_style, korean_problems, length_targets, link_problems,
+    assemble, find_unsupported, fix_style, korean_problems, length_targets, link_problems, marked_lines,
     remove_unsupported, write_up, writeup_problems,
 )
 from reinvent.normalize.model import Session, Video
@@ -269,12 +269,39 @@ def test_a_short_sentence_is_unresolved():
     assert [item["reason"] for item in unresolved] == ["too short to match safely"]
 
 
-def test_a_table_row_is_skipped_and_the_table_stays():
+TABLE = "| 항목 | 값 |\n| --- | --- |\n| 비용 | 40% 절감 |\n| 속도 | 2배 |"
+
+
+def test_a_flagged_table_body_row_is_removed_and_the_table_keeps_its_header():
     texts = assemble(answer())
-    table = "| 항목 | 값 |\n| --- | --- |\n| 비용 | 40% 절감 |"
-    texts["detail"]["ko"] += "\n\n" + table
+    texts["detail"]["ko"] += "\n\n" + TABLE
     cleaned, removed, unresolved = remove_unsupported(texts, [row("| 비용 | 40% 절감 |")])
-    assert cleaned == texts and removed == [] and unresolved == []
+    assert cleaned["detail"]["ko"].endswith("| 항목 | 값 |\n| --- | --- |\n| 속도 | 2배 |")
+    assert [item["sentence"] for item in removed] == ["| 비용 | 40% 절감 |"] and unresolved == []
+
+
+def test_a_flagged_table_header_row_is_unresolved():
+    texts = assemble(answer())
+    texts["detail"]["ko"] += "\n\n" + TABLE
+    cleaned, removed, unresolved = remove_unsupported(texts, [row("| 항목 | 값 |")])
+    assert cleaned == texts and removed == []
+    assert [item["reason"] for item in unresolved] == ["a table row cannot be cut"]
+
+
+def test_a_sentence_with_a_bar_that_is_not_a_whole_row_is_unresolved():
+    texts = assemble(answer())
+    texts["detail"]["ko"] += "\n\n" + TABLE
+    cleaned, removed, unresolved = remove_unsupported(texts, [row("비용 | 40% 절감"), row("| 없는 | 행 |")])
+    assert cleaned == texts and removed == []
+    assert [item["reason"] for item in unresolved] == ["a table row cannot be cut"] * 2
+
+
+def test_a_sentence_over_two_lines_is_unresolved():
+    texts = assemble(answer())
+    cleaned, removed, unresolved = remove_unsupported(
+        texts, [row("Arm 기반 프로세서를 고른 까닭을 설명합니다.\n가격 대비 성능이 40% 좋아졌다고 합니다.")])
+    assert cleaned == texts and removed == []
+    assert [item["reason"] for item in unresolved] == ["several lines cannot be cut"]
 
 
 def test_a_point_is_dropped_when_three_exist_and_kept_when_two_exist():
@@ -303,51 +330,116 @@ def test_korean_problems_look_at_every_korean_text():
     assert korean_problems(texts) == ["uses →", "uses ·"]
 
 
-def fixed_reply(texts, **changes):
-    reply = {
-        "oneLine": texts["oneLine"]["ko"], "summaryText": texts["summary"]["ko"]["text"],
-        "points": list(texts["summary"]["ko"]["points"]),
-        "chapterTitles": [chapter["title"]["ko"] for chapter in texts["chapters"]],
-        "detail": texts["detail"]["ko"],
-    }
-    reply.update(changes)
-    return reply
-
-
-def test_fix_style_replaces_the_korean_texts_only():
+def marked_texts():
+    """Texts with a mark in the chapter title, a point and two detail lines (one of them inside code)."""
     texts = assemble(answer())
     texts["chapters"][0]["title"]["ko"] = "소개 → 배경"
-    model = FakeModel(fixed_reply(texts, chapterTitles=["소개와 배경", "성능"]))
-    fixed, usage = fix_style(model, texts, 2649)
-    assert fixed["chapters"][0]["title"] == {"ko": "소개와 배경", "en": "Intro"}
-    assert fixed["detail"]["en"] == texts["detail"]["en"] and usage.input_tokens == 2000
-    assert "<transcript>" not in model.calls[0]["prompt"]
+    texts["summary"]["ko"]["points"][1] = "측정 · 확대"
+    ko = texts["detail"]["ko"].replace("벤치마크 결과를 보여 줍니다.", "벤치마크 → 결과를 보여 줍니다.")
+    texts["detail"]["ko"] = ko + "\n\n코드 `a → b` 는 그대로입니다.\n\n```\nx → y\n```"
+    return texts
 
 
-@pytest.mark.parametrize("changes, message", [
-    ({"points": ["하나"]}, "changed the number"),
-    ({"chapterTitles": ["소개 → 배경", "성능"]}, "uses →"),
-    ({"detail": "짧게 줄였습니다."}, "shortened"),
-    ({"detail": KO_DETAIL + "\n\n[문서](https://example.com)"}, "link to"),
-])
-def test_fix_style_rejects_a_fix_that_breaks_the_text(changes, message):
+def test_marked_lines_name_the_place_of_every_unit_with_a_mark_outside_code():
+    texts = marked_texts()
+    lines = texts["detail"]["ko"].split("\n")
+    place = next(i for i, line in enumerate(lines) if line.startswith("- 벤치마크 →"))
+    assert marked_lines(texts) == [
+        (("point", 1), "측정 · 확대"), (("chapter", 0), "소개 → 배경"), (("detail", place), lines[place])]
+    assert korean_problems(texts) == ["uses →", "uses ·"]
+
+
+def test_a_mark_inside_code_needs_no_fix():
     texts = assemble(answer())
+    texts["detail"]["ko"] += "\n\n`a → b` 와\n\n```\nx → y\n```"
+    assert marked_lines(texts) == [] and korean_problems(texts) == []
+
+
+def reply_for(texts, **changes):
+    lines = [text for _, text in marked_lines(texts)]
+    lines = changes.get("lines", [line.replace("→", "에서").replace("·", "과") for line in lines])
+    return {"lines": lines}
+
+
+def test_fix_style_rewrites_only_the_marked_lines_and_nothing_else():
+    texts = marked_texts()
+    model = FakeModel(reply_for(texts))
+    fixed, usage = fix_style(model, texts, 2649)
+    sent = json.loads(model.calls[0]["prompt"].split("고칠 줄(JSON):\n")[1])
+    assert sent == [text for _, text in marked_lines(texts)] and model.calls[0]["system"] == SYSTEM
+    assert fixed["chapters"][0]["title"] == {"ko": "소개 에서 배경", "en": "Intro"}
+    assert fixed["summary"]["ko"]["points"][1] == "측정 과 확대"
+    assert fixed["detail"]["ko"] == texts["detail"]["ko"].replace("벤치마크 →", "벤치마크 에서")
+    assert fixed["detail"]["en"] == texts["detail"]["en"] and fixed["oneLine"] == texts["oneLine"]
+    assert "x → y" in fixed["detail"]["ko"] and "`a → b`" in fixed["detail"]["ko"]
+    assert korean_problems(fixed) == [] and usage.input_tokens == 2000
+    assert model.calls[0]["schema"]["required"] == ["lines"]
+
+
+def test_fix_style_fixes_the_one_line_intro_when_it_is_marked():
+    texts = assemble(answer())
+    texts["oneLine"]["ko"] = "Graviton으로 옮길 때 먼저 확인할 것 → 순서"
+    fixed, _ = fix_style(FakeModel({"lines": ["Graviton으로 옮길 때 먼저 확인할 것과 순서"]}), texts, 2649)
+    assert fixed["oneLine"]["ko"] == "Graviton으로 옮길 때 먼저 확인할 것과 순서"
+
+
+def detail_place(texts):
+    return next(place[1] for place, _ in marked_lines(texts) if place[0] == "detail")
+
+
+@pytest.mark.parametrize("change, message", [
+    (lambda lines: lines[:-1], "changed the number of lines"),
+    (lambda lines: lines + ["하나 더"], "changed the number of lines"),
+    (lambda lines: [lines[0] + "\n둘째 줄", *lines[1:]], "changed the number of lines"),
+    (lambda lines: ["", *lines[1:]], "empty"),
+    (lambda lines: [lines[0], lines[1], lines[2].replace("에서", "→")], "uses →"),
+    (lambda lines: [lines[0], "소개와 [문서](https://example.com) 배경", lines[2]], "has a link or an address"),
+    (lambda lines: [lines[0], "소개와 배경", "- 벤치마크 [결과](http://b.c) 입니다"], "link to"),
+    (lambda lines: [lines[0], lines[1], lines[2].replace("- ", "", 1)], "changed the structure of a line"),
+    (lambda lines: [lines[0], lines[1], lines[2] + " | 열"], "changed the structure of a line"),
+    (lambda lines: [lines[0], "소", lines[2]], "changed the length of a line"),
+    (lambda lines: [lines[0], lines[1], lines[2] * 3], "changed the length of a line"),
+])
+def test_fix_style_rejects_a_fix_that_breaks_a_line(change, message):
+    texts = marked_texts()
+    good = reply_for(texts)["lines"]
     with pytest.raises(GenerateError, match=message) as raised:
-        fix_style(FakeModel(fixed_reply(texts, **changes)), texts, 2649)
+        fix_style(FakeModel({"lines": change(good)}), texts, 2649)
     assert raised.value.usage.output_tokens == 900
 
 
-@pytest.mark.parametrize("make, message", [
-    (lambda ko: ko.replace("## 성능", "성능"), "changed the headings"),
-    (lambda ko: ko.replace("(#t=600)", "(#t=601)"), "changed the time links"),
-])
-def test_fix_style_keeps_headings_and_time_links(make, message):
+def test_fix_style_keeps_the_time_links_of_a_line():
     texts = assemble(answer())
-    with pytest.raises(GenerateError, match=message):
-        fix_style(FakeModel(fixed_reply(texts, detail=make(texts["detail"]["ko"]))), texts, 2649)
+    texts["detail"]["ko"] += "\n\n[10:00](#t=600) 성능 → 요약 [11:00](#t=660)"
+    with pytest.raises(GenerateError, match="changed the structure of a line"):
+        fix_style(FakeModel({"lines": ["[10:00](#t=601) 성능과 요약 [11:00](#t=660)"]}), texts, 2649)
+    fixed, _ = fix_style(FakeModel({"lines": ["[10:00](#t=600) 성능과 요약 [11:00](#t=660)"]}), texts, 2649)
+    assert fixed["detail"]["ko"].endswith("[10:00](#t=600) 성능과 요약 [11:00](#t=660)")
+
+
+def test_fix_style_keeps_the_indent_of_a_list_line():
+    texts = assemble(answer())
+    texts["detail"]["ko"] += "\n\n- 위\n  - 성능 → 요약 정리입니다"
+    fixed, _ = fix_style(FakeModel({"lines": ["  - 성능과 요약 정리입니다"]}), texts, 2649)
+    assert fixed["detail"]["ko"].endswith("- 위\n  - 성능과 요약 정리입니다")
+    fixed, _ = fix_style(FakeModel({"lines": ["- 성능과 요약 정리입니다"]}), texts, 2649)
+    assert fixed["detail"]["ko"].endswith("- 위\n  - 성능과 요약 정리입니다")
 
 
 def test_fix_style_keeps_a_usable_one_line_intro():
     texts = assemble(answer())
+    texts["oneLine"]["ko"] = "Graviton으로 옮길 때 먼저 확인할 것 → 순서"
     with pytest.raises(GenerateError, match="oneLine.ko is unusable"):
-        fix_style(FakeModel(fixed_reply(texts, oneLine="Now only English.")), texts, 2649)
+        fix_style(FakeModel({"lines": ["Graviton으로 옮길 때 먼저 확인할 것."]}), texts, 2649)
+
+
+@pytest.mark.parametrize("field, make", [
+    ("oneLine", lambda a: a["oneLine"].update(ko="Graviton으로 옮길 때 [문서](#t=5) 확인할 것")),
+    ("summary", lambda a: a["summary"]["en"].update(text=a["summary"]["en"]["text"] + " See https://example.com now.")),
+    ("points", lambda a: a["summary"]["ko"]["points"].__setitem__(0, "문의 ana@example.com")),
+    ("chapters", lambda a: a["chapters"][0].update(en="Intro ![x](/a.png)")),
+])
+def test_short_fields_carry_no_links_or_addresses(field, make):
+    bad = answer()
+    make(bad)
+    assert any(f"{field}." in problem and "has a link or an address" in problem for problem in writeup_problems(bad, FACTS, 2649))

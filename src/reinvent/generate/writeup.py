@@ -10,10 +10,10 @@ from reinvent.generate.session_prompt import SYSTEM, source_block
 from reinvent.generate.style import has_hangul, style_problems
 from reinvent.normalize.model import Session
 
-WRITE_VERSION = "detail-3"
+WRITE_VERSION = "detail-4"
 WRITE_MAX_TOKENS = 32000
 VERIFY_MAX_TOKENS = 8000
-FIX_MAX_TOKENS = 16000
+FIX_MAX_TOKENS = 4000
 LANGS = ("ko", "en")
 MAX_REMOVED_SHARE = 0.3  # a write-up that loses more than this to verification is not trusted
 
@@ -32,7 +32,7 @@ _TIME_TARGET = re.compile(r"^#t=(\d+)$")
 _TIME_LINK_LINE = re.compile(r"^\[[0-9:]+\]\(#t=\d+\)$")
 _WEB_ADDRESS = re.compile(r"https?://|www\.", re.IGNORECASE)
 _EMPTY_BULLET = re.compile(r"(?m)^[ \t]*(?:[-*+]|\d+[.)])[ \t]*$\n?")
-_HEADING_LINE = re.compile(r"(?m)^#")
+_SEPARATOR_ROW = re.compile(r"^\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)*\|?$")
 _TIME_TARGETS = re.compile(r"\(#t=(\d+)\)")
 _WRITING_FACTS = ("chapters", "claims", "services", "customers", "numbers", "demos", "speakers")
 
@@ -108,19 +108,18 @@ VERIFY_TASK = """\
 """
 
 FIX_SCHEMA = {
-    "type": "object", "additionalProperties": False,
-    "required": ["oneLine", "summaryText", "points", "chapterTitles", "detail"],
-    "properties": {"oneLine": _TEXT, "summaryText": _TEXT, "points": _TEXTS, "chapterTitles": _TEXTS, "detail": _TEXT},
+    "type": "object", "additionalProperties": False, "required": ["lines"],
+    "properties": {"lines": _TEXTS},
 }
 
 FIX_TASK = """\
-작업 4: 문체 고치기. 아래 한국어 글에서 엠대시(—), 화살표(→), 가운데점(·)을 쓴 곳만 말로 풀어 고친다.
+작업 4: 문체 고치기. 아래 줄마다 엠대시(—), 화살표(→), 가운데점(·)을 말로 풀어 고친다.
 
-- 그 기호가 없는 문장은 한 글자도 바꾸지 않는다. 내용을 더하거나 빼지 않는다.
-- 소제목, 시각 링크, 표, 목록의 구조는 그대로 둔다.
-- points와 chapterTitles는 받은 개수와 순서를 그대로 지킨다.
+- 줄 수와 순서를 그대로 지킨다. 한 줄은 한 줄로 답한다.
+- 기호가 든 곳 말고는 한 글자도 바꾸지 않는다. 내용을 더하거나 빼지 않는다.
+- 줄 맨 앞의 소제목 표시(#), 목록 표시(-, 1.), 표의 세로선(|), 시각 링크는 그대로 둔다.
 
-고칠 글(JSON):
+고칠 줄(JSON):
 """
 
 
@@ -168,6 +167,12 @@ def _one_line_unusable(korean_line: str) -> bool:
     return not has_hangul(korean_line) or not 10 <= len(korean_line) <= 80 or korean_line.endswith(".")
 
 
+def _short_has_link(text) -> bool:
+    """A short field (intro, summary, point, chapter title) must not hold a link, an image or an address."""
+    text = str(text or "")
+    return "](" in text or bool(_IMAGE_START.search(text) or _WEB_ADDRESS.search(text) or _ADDRESS.search(text))
+
+
 def writeup_problems(answer: dict, facts: dict, duration_sec: int) -> list[str]:
     """The reasons a written answer cannot be used."""
     problems: list[str] = []
@@ -177,9 +182,16 @@ def writeup_problems(answer: dict, facts: dict, duration_sec: int) -> list[str]:
         problems.append("oneLine.ko is unusable")
     if not (one_line.get("en") or "").strip():
         problems.append("oneLine.en is empty")
+    chapters = [chapter for chapter in answer.get("chapters") or [] if isinstance(chapter, dict)]
     for lang in LANGS:
         part = summary.get(lang) or {}
         text = (part.get("text") or "").strip()
+        shorts = {
+            "oneLine": [one_line.get(lang)], "summary": [part.get("text")],
+            "points": part.get("points") or [], "chapters": [chapter.get(lang) for chapter in chapters],
+        }
+        problems += [f"{name}.{lang} has a link or an address" for name, items in shorts.items()
+                     if any(_short_has_link(item) for item in items)]
         points = [point for point in part.get("points") or [] if str(point).strip()]
         if len(text) < 40 or (lang == "ko" and not has_hangul(text)):
             problems.append(f"summary.{lang}.text is too short")
@@ -190,7 +202,6 @@ def writeup_problems(answer: dict, facts: dict, duration_sec: int) -> list[str]:
         problems.append("detail.ko is too short")
     if len((detail.get("en") or "").split()) < 80:
         problems.append("detail.en is too short")
-    chapters = [chapter for chapter in answer.get("chapters") or [] if isinstance(chapter, dict)]
     given = sorted(chapter.get("startSec") for chapter in chapters if isinstance(chapter.get("startSec"), int))
     titled = all((chapter.get("ko") or "").strip() and (chapter.get("en") or "").strip() for chapter in chapters)
     if given != [chapter["startSec"] for chapter in facts["chapters"]] or not titled:
@@ -273,24 +284,50 @@ def _cut_span(text: str, start: int, end: int) -> str:
     return before + after
 
 
+def _body_row_lines(text: str, sentence: str) -> list[int]:
+    """Indexes of the lines that are a table body row equal to the sentence."""
+    lines = text.split("\n")
+    found = []
+    for index, line in enumerate(lines):
+        stripped = line.strip()
+        if stripped != sentence or not stripped.startswith("|") or _SEPARATOR_ROW.match(stripped):
+            continue
+        following = lines[index + 1].strip() if index + 1 < len(lines) else ""
+        if not _SEPARATOR_ROW.match(following):  # a row above the separator is the table header
+            found.append(index)
+    return found
+
+
 def remove_unsupported(texts: dict, unsupported: list[dict]) -> tuple[dict, list[dict], list[dict]]:
     """Take the reported sentences out of the summaries and the write-ups.
 
     Returns the cleaned texts, the rows applied and the rows that name a claim but could not be applied.
-    Headings, time links and table rows are skipped: they are structure, not claims.
+    Headings and time links are skipped: they are structure, not claims. A table body row is cut whole;
+    a header row, a part of a row and a sentence over several lines are reported as unresolved.
     """
     result = copy.deepcopy(texts)
     removed: list[dict] = []
     unresolved: list[dict] = []
     for row in unsupported:
         lang, field, sentence = row.get("lang"), row.get("field"), str(row.get("sentence") or "").strip()
-        if (lang not in LANGS or not sentence or "\n" in sentence or sentence.startswith("#")
-                or _TIME_LINK_LINE.match(sentence) or "|" in sentence):
+        if lang not in LANGS or not sentence or sentence.startswith("#") or _TIME_LINK_LINE.match(sentence):
             continue
 
         def fail(reason: str) -> None:
             unresolved.append({"lang": lang, "field": field, "sentence": sentence, "reason": reason})
 
+        if "\n" in sentence:
+            fail("several lines cannot be cut")
+            continue
+        if "|" in sentence:
+            rows = _body_row_lines(result["detail"][lang], sentence) if field == "detail" else []
+            if not rows:
+                fail("a table row cannot be cut")
+                continue
+            lines = result["detail"][lang].split("\n")
+            result["detail"][lang] = _tidy("\n".join(line for index, line in enumerate(lines) if index not in rows))
+            removed.append({"lang": lang, "field": field, "sentence": sentence, "reason": str(row.get("reason") or "")})
+            continue
         if field == "oneLine":
             fail("the one-line intro cannot be cut")
             continue
@@ -332,45 +369,87 @@ def remove_unsupported(texts: dict, unsupported: list[dict]) -> tuple[dict, list
     return result, removed, unresolved
 
 
+def _unmarked(text: str) -> str:
+    return _SPAN.sub("", text)
+
+
+def marked_lines(texts: dict) -> list[tuple[tuple, str]]:
+    """The Korean text units that carry a style mark outside code, each with its place."""
+    korean = texts["summary"]["ko"]
+    units: list[tuple[tuple, str]] = [(("oneLine",), texts["oneLine"]["ko"]), (("summaryText",), korean["text"])]
+    units += [(("point", i), point) for i, point in enumerate(korean["points"])]
+    units += [(("chapter", i), chapter["title"]["ko"]) for i, chapter in enumerate(texts["chapters"])]
+    marked = [(place, text) for place, text in units if style_problems(_unmarked(text))]
+    fenced = False
+    for i, line in enumerate(texts["detail"]["ko"].split("\n")):
+        if line.strip().startswith("```"):
+            fenced = not fenced
+        elif not fenced and style_problems(_unmarked(line)):
+            marked.append((("detail", i), line))
+    return marked
+
+
 def korean_problems(texts: dict) -> list[str]:
-    """Style problems anywhere in the Korean texts of a session."""
-    parts = [
-        texts["oneLine"]["ko"], texts["summary"]["ko"]["text"], *texts["summary"]["ko"]["points"],
-        *(chapter["title"]["ko"] for chapter in texts["chapters"]), texts["detail"]["ko"],
-    ]
-    return style_problems("\n".join(parts))
+    """Style problems in the Korean texts of a session, outside code. Empty when nothing needs fixing."""
+    return style_problems("\n".join(_unmarked(text) for _, text in marked_lines(texts)))
+
+
+_LEADING = re.compile(r"^\s*(#{1,6} |[-*+] |\d+[.)] |\|)?")
+
+
+def _line_problems(place: tuple, before: str, after: str) -> list[str]:
+    """What is wrong with one rewritten line."""
+    if not after.strip():
+        return ["a rewritten line is empty"]
+    problems = []
+    if style_problems(_unmarked(after)):
+        problems.append(f"a rewritten line still {style_problems(_unmarked(after))[0]}")
+    if place[0] != "detail" and _short_has_link(after):
+        problems.append("a rewritten line has a link or an address")
+    if not 0.5 * len(before) <= len(after) <= 2 * len(before):
+        problems.append("the fix changed the length of a line")
+    if place[0] == "detail":
+        marker = _LEADING.match(before).group(0)
+        indent = before[: len(before) - len(before.lstrip())]
+        if (not (indent + after.lstrip()).startswith(marker) or before.count("|") != after.count("|")
+                or _TIME_TARGETS.findall(before) != _TIME_TARGETS.findall(after)):
+            problems.append("the fix changed the structure of a line")
+    return problems
 
 
 def fix_style(model: JsonModel, texts: dict, duration_sec: int) -> tuple[dict, Usage]:
-    """Call 4, only when the style check complains: rewrite the marked places of the Korean texts once."""
-    korean = {
-        "oneLine": texts["oneLine"]["ko"],
-        "summaryText": texts["summary"]["ko"]["text"],
-        "points": texts["summary"]["ko"]["points"],
-        "chapterTitles": [chapter["title"]["ko"] for chapter in texts["chapters"]],
-        "detail": texts["detail"]["ko"],
-    }
-    answer, usage = model.complete(FIX_TASK + json.dumps(korean, ensure_ascii=False), FIX_SCHEMA, FIX_MAX_TOKENS, system=SYSTEM)
-    points = [str(point).strip() for point in answer.get("points") or []]
-    titles = [str(title).strip() for title in answer.get("chapterTitles") or []]
-    detail = str(answer.get("detail") or "").strip()
-    if len(points) != len(korean["points"]) or len(titles) != len(korean["chapterTitles"]) or not all(points + titles):
-        raise GenerateError("style fix: the fix changed the number of points or chapter titles", usage)
+    """Call 4, only when the style check complains: rewrite the marked lines of the Korean texts once.
+
+    Only the lines with a mark are sent and put back in place; everything else is left as it was.
+    """
+    marked = marked_lines(texts)
+    prompt = FIX_TASK + json.dumps([text for _, text in marked], ensure_ascii=False)
+    answer, usage = model.complete(prompt, FIX_SCHEMA, FIX_MAX_TOKENS, system=SYSTEM)
+    given = answer.get("lines")
+    lines = [str(line).strip() for line in given] if isinstance(given, list) else []
+    if len(lines) != len(marked) or any("\n" in line for line in lines):
+        raise GenerateError("style fix: the fix changed the number of lines", usage)
+    problems: list[str] = []
     fixed = copy.deepcopy(texts)
-    fixed["oneLine"]["ko"] = str(answer.get("oneLine") or "").strip() or korean["oneLine"]
-    fixed["summary"]["ko"] = {"text": str(answer.get("summaryText") or "").strip() or korean["summaryText"], "points": points}
-    for chapter, title in zip(fixed["chapters"], titles):
-        chapter["title"]["ko"] = title
-    fixed["detail"]["ko"] = detail
-    problems = korean_problems(fixed) + link_problems(detail, duration_sec)
-    if len(detail) < 0.8 * len(korean["detail"]):
-        problems.append("the fix shortened the write-up")
-    if len(_HEADING_LINE.findall(detail)) != len(_HEADING_LINE.findall(korean["detail"])):
-        problems.append("the fix changed the headings")
-    if sorted(_TIME_TARGETS.findall(detail)) != sorted(_TIME_TARGETS.findall(korean["detail"])):
-        problems.append("the fix changed the time links")
-    if _one_line_unusable(fixed["oneLine"]["ko"]):
-        problems.append("oneLine.ko is unusable")
+    detail = texts["detail"]["ko"].split("\n")
+    for (place, before), after in zip(marked, lines):
+        problems += _line_problems(place, before, after)
+        if place[0] == "detail":
+            indent = before[: len(before) - len(before.lstrip())]
+            detail[place[1]] = indent + after.lstrip()
+        elif place[0] == "oneLine":
+            fixed["oneLine"]["ko"] = after
+            if _one_line_unusable(after):
+                problems.append("oneLine.ko is unusable")
+        elif place[0] == "summaryText":
+            fixed["summary"]["ko"]["text"] = after
+        elif place[0] == "point":
+            fixed["summary"]["ko"]["points"][place[1]] = after
+        else:
+            fixed["chapters"][place[1]]["title"]["ko"] = after
+    fixed["detail"]["ko"] = "\n".join(detail)
+    if not problems:
+        problems = link_problems(fixed["detail"]["ko"], duration_sec) + korean_problems(fixed)
     if problems:
-        raise GenerateError("style fix: " + "; ".join(problems[:4]), usage)
+        raise GenerateError("style fix: " + "; ".join(dict.fromkeys(problems[:4])), usage)
     return fixed, usage

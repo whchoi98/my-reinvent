@@ -118,12 +118,9 @@ def test_a_session_written_at_the_first_try_logs_no_retry(tmp_path):
 def test_reported_sentences_are_removed_and_marks_are_fixed(tmp_path):
     store = make_store(tmp_path)
     marked = KO_DETAIL.replace("벤치마크 결과를 보여 줍니다.", "벤치마크 → 결과를 보여 줍니다.")
-    cleaned = marked.replace("근거 없는 문장입니다.", "").replace("까닭을 설명합니다. \n", "까닭을 설명합니다.\n")
     answer = write_answer(detail={"ko": marked, "en": write_answer()["detail"]["en"]})
     reported = {"unsupported": [{"lang": "ko", "field": "detail", "sentence": "근거 없는 문장입니다.", "reason": "not said", "verdict": "unsupported"}]}
-    fix = {"oneLine": answer["oneLine"]["ko"], "summaryText": answer["summary"]["ko"]["text"],
-           "points": answer["summary"]["ko"]["points"], "chapterTitles": ["소개", "성능"],
-           "detail": cleaned.replace("벤치마크 → 결과를", "벤치마크 결과를")}
+    fix = {"lines": ["벤치마크 결과를 보여 줍니다."]}
     model = ScriptedModel(write=[answer], verify=[reported], fix=[fix])
     result, _ = run(store, model, keys=["2025-CMP307"], concurrency=1)
     assert result.written == 1 and model.calls == ["facts", "write", "verify", "fix"]
