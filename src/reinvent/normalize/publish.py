@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 
 from reinvent.errors import ReinventError
 from reinvent.generate.store import fresh, load_abstracts, load_records, written_from
+from reinvent.generate.writeup import link_problems
 from reinvent.normalize.labels import LEVEL_LABELS, day_label, label
 from reinvent.normalize.model import Normalized, Session, SessionTime, Speaker
 from reinvent.store import LocalStore
@@ -167,7 +168,7 @@ def publish_sessions(
     *,
     vocabulary: dict[str, dict[str, str]] | None = None,
     now: datetime | None = None,
-) -> None:
+) -> dict[str, int]:
     """Write the two index files, two label files and one detail file per session under public/data/<year>/.
 
     A label file holds the facets of the index alone, so a session page can name its tags without
@@ -175,7 +176,10 @@ def publish_sessions(
     folder can be synced to the bucket as it is. An empty list is refused: it would wipe the published year.
 
     A write-up made from the session's caption (work/detail, work/facts) is merged when both records were
-    written from the current caption; `vocabulary` names the tags it adds.
+    written from the current caption and its links pass the check; `vocabulary` names the tags it adds.
+
+    Returns the number of sessions and, for the write-ups, how many were merged, how many are not current
+    (a record is missing or was written from another caption) and how many were rejected for their links.
     """
     year = normalized.year
     if not normalized.sessions:
@@ -189,6 +193,7 @@ def publish_sessions(
     facts_records = load_records(store, f"work/facts/{year}")
 
     written: dict[str, dict] = {}
+    not_current = rejected = 0
     sessions: list[Session] = []
     for session in normalized.sessions:
         detail, facts = details.get(session.key), facts_records.get(session.key)
@@ -196,8 +201,16 @@ def publish_sessions(
         if detail and facts and video is not None and video.id in captioned and store.exists(caption_key(year, video.id)):
             source = source_hash(session, store.read_bytes(caption_key(year, video.id)))
             if written_from(detail, source) and written_from(facts, source):
-                written[session.key] = detail
-                session = with_written_tags(session, facts["facts"])
+                duration = video.duration_sec
+                if any(link_problems((detail.get("detail") or {}).get(lang) or "", duration) for lang in LANGS):
+                    rejected += 1
+                else:
+                    written[session.key] = detail
+                    session = with_written_tags(session, facts["facts"])
+            else:
+                not_current += 1
+        elif detail:
+            not_current += 1
         sessions.append(session)
     names = vocabulary or {}
     labels = {
@@ -240,3 +253,4 @@ def publish_sessions(
     for key in store.list(prefix):
         if key not in current:
             store.delete(key)
+    return {"sessions": len(shown.sessions), "merged": len(written), "notCurrent": not_current, "rejected": rejected}

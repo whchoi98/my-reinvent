@@ -308,7 +308,8 @@ def test_publish_merges_the_write_up_of_a_session_with_a_caption(tmp_path):
     session = video_session()
     written_records(store, session)
     labels = {"topic": {"compute": "Compute"}, "type": {"breakout-session": "Breakout session"}}
-    publish_sessions(store, Normalized(2025, [session], labels), vocabulary=VOCABULARY, now=NOW)
+    counts = publish_sessions(store, Normalized(2025, [session], labels), vocabulary=VOCABULARY, now=NOW)
+    assert counts == {"sessions": 1, "merged": 1, "notCurrent": 0, "rejected": 0}
     for lang, line in (("ko", "한 줄 소개"), ("en", "One line.")):
         entry = store.read_json(f"public/data/2025/index.{lang}.json")["sessions"][0]
         assert entry["oneLine"] == line and entry["hasDetail"] is True
@@ -333,7 +334,8 @@ def test_publish_ignores_a_write_up_of_another_caption(tmp_path):
     session = video_session()
     written_records(store, session)
     store.write_bytes(caption_key(2025, session.video.id), b"a newer caption")
-    publish_sessions(store, Normalized(2025, [session], {}), now=NOW)
+    counts = publish_sessions(store, Normalized(2025, [session], {}), now=NOW)
+    assert counts == {"sessions": 1, "merged": 0, "notCurrent": 1, "rejected": 0}
     detail = store.read_json("public/data/2025/sessions/2025-CMP307.json")
     assert detail["detail"] is None and detail["chapters"] == [] and detail["summary"] is None
     entry = store.read_json("public/data/2025/index.ko.json")["sessions"][0]
@@ -345,7 +347,8 @@ def test_publish_needs_the_facts_and_the_write_up_together(tmp_path):
     session = video_session()
     written_records(store, session)
     store.delete(facts_key(2025, session.key))
-    publish_sessions(store, Normalized(2025, [session], {}), now=NOW)
+    counts = publish_sessions(store, Normalized(2025, [session], {}), now=NOW)
+    assert counts == {"sessions": 1, "merged": 0, "notCurrent": 1, "rejected": 0}
     assert store.read_json("public/data/2025/sessions/2025-CMP307.json")["detail"] is None
 
 
@@ -357,3 +360,25 @@ def test_a_session_keeps_the_speakers_it_already_has(tmp_path):
     publish_sessions(store, Normalized(2025, [session], {}), now=NOW)
     detail = store.read_json("public/data/2025/sessions/2025-CMP307.json")
     assert [speaker["name"] for speaker in detail["speakers"]] == ["Known Speaker"]
+
+
+@pytest.mark.parametrize("lang, text", [
+    ("ko", "## 소개\n[00:00](#t=0)\n\n[문서](https://example.com)를 봅니다."),
+    ("en", "## Intro\n[00:00](#t=0)\n\n[late](#t=99999)."),
+])
+def test_a_current_write_up_with_a_bad_link_is_rejected_and_not_merged(tmp_path, lang, text):
+    store = LocalStore(tmp_path / "data")
+    session = video_session()
+    written_records(store, session)
+    record = store.read_json(detail_key(2025, session.key))
+    record["detail"][lang] = text
+    store.write_json(detail_key(2025, session.key), record)
+    counts = publish_sessions(store, Normalized(2025, [session], {}), now=NOW)
+    assert counts == {"sessions": 1, "merged": 0, "notCurrent": 0, "rejected": 1}
+    assert store.read_json("public/data/2025/sessions/2025-CMP307.json")["detail"] is None
+    assert store.read_json("public/data/2025/index.ko.json")["sessions"][0]["hasDetail"] is False
+
+
+def test_publish_counts_nothing_without_a_write_up(tmp_path):
+    counts = publish_sessions(LocalStore(tmp_path), Normalized(2025, [video_session()], {}), now=NOW)
+    assert counts == {"sessions": 1, "merged": 0, "notCurrent": 0, "rejected": 0}

@@ -46,7 +46,8 @@ def test_build_uses_the_latest_catalog_snapshot(tmp_path, capsys):
     store.write_json("raw/catalog/2026/sessions-2026-11-17.json", {"total": 0, "items": []})
     store.write_json("raw/catalog/2026/sessions-2026-11-18.json", {"total": 1, "items": [CATALOG_ITEM]})
     assert run(tmp_path, "build", "--year", "2026") == 0
-    assert "sessions: 1" in capsys.readouterr().out
+    output = capsys.readouterr().out
+    assert "sessions: 1" in output and "write-ups" not in output
     index = store.read_json("public/data/2026/index.ko.json")
     assert [s["key"] for s in index["sessions"]] == ["2026-ANT319"]
     assert store.exists("public/data/2026/sessions/2026-ANT319.json")
@@ -311,7 +312,39 @@ def test_generate_sessions_needs_a_positive_limit(tmp_path, monkeypatch, capsys,
     assert "--limit must be at least 1" in capsys.readouterr().err
 
 
-def test_build_names_generated_tags_with_the_catalog_vocabulary(tmp_path, monkeypatch):
+@pytest.mark.parametrize("count", ["0", "-1"])
+def test_generate_sessions_needs_a_positive_failure_limit(tmp_path, monkeypatch, capsys, count):
+    from reinvent import cli
+
+    store = LocalStore(tmp_path)
+    store.write_json("raw/youtube/2025/videos.json", VIDEOS)
+    store.write_json("raw/catalog/2026/sessions-2026-11-18.json", {"total": 1, "items": [CATALOG_ITEM]})
+    monkeypatch.setattr(cli, "sonnet", lambda: (_ for _ in ()).throw(AssertionError("no model call")))
+    assert cli.main(["--data-dir", str(tmp_path), "generate-sessions", "--year", "2025", "--stop-after-failures", count]) == 1
+    assert "--stop-after-failures must be at least 1" in capsys.readouterr().err
+
+
+def test_generate_sessions_passes_the_failure_limit(tmp_path, monkeypatch):
+    from reinvent import cli
+    from reinvent.generate.batch import GenerateResult
+
+    store = LocalStore(tmp_path)
+    store.write_json("raw/youtube/2025/videos.json", VIDEOS)
+    store.write_json("raw/catalog/2026/sessions-2026-11-18.json", {"total": 1, "items": [CATALOG_ITEM]})
+    seen = []
+
+    def fake(*args, **options):
+        seen.append(options["stop_after_failures"])
+        return GenerateResult()
+
+    monkeypatch.setattr(cli, "sonnet", lambda: None)
+    monkeypatch.setattr(cli, "generate_sessions", fake)
+    for extra in ([], ["--stop-after-failures", "3"]):
+        assert cli.main(["--data-dir", str(tmp_path), "generate-sessions", "--year", "2025", *extra]) == 0
+    assert seen == [10, 3]
+
+
+def test_build_names_generated_tags_with_the_catalog_vocabulary(tmp_path, monkeypatch, capsys):
     from session_samples import CAPTION, ScriptedModel
 
     from reinvent import cli
@@ -326,6 +359,7 @@ def test_build_names_generated_tags_with_the_catalog_vocabulary(tmp_path, monkey
     monkeypatch.setattr(cli, "sonnet", lambda: ScriptedModel())
     assert cli.main(["--data-dir", str(tmp_path), "generate-sessions", "--year", "2025"]) == 0
     assert run(tmp_path, "build", "--year", "2025") == 0
+    assert capsys.readouterr().out.splitlines()[-2:] == ["sessions: 1", "write-ups: merged 1, not current 0, rejected 0"]
     entry = store.read_json("public/data/2025/index.ko.json")["sessions"][0]
     assert entry["hasDetail"] is True and entry["oneLine"].startswith("Graviton")
     assert store.read_json("public/data/2025/sessions/2025-CMP307.json")["chapters"][1]["startSec"] == 600

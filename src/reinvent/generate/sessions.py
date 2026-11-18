@@ -102,10 +102,14 @@ def generate_sessions(
     keys: list[str] | None = None,
     limit: int | None = None,
     concurrency: int = 4,
+    stop_after_failures: int = 10,
     now: datetime | None = None,
     log: Callable[[str], None] = print,
 ) -> GenerateResult:
-    """Write the summary and the write-up of every session that has a caption and no current record."""
+    """Write the summary and the write-up of every session that has a caption and no current record.
+
+    A run stops starting sessions after `stop_after_failures` failures in a row; the ones already running finish.
+    """
     year = normalized.year
     by_key = {session.key: session for session in normalized.sessions}
     if keys is not None:
@@ -158,18 +162,34 @@ def generate_sessions(
 
     with ThreadPoolExecutor(max_workers=max(1, concurrency)) as pool:
         futures = [pool.submit(work, item) for item in todo]
+        in_a_row, finished = 0, 0
         try:
-            for done, future in enumerate(as_completed(futures), start=1):
+            for future in as_completed(futures):
+                if future.cancelled():
+                    continue
+                finished += 1
                 key, failure, usage, retried = future.result()
                 result.usage.add(usage)
                 if failure is None:
+                    in_a_row = 0
                     result.written += 1
                     again = f"; retried after: {'; '.join(retried)}" if retried else ""
-                    log(f"{done}/{len(todo)} {key}: written ({usage.input_tokens} in, {usage.output_tokens} out{again})")
-                else:
-                    result.failed.append(key)
-                    log(f"{done}/{len(todo)} {key}: failed: {failure}")
+                    log(f"{finished}/{len(todo)} {key}: written ({usage.input_tokens} in, {usage.output_tokens} out{again})")
+                    continue
+                result.failed.append(key)
+                log(f"{finished}/{len(todo)} {key}: failed: {failure}")
+                in_a_row += 1
+                if in_a_row == stop_after_failures:
+                    log(f"stopping: {stop_after_failures} sessions in a row failed; "
+                        "the sessions not started yet are left untouched")
+                    for pending in futures:
+                        pending.cancel()
         except BaseException:
+            log("stopping: waiting for the sessions already running; the queued ones are cancelled")
             pool.shutdown(wait=True, cancel_futures=True)  # queued sessions must not start and make paid calls
+            log(
+                f"so far: written {result.written}, failed {len(result.failed)}, "
+                f"tokens in {result.usage.input_tokens}, out {result.usage.output_tokens}"
+            )
             raise
     return result

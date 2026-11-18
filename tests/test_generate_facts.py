@@ -2,7 +2,7 @@ import pytest
 
 from reinvent.errors import GenerateError
 from reinvent.generate.bedrock import Usage
-from reinvent.generate.facts import FACTS_MAX_TOKENS, clean_facts, extract_facts, facts_schema, facts_task
+from reinvent.generate.facts import FACTS_MAX_TOKENS, FACTS_VERSION, clean_facts, extract_facts, facts_schema, facts_task, named_in
 from reinvent.generate.session_prompt import SYSTEM, source_block
 from reinvent.normalize.model import Session, Video
 
@@ -120,3 +120,30 @@ def test_clean_facts_skips_odd_chapters_blank_features_and_extra_claims():
     facts, _ = clean_facts(answer(chapters=chapters, claims=claims, services=services), VOCABULARY, 2649)
     assert [chapter["title"] for chapter in facts["chapters"]] == ["Intro"]
     assert facts["services"][0]["features"] == ["Graviton4"] and len(facts["claims"]) == 12
+
+
+def test_the_facts_version_marks_the_speaker_check():
+    assert FACTS_VERSION == "facts-3"
+
+
+def test_a_speaker_named_in_the_transcript_stays_and_a_title_it_does_not_spell_out_is_blanked():
+    model = FakeModel(answer())
+    facts, _ = extract_facts(model, session(), "[00:00] I am Ana Lee from AWS.", VOCABULARY)
+    assert facts["speakers"] == [{"name": "Ana Lee", "title": "", "company": "AWS"}]
+
+
+def test_a_speaker_named_nowhere_is_dropped():
+    facts, _ = extract_facts(FakeModel(answer()), session(), "[00:00] Hello.", VOCABULARY)
+    assert facts["speakers"] == []
+
+
+def test_a_speaker_named_in_the_description_stays():
+    described = session()
+    described.abstract["en"] = "Presented by Ana Lee, Principal SA."
+    facts, _ = extract_facts(FakeModel(answer()), described, "[00:00] Hello.", VOCABULARY)
+    assert facts["speakers"] == [{"name": "Ana Lee", "title": "Principal SA", "company": ""}]
+
+
+def test_speaker_names_match_without_case_or_spacing():
+    speakers = [{"name": "ana   LEE", "title": "principal\nsa", "company": "Aws"}]
+    assert named_in("Hi, I am Ana Lee,\n Principal  SA at AWS", speakers) == speakers

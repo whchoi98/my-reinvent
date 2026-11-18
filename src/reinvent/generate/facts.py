@@ -5,7 +5,7 @@ from reinvent.generate.bedrock import JsonModel, Usage
 from reinvent.generate.session_prompt import SYSTEM, source_block
 from reinvent.normalize.model import Session
 
-FACTS_VERSION = "facts-2"
+FACTS_VERSION = "facts-3"
 FACTS_MAX_TOKENS = 12000
 MAX_CHAPTERS = 20
 TAG_LIMITS = {"topics": 3, "interests": 4, "roles": 4, "industries": 2}
@@ -128,6 +128,22 @@ def clean_facts(answer: dict, vocabulary: Vocabulary, duration_sec: int) -> tupl
     return facts, problems
 
 
+def named_in(source: str, speakers: list[dict]) -> list[dict]:
+    """Speakers whose name the source spells out; a title or company it does not spell out is blanked."""
+    haystack = " ".join(source.casefold().split())
+
+    def said(text: str) -> bool:
+        needle = " ".join(str(text or "").casefold().split())
+        return bool(needle) and needle in haystack
+
+    return [
+        {"name": row["name"], "title": row["title"] if said(row["title"]) else "",
+         "company": row["company"] if said(row["company"]) else ""}
+        for row in speakers
+        if said(row["name"])
+    ]
+
+
 def extract_facts(
     model: JsonModel, session: Session, transcript: str, vocabulary: Vocabulary
 ) -> tuple[dict, Usage]:
@@ -136,6 +152,7 @@ def extract_facts(
     answer, usage = model.complete(prompt, facts_schema(vocabulary), FACTS_MAX_TOKENS, system=SYSTEM)
     duration = session.video.duration_sec if session.video else 0
     facts, problems = clean_facts(answer, vocabulary, duration)
+    facts["speakers"] = named_in((session.abstract.get("en") or "") + " " + transcript, facts["speakers"])
     if problems:
         raise GenerateError("facts: " + "; ".join(problems), usage)
     return facts, usage

@@ -58,6 +58,7 @@ def test_writes_a_facts_record_and_a_detail_record_per_session(tmp_path):
     assert detail["removed"] == [] and detail["styleFixed"] is False
     facts = store.read_json(facts_key(2025, "2025-CMP307"))
     assert facts["promptVersion"] == FACTS_VERSION and facts["facts"]["serviceIds"] == ["amazon-ec2"]
+    assert facts["facts"]["speakers"] == [{"name": "Ana Lee", "title": "", "company": "AWS"}]
     assert any("2025-CMP307: written" in line for line in logs)
 
 
@@ -203,6 +204,41 @@ def test_a_failure_stops_the_queued_sessions(tmp_path):
     sessions = [session(code, f"vid{code}", 1200) for code in codes]
     store = make_store(tmp_path, videos=tuple(f"vid{code}" for code in codes))
     model = ScriptedModel(facts=[RuntimeError("boom"), facts_answer()])
+    logs = []
     with pytest.raises(RuntimeError, match="boom"):
-        generate_sessions(store, Normalized(2025, sessions, {}), model, VOCABULARY, now=NOW, log=lambda line: None, concurrency=1)
+        generate_sessions(store, Normalized(2025, sessions, {}), model, VOCABULARY, now=NOW, log=logs.append, concurrency=1)
     assert len(model.calls) <= 4  # four untouched sessions would have needed ten calls
+    assert logs[0] == "stopping: waiting for the sessions already running; the queued ones are cancelled"
+    assert logs[-1].startswith("so far: written ") and ", failed " in logs[-1] and ", tokens in " in logs[-1]
+
+
+def test_a_run_that_keeps_failing_stops_and_leaves_the_rest_untouched(tmp_path):
+    codes = ("CMP307", "STG201", "AIM301", "NET201", "SEC301", "DAT201")
+    sessions = [session(code, f"vid{code}", 1200) for code in codes]
+    store = make_store(tmp_path, videos=tuple(f"vid{code}" for code in codes))
+    model = ScriptedModel(write=[GenerateError("the model stopped with refusal", Usage(500, 50))])
+    logs = []
+    result = generate_sessions(
+        store, Normalized(2025, sessions, {}), model, VOCABULARY, now=NOW, log=logs.append,
+        concurrency=1, stop_after_failures=2,
+    )
+    assert result.written == 0 and 2 <= len(result.failed) <= 3
+    assert "stopping: 2 sessions in a row failed; the sessions not started yet are left untouched" in logs
+    assert not any(store.exists(detail_key(2025, f"2025-{code}")) for code in codes)
+    untouched = [code for code in codes if not store.exists(facts_key(2025, f"2025-{code}"))]
+    assert len(untouched) >= 2 and len(result.failed) + len(untouched) == len(codes)
+
+
+def test_a_written_session_resets_the_failure_count(tmp_path):
+    codes = ("CMP307", "STG201", "AIM301", "NET201")
+    sessions = [session(code, f"vid{code}", 1200) for code in codes]
+    store = make_store(tmp_path, videos=tuple(f"vid{code}" for code in codes))
+    refusal = GenerateError("the model stopped with refusal", Usage(500, 50))
+    # each failing session asks twice (ATTEMPTS); the third and fourth ask succeed
+    model = ScriptedModel(write=[refusal, refusal, write_answer(), refusal, refusal, write_answer()])
+    logs = []
+    result = generate_sessions(
+        store, Normalized(2025, sessions, {}), model, VOCABULARY, now=NOW, log=logs.append,
+        concurrency=1, stop_after_failures=2,
+    )
+    assert not any("stopping" in line for line in logs) and result.written + len(result.failed) == 4

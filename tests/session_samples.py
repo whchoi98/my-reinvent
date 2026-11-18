@@ -14,7 +14,7 @@ VOCABULARY = {
 }
 
 CAPTION = json.dumps({"events": [
-    {"tStartMs": 0, "segs": [{"utf8": "Hello and welcome."}]},
+    {"tStartMs": 0, "segs": [{"utf8": "Hello and welcome. I am Ana Lee from AWS."}]},
     {"tStartMs": 600000, "segs": [{"utf8": "Now the numbers."}]},
 ]}).encode()
 

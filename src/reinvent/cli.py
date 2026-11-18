@@ -111,8 +111,10 @@ def tag_vocabulary(store: LocalStore) -> dict[str, dict[str, str]] | None:
 
 def build(store: LocalStore, args: argparse.Namespace) -> None:
     normalized = load_normalized(store, args.year)
-    publish_sessions(store, normalized, vocabulary=tag_vocabulary(store))
-    print(f"sessions: {len(normalized.sessions)}")
+    counts = publish_sessions(store, normalized, vocabulary=tag_vocabulary(store))
+    print(f"sessions: {counts['sessions']}")
+    if counts["merged"] + counts["notCurrent"] + counts["rejected"]:
+        print(f"write-ups: merged {counts['merged']}, not current {counts['notCurrent']}, rejected {counts['rejected']}")
 
 
 def sonnet() -> BedrockJson:
@@ -172,6 +174,8 @@ def generate_whats_new(store: LocalStore, args: argparse.Namespace) -> None:
 def generate_session_writeups(store: LocalStore, args: argparse.Namespace) -> None:
     if args.limit is not None and args.limit < 1:
         raise ReinventError("--limit must be at least 1")
+    if args.stop_after_failures < 1:
+        raise ReinventError("--stop-after-failures must be at least 1")
     keys = None
     if args.keys is not None:
         keys = [key.strip() for key in args.keys.split(",") if key.strip()]
@@ -186,7 +190,7 @@ def generate_session_writeups(store: LocalStore, args: argparse.Namespace) -> No
         )
     result = generate_sessions(
         store, normalized, sonnet(), vocabulary,
-        keys=keys, limit=args.limit, concurrency=args.concurrency,
+        keys=keys, limit=args.limit, concurrency=args.concurrency, stop_after_failures=args.stop_after_failures,
     )
     report(result)
 
@@ -234,6 +238,8 @@ def main(argv: list[str] | None = None) -> int:
         if name.startswith("generate-"):
             command.add_argument("--concurrency", type=int, default=4)
         if name == "generate-sessions":
+            command.add_argument("--stop-after-failures", type=int, default=10,
+                                 help="stop starting sessions after this many failures in a row (default: 10)")
             command.add_argument("--keys", default=None, help="comma-separated session keys (default: every session with a caption)")
         if name == "import-captions":
             command.add_argument("source", help="a folder, .zip or .tar.gz of caption files")
