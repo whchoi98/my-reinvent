@@ -85,10 +85,16 @@ def import_caption_bundle(store: LocalStore, args: argparse.Namespace) -> None:
     )
 
 
-def load_normalized(store: LocalStore, year: int) -> Normalized:
+def latest_snapshot(store: LocalStore, year: int) -> str | None:
+    """Key of the newest collected catalog snapshot of a year, or None."""
     snapshots = [key for key in store.list(catalog_prefix(year)) if key.rsplit("/", 1)[-1].startswith("sessions-")]
-    if snapshots:
-        return normalize_catalog(store.read_json(snapshots[-1])["items"], year)
+    return snapshots[-1] if snapshots else None
+
+
+def load_normalized(store: LocalStore, year: int) -> Normalized:
+    snapshot = latest_snapshot(store, year)
+    if snapshot is not None:
+        return normalize_catalog(store.read_json(snapshot)["items"], year)
     if store.exists(videos_key(year)):
         return normalize_videos(store.read_json(videos_key(year)), year)
     raise ReinventError(f"no raw data for {year}: run a collect command first")
@@ -157,13 +163,20 @@ def generate_whats_new(store: LocalStore, args: argparse.Namespace) -> None:
 def tag_vocabulary(store: LocalStore) -> dict[str, dict[str, str]] | None:
     """Tag names of the catalog year, or None when that catalog was never collected."""
     year = config.TAG_VOCABULARY_YEAR
-    snapshots = [key for key in store.list(catalog_prefix(year)) if key.rsplit("/", 1)[-1].startswith("sessions-")]
-    if not snapshots:
+    snapshot = latest_snapshot(store, year)
+    if snapshot is None:
         return None
-    return normalize_catalog(store.read_json(snapshots[-1])["items"], year).labels
+    return normalize_catalog(store.read_json(snapshot)["items"], year).labels
 
 
 def generate_session_writeups(store: LocalStore, args: argparse.Namespace) -> None:
+    if args.limit is not None and args.limit < 1:
+        raise ReinventError("--limit must be at least 1")
+    keys = None
+    if args.keys is not None:
+        keys = [key.strip() for key in args.keys.split(",") if key.strip()]
+        if not keys:
+            raise ReinventError("--keys was given but names no session")
     normalized = load_normalized(store, args.year)
     vocabulary = tag_vocabulary(store)
     if vocabulary is None:
@@ -171,7 +184,6 @@ def generate_session_writeups(store: LocalStore, args: argparse.Namespace) -> No
             f"the {config.TAG_VOCABULARY_YEAR} catalog is missing: its tag names are needed; "
             f"run collect-catalog --year {config.TAG_VOCABULARY_YEAR} or scripts/pull-data.sh"
         )
-    keys = [key.strip() for key in args.keys.split(",") if key.strip()] if args.keys else None
     result = generate_sessions(
         store, normalized, sonnet(), vocabulary,
         keys=keys, limit=args.limit, concurrency=args.concurrency,

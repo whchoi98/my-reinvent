@@ -3,6 +3,7 @@ import zipfile
 from datetime import datetime, timezone
 
 import httpx
+import pytest
 
 from reinvent.cli import main
 from reinvent.store import LocalStore
@@ -284,3 +285,27 @@ def test_generate_sessions_refuses_an_unknown_key(tmp_path, monkeypatch, capsys)
     monkeypatch.setattr(cli, "sonnet", lambda: ScriptedModel())
     assert cli.main(["--data-dir", str(tmp_path), "generate-sessions", "--year", "2025", "--keys", "2025-NOPE"]) == 1
     assert "2025-NOPE" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("keys", ["", " , "])
+def test_generate_sessions_refuses_empty_keys(tmp_path, monkeypatch, capsys, keys):
+    from reinvent import cli
+
+    store = LocalStore(tmp_path)
+    store.write_json("raw/youtube/2025/videos.json", VIDEOS)
+    store.write_json("raw/catalog/2026/sessions-2026-11-18.json", {"total": 1, "items": [CATALOG_ITEM]})
+    monkeypatch.setattr(cli, "sonnet", lambda: (_ for _ in ()).throw(AssertionError("no model call")))
+    assert cli.main(["--data-dir", str(tmp_path), "generate-sessions", "--year", "2025", "--keys", keys]) == 1
+    assert "--keys was given but names no session" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("limit", ["0", "-1"])
+def test_generate_sessions_needs_a_positive_limit(tmp_path, monkeypatch, capsys, limit):
+    from reinvent import cli
+
+    store = LocalStore(tmp_path)
+    store.write_json("raw/youtube/2025/videos.json", VIDEOS)
+    store.write_json("raw/catalog/2026/sessions-2026-11-18.json", {"total": 1, "items": [CATALOG_ITEM]})
+    monkeypatch.setattr(cli, "sonnet", lambda: (_ for _ in ()).throw(AssertionError("no model call")))
+    assert cli.main(["--data-dir", str(tmp_path), "generate-sessions", "--year", "2025", "--limit", limit]) == 1
+    assert "--limit must be at least 1" in capsys.readouterr().err

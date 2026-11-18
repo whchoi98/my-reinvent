@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Callable
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
 from typing import TypeVar
 
@@ -43,7 +43,7 @@ def _read(store: LocalStore, key: str) -> dict | None:
 
 def write_session(
     store: LocalStore, session: Session, caption: bytes, source: str,
-    model: JsonModel, vocabulary: Vocabulary, at: str, usage: Usage,
+    model: JsonModel, vocabulary: Vocabulary, clock: Callable[[], str], usage: Usage,
 ) -> None:
     """Facts, texts, verification and style check for one session. Writes its two work records.
 
@@ -66,7 +66,7 @@ def write_session(
         facts = _attempt(lambda: extract_facts(model, session, transcript, vocabulary), usage)
         store.write_json(facts_key(year, key), {
             "key": key, "inputHash": source, "promptVersion": FACTS_VERSION,
-            "model": model.model, "at": at, "facts": facts,
+            "model": model.model, "at": clock(), "facts": facts,
         })
 
     texts = _attempt(lambda: write_up(model, session, transcript, facts), usage)
@@ -84,7 +84,7 @@ def write_session(
         texts = _attempt(lambda: fix_style(model, checked, duration), usage)
     store.write_json(detail_key(year, key), {
         "key": key, "inputHash": source, "promptVersion": WRITE_VERSION, "factsVersion": FACTS_VERSION,
-        "model": model.model, "at": at, **texts, "removed": removed, "styleFixed": style_fixed,
+        "model": model.model, "at": clock(), **texts, "removed": removed, "styleFixed": style_fixed,
     })
 
 
@@ -107,6 +107,8 @@ def generate_sessions(
         unknown = [key for key in keys if key not in by_key]
         if unknown:
             raise ReinventError(f"unknown session keys for {year}: {', '.join(unknown[:5])}")
+    if keys is not None:
+        keys = list(dict.fromkeys(keys))
     chosen = [by_key[key] for key in keys] if keys is not None else normalized.sessions
     index_key = f"raw/youtube/{year}/captions/_index.json"
     captioned = set(store.read_json(index_key)) if store.exists(index_key) else set()
@@ -114,7 +116,10 @@ def generate_sessions(
     result = GenerateResult()
     todo: list[tuple[Session, str]] = []
     for session in chosen:
-        if session.video is None or session.video.id not in captioned:
+        if (
+            session.video is None or session.video.id not in captioned
+            or not store.exists(caption_key(year, session.video.id))
+        ):
             if keys is not None:  # asked for by name, so say why nothing happens
                 result.failed.append(session.key)
                 log(f"{session.key}: failed: no caption")
@@ -122,26 +127,33 @@ def generate_sessions(
         source = source_hash(session, store.read_bytes(caption_key(year, session.video.id)))
         detail = _read(store, detail_key(year, session.key))
         facts = _read(store, facts_key(year, session.key))
-        if written_from(detail, source, WRITE_VERSION) and written_from(facts, source, FACTS_VERSION):
+        if (
+            written_from(detail, source, WRITE_VERSION) and written_from(facts, source, FACTS_VERSION)
+            and detail.get("factsVersion") == FACTS_VERSION
+        ):
             result.skipped += 1
             continue
         todo.append((session, source))
     if limit is not None:
         todo = todo[:limit]
-    at = (now or datetime.now(timezone.utc)).isoformat(timespec="seconds")
+
+    def clock() -> str:
+        return (now or datetime.now(timezone.utc)).isoformat(timespec="seconds")
 
     def work(item: tuple[Session, str]) -> tuple[str, str | None, Usage]:
         session, source = item
         usage = Usage()
         try:
             caption = store.read_bytes(caption_key(year, session.video.id))
-            write_session(store, session, caption, source, model, vocabulary, at, usage)
+            write_session(store, session, caption, source, model, vocabulary, clock, usage)
         except GenerateError as error:
             return session.key, str(error), usage
         return session.key, None, usage
 
     with ThreadPoolExecutor(max_workers=max(1, concurrency)) as pool:
-        for done, (key, failure, usage) in enumerate(pool.map(work, todo), start=1):
+        futures = [pool.submit(work, item) for item in todo]
+        for done, future in enumerate(as_completed(futures), start=1):
+            key, failure, usage = future.result()
             result.usage.add(usage)
             if failure is None:
                 result.written += 1

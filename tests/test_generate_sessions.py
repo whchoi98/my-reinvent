@@ -164,3 +164,32 @@ def test_a_caption_without_text_fails_before_any_call(tmp_path):
     result, logs = run(make_store(tmp_path, caption=b'{"events": []}'), model, keys=["2025-CMP307"])
     assert result.failed == ["2025-CMP307"] and model.calls == []
     assert any("the caption has no text" in line for line in logs)
+
+
+def test_a_write_up_made_from_older_facts_is_written_again(tmp_path):
+    store = make_store(tmp_path)
+    run(store, ScriptedModel())
+    key = detail_key(2025, "2025-CMP307")
+    record = store.read_json(key)
+    store.write_json(key, {**record, "factsVersion": "facts-0"})
+    again = ScriptedModel()
+    result, _ = run(store, again)
+    assert (result.written, result.skipped) == (1, 1) and again.calls == ["write", "verify"]
+    assert store.read_json(key)["factsVersion"] == FACTS_VERSION
+
+
+def test_duplicate_keys_run_once(tmp_path):
+    model = ScriptedModel()
+    result, _ = run(make_store(tmp_path), model, keys=["2025-CMP307", "2025-CMP307"], concurrency=1)
+    assert result.written == 1 and len(model.calls) == 3
+
+
+def test_a_caption_in_the_index_but_missing_on_disk_is_no_caption(tmp_path):
+    store = make_store(tmp_path)
+    (tmp_path / caption_key(2025, "vidSTG20100")).unlink()
+    model = ScriptedModel()
+    result, logs = run(store, model, keys=["2025-STG201"])
+    assert result.failed == ["2025-STG201"] and model.calls == []
+    assert any("2025-STG201: failed: no caption" in line for line in logs)
+    result, _ = run(store, ScriptedModel())
+    assert (result.written, result.failed) == (1, [])
