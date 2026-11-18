@@ -197,6 +197,23 @@ def test_code_is_not_checked_for_links_or_headings():
     assert link_problems("```\n# never closed\n", 2649) == ["has a top-level heading"]
 
 
+def test_code_that_only_looks_like_code_is_still_checked():
+    assert link_problems("`[l](http://e)``", 2649) == ["link to http://e"]
+    assert link_problems("x ```a\n\n[l](http://e)\n\nb``` y", 2649) == ["link to http://e"]
+    assert link_problems("```bash\n# install deps\ncurl https://example.com/x\n```", 2649) == []
+    assert link_problems("A ``a ` b https://example.com`` span.", 2649) == []
+
+
+def test_removing_a_sentence_leaves_code_and_call_syntax_alone():
+    texts = assemble(answer())
+    code = "호출은 main() 입니다. 값은 s = \"\" 이고 x = '' 입니다.\n\n```python\nprint()\n```"
+    texts["detail"]["ko"] = KO_DETAIL.strip() + "\n\n" + code
+    cleaned, removed, _ = remove_unsupported(texts, [row("근거 없는 문장입니다.")])
+    assert len(removed) == 1
+    for kept in ("main()", 's = ""', "x = ''", "print()"):
+        assert kept in cleaned["detail"]["ko"]
+
+
 def test_prose_with_brackets_and_at_signs_is_fine():
     assert link_problems("Use vec![1] in Rust. Lambda@Edge runs at the edge. Run ssh user@host.", 2649) == []
     assert link_problems("write to ana@example.com", 2649) == ["has an address"]

@@ -1,8 +1,7 @@
-import time
 from datetime import datetime, timezone
 
 import pytest
-from session_samples import CAPTION, KO_DETAIL, VOCABULARY, ScriptedModel, write_answer
+from session_samples import CAPTION, KO_DETAIL, VOCABULARY, ScriptedModel, facts_answer, write_answer
 
 from reinvent.errors import GenerateError, ReinventError
 from reinvent.generate import sessions as sessions_module
@@ -197,17 +196,10 @@ def test_a_caption_in_the_index_but_missing_on_disk_is_no_caption(tmp_path):
 
 
 def test_a_failure_stops_the_queued_sessions(tmp_path):
-    codes = ("CMP307", "STG201", "AIM301")
+    codes = ("CMP307", "STG201", "AIM301", "NET201")
     sessions = [session(code, f"vid{code}", 1200) for code in codes]
     store = make_store(tmp_path, videos=tuple(f"vid{code}" for code in codes))
-
-    class SlowAfterTheFirst(ScriptedModel):
-        def complete(self, prompt, schema, max_tokens, system=None):
-            if self.calls:
-                time.sleep(0.3)  # a session that is already running when the run stops
-            return super().complete(prompt, schema, max_tokens, system)
-
-    model = SlowAfterTheFirst(facts=[RuntimeError("boom")])
+    model = ScriptedModel(facts=[RuntimeError("boom"), facts_answer()])
     with pytest.raises(RuntimeError, match="boom"):
         generate_sessions(store, Normalized(2025, sessions, {}), model, VOCABULARY, now=NOW, log=lambda line: None, concurrency=1)
-    assert model.calls.count("facts") <= 2 and "write" not in model.calls
+    assert len(model.calls) <= 4  # four untouched sessions would have needed ten calls

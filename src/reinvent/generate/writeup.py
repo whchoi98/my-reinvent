@@ -22,10 +22,11 @@ _IMAGE = re.compile(r"!\[[^\]]*\]\([^)]*\)")
 _IMAGE_START = re.compile(r"!\[[^\]]*\]\(")
 _REFERENCE = re.compile(r"(?m)^[ \t]{0,3}\[[^\]]+\]:")
 _ADDRESS = re.compile(r"<[A-Za-z][A-Za-z0-9+.-]{1,31}:[^\s>]+>|\w@[\w-]+\.\w")
-_CODE = re.compile(r"```.*?```|`[^`\n]*`", re.DOTALL)
+_FENCE = re.compile(r"(?ms)^(`{3,})[^\n]*\n.*?^\1[ \t]*$")  # a closed block whose fences start a line
+_SPAN = re.compile(r"(?<!`)(`+)(?!`)[^\n]+?(?<!`)\1(?!`)")  # an inline span whose backtick runs have equal length
 _OPENERS = "(\"'“‘*_"
 _CLOSERS = ")\"'”’*_"
-_EMPTY_WRAPPER = re.compile(r"[ ]?(?:\(\s*\)|\"\s*\"|“\s*”|'\s*'|‘\s*’|\*\*\s*\*\*|__\s*__)(?=[ \n]|$)")
+_WRAPPERS = (("**", "**"), ("__", "__"), ("*", "*"), ("_", "_"), ("(", ")"), ('"', '"'), ("'", "'"), ("“", "”"), ("‘", "’"))
 _SETEXT = re.compile(r"(?m)^.*\S.*\n=+[ \t]*$")
 _TIME_TARGET = re.compile(r"^#t=(\d+)$")
 _TIME_LINK_LINE = re.compile(r"^\[[0-9:]+\]\(#t=\d+\)$")
@@ -131,10 +132,15 @@ def write_task(duration_sec: int) -> str:
     return _WRITE_TASK.replace("{ko}", str(korean)).replace("{en}", str(english))
 
 
+def _prose(markdown: str) -> str:
+    """The text without code. Anything that only looks like code stays and is checked."""
+    return _SPAN.sub("", _FENCE.sub("", markdown))
+
+
 def link_problems(markdown: str, duration_sec: int) -> list[str]:
     """What a write-up may not contain: anything that renders as a link but a time link, a top-level heading."""
     problems: list[str] = []
-    markdown = _CODE.sub("", markdown)  # code is shown as it is: nothing in it becomes a link or a heading
+    markdown = _prose(markdown)  # code is shown as it is: nothing in it becomes a link or a heading
     if _IMAGE_START.search(markdown):
         problems.append("has an image")
     plain = _IMAGE.sub("", markdown)
@@ -231,7 +237,6 @@ def find_unsupported(model: JsonModel, session: Session, transcript: str, texts:
 
 def _tidy(text: str) -> str:
     """Close the gaps a removed sentence leaves: an empty list item, a run of blank lines."""
-    text = _EMPTY_WRAPPER.sub("", text)
     return re.sub(r"\n{3,}", "\n\n", _EMPTY_BULLET.sub("", text)).strip()
 
 
@@ -249,6 +254,10 @@ def _cut_all(text: str, sentence: str) -> str | None:
 
 def _cut_span(text: str, start: int, end: int) -> str:
     before, after = text[:start], text[end:]
+    for opener, closer in _WRAPPERS:  # the marks the sentence sat in go with it
+        if before.endswith(opener) and after.startswith(closer):
+            before, after = before[: -len(opener)], after[len(closer):]
+            break
     if before.endswith(" ") and (not after or after[0] in " \n"):
         before = before[:-1]
     elif after.startswith(" ") and (not before or before.endswith("\n")):
