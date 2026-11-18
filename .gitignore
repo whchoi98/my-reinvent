@@ -1,0 +1,22 @@
+# local mirror of the bucket and files uploaded from the PC
+data/
+dist/
+
+# python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# node
+node_modules/
+.next/
+
+# secrets and environment-specific values
+.env
+.env.*
+*.tfvars
+!*.tfvars.example
+*.tfstate
+*.tfstate.*
+.terraform/
