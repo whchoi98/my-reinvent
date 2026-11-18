@@ -243,3 +243,9 @@ describe("narration and clean answers", () => {
     await expect(run([{ turn: { stop: "other", stopReason: "max_tokens" } }]).promise).rejects.toThrow("the model stopped with max_tokens");
   });
 });
+
+it("asks Korean answers to avoid dashes, arrows and middle dots", () => {
+  const prompt = systemPrompt("ko", new Date("2026-11-18T16:00:00Z"));
+  expect(prompt).toContain("without the characters —, –, → or ·");
+  expect(systemPrompt("en", new Date("2026-11-18T16:00:00Z"))).not.toContain("without the characters");
+});

@@ -59,7 +59,10 @@ function clock(now: Date): string {
 }
 
 export function systemPrompt(lang: Lang, now: Date, prefs?: Prefs): string {
-  const answerLanguage = lang === "ko" ? "Korean, in the polite \"~합니다\" style" : "English";
+  const answerLanguage =
+    lang === "ko"
+      ? "Korean, in the polite \"~합니다\" style, in plain sentences without the characters —, –, → or · (use commas and words instead)"
+      : "English";
   const lines = [
     "You are the assistant of an unofficial AWS re:Invent session guide website. You help visitors find sessions, understand what the talks cover and follow recent AWS announcements.",
     "",
