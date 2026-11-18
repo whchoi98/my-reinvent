@@ -20,3 +20,11 @@ node_modules/
 *.tfstate
 *.tfstate.*
 .terraform/
+
+# web build output
+web/.next/
+web/next-env.d.ts
+
+# deployment values that must not be committed
+.kubeconfig
+k8s/web/.image
