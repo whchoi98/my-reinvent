@@ -21,11 +21,25 @@ render() {
   kubectl kustomize "$HERE" | envsubst '$WEB_IMAGE $CLUSTER_NAME'
 }
 
+# The cluster is shared and other kubeconfigs exist on this machine: refuse to act on another one.
+require_cluster() {
+  local context
+  context="$(kubectl config current-context)"
+  case "$context" in
+    */"$CLUSTER_NAME") ;;
+    *)
+      echo "the current kubectl context is not the cluster $CLUSTER_NAME: refusing to continue" >&2
+      exit 1
+      ;;
+  esac
+}
+
 case "$MODE" in
   render)
     render
     ;;
   diff)
+    require_cluster
     # kubectl diff exits with 1 when it finds differences; anything above 1 is a real error.
     status=0
     render | kubectl diff -f - || status=$?
@@ -34,6 +48,7 @@ case "$MODE" in
     fi
     ;;
   apply)
+    require_cluster
     render | kubectl apply -f -
     kubectl -n reinvent rollout status deploy/web --timeout=600s
     ;;

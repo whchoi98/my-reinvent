@@ -20,6 +20,8 @@ node_modules/
 *.tfstate
 *.tfstate.*
 .terraform/
+tfplan
+*.tfplan
 
 # web build output
 web/.next/
