@@ -21,8 +21,11 @@ from reinvent.transcript import caption_key, paragraphs, render, source_hash
 T = TypeVar("T")
 
 
-def _attempt(call: Callable[[], tuple[T, Usage]], usage: Usage) -> T:
-    """Run one model step, and once more when it fails. The tokens of failed tries are counted too."""
+def _attempt(call: Callable[[], tuple[T, Usage]], usage: Usage, retried: list[str]) -> T:
+    """Run one model step, and once more when it fails.
+
+    The tokens of failed tries are counted too, and their reasons are added to `retried`.
+    """
     failure = "no attempt was made"
     for _ in range(ATTEMPTS):
         try:
@@ -31,6 +34,7 @@ def _attempt(call: Callable[[], tuple[T, Usage]], usage: Usage) -> T:
             if error.usage is not None:
                 usage.add(error.usage)
             failure = str(error)
+            retried.append(failure)
             continue
         usage.add(spent)
         return value
@@ -43,11 +47,12 @@ def _read(store: LocalStore, key: str) -> dict | None:
 
 def write_session(
     store: LocalStore, session: Session, caption: bytes, source: str,
-    model: JsonModel, vocabulary: Vocabulary, clock: Callable[[], str], usage: Usage,
+    model: JsonModel, vocabulary: Vocabulary, clock: Callable[[], str], usage: Usage, retried: list[str],
 ) -> None:
     """Facts, texts, verification and style check for one session. Writes its two work records.
 
-    `usage` collects the tokens of every call, also when the session fails half way.
+    `usage` collects the tokens of every call, also when the session fails half way;
+    `retried` collects the reasons of the tries that had to be repeated.
     """
     try:
         rows = paragraphs(json.loads(caption))
@@ -63,14 +68,14 @@ def write_session(
     if written_from(record, source, FACTS_VERSION):
         facts = record["facts"]
     else:
-        facts = _attempt(lambda: extract_facts(model, session, transcript, vocabulary), usage)
+        facts = _attempt(lambda: extract_facts(model, session, transcript, vocabulary), usage, retried)
         store.write_json(facts_key(year, key), {
             "key": key, "inputHash": source, "promptVersion": FACTS_VERSION,
             "model": model.model, "at": clock(), "facts": facts,
         })
 
-    texts = _attempt(lambda: write_up(model, session, transcript, facts), usage)
-    reported = _attempt(lambda: find_unsupported(model, session, transcript, texts), usage)
+    texts = _attempt(lambda: write_up(model, session, transcript, facts), usage, retried)
+    reported = _attempt(lambda: find_unsupported(model, session, transcript, texts), usage, retried)
     texts, removed, unresolved = remove_unsupported(texts, reported)
     if unresolved:
         first = unresolved[0]
@@ -81,7 +86,7 @@ def write_session(
     style_fixed = bool(korean_problems(texts))
     if style_fixed:
         checked = texts
-        texts = _attempt(lambda: fix_style(model, checked, duration), usage)
+        texts = _attempt(lambda: fix_style(model, checked, duration), usage, retried)
     store.write_json(detail_key(year, key), {
         "key": key, "inputHash": source, "promptVersion": WRITE_VERSION, "factsVersion": FACTS_VERSION,
         "model": model.model, "at": clock(), **texts, "removed": removed, "styleFixed": style_fixed,
@@ -140,25 +145,27 @@ def generate_sessions(
     def clock() -> str:
         return (now or datetime.now(timezone.utc)).isoformat(timespec="seconds")
 
-    def work(item: tuple[Session, str]) -> tuple[str, str | None, Usage]:
+    def work(item: tuple[Session, str]) -> tuple[str, str | None, Usage, list[str]]:
         session, source = item
         usage = Usage()
+        retried: list[str] = []
         try:
             caption = store.read_bytes(caption_key(year, session.video.id))
-            write_session(store, session, caption, source, model, vocabulary, clock, usage)
+            write_session(store, session, caption, source, model, vocabulary, clock, usage, retried)
         except GenerateError as error:
-            return session.key, str(error), usage
-        return session.key, None, usage
+            return session.key, str(error), usage, retried
+        return session.key, None, usage, retried
 
     with ThreadPoolExecutor(max_workers=max(1, concurrency)) as pool:
         futures = [pool.submit(work, item) for item in todo]
         try:
             for done, future in enumerate(as_completed(futures), start=1):
-                key, failure, usage = future.result()
+                key, failure, usage, retried = future.result()
                 result.usage.add(usage)
                 if failure is None:
                     result.written += 1
-                    log(f"{done}/{len(todo)} {key}: written ({usage.input_tokens} in, {usage.output_tokens} out)")
+                    again = f"; retried after: {'; '.join(retried)}" if retried else ""
+                    log(f"{done}/{len(todo)} {key}: written ({usage.input_tokens} in, {usage.output_tokens} out{again})")
                 else:
                     result.failed.append(key)
                     log(f"{done}/{len(todo)} {key}: failed: {failure}")

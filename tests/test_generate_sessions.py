@@ -72,11 +72,11 @@ def test_a_second_run_skips_what_is_already_written(tmp_path):
 def test_a_new_write_version_reuses_the_facts(tmp_path, monkeypatch):
     store = make_store(tmp_path)
     run(store, ScriptedModel())
-    monkeypatch.setattr(sessions_module, "WRITE_VERSION", "detail-3")
+    monkeypatch.setattr(sessions_module, "WRITE_VERSION", "detail-next")
     again = ScriptedModel()
     result, _ = run(store, again)
     assert result.written == 2 and sorted(again.calls) == ["verify", "verify", "write", "write"]
-    assert store.read_json(detail_key(2025, "2025-STG201"))["promptVersion"] == "detail-3"
+    assert store.read_json(detail_key(2025, "2025-STG201"))["promptVersion"] == "detail-next"
 
 
 def test_a_changed_caption_starts_over(tmp_path):
@@ -104,9 +104,15 @@ def test_a_step_that_fails_twice_fails_the_session_and_keeps_the_facts(tmp_path)
 def test_a_bad_answer_is_asked_again_once(tmp_path):
     store = make_store(tmp_path)
     model = ScriptedModel(write=[write_answer(detail={"ko": "짧습니다.", "en": "Short."}), write_answer()])
-    result, _ = run(store, model, keys=["2025-CMP307"], concurrency=1)
+    result, logs = run(store, model, keys=["2025-CMP307"], concurrency=1)
     assert result.written == 1 and model.calls == ["facts", "write", "write", "verify"]
     assert (result.usage.input_tokens, result.usage.output_tokens) == (4000, 400)
+    assert any("2025-CMP307: written" in line and "retried after: write-up: detail.ko is too short" in line for line in logs)
+
+
+def test_a_session_written_at_the_first_try_logs_no_retry(tmp_path):
+    _, logs = run(make_store(tmp_path), ScriptedModel(), keys=["2025-CMP307"], concurrency=1)
+    assert not any("retried" in line for line in logs)
 
 
 def test_reported_sentences_are_removed_and_marks_are_fixed(tmp_path):
@@ -114,7 +120,7 @@ def test_reported_sentences_are_removed_and_marks_are_fixed(tmp_path):
     marked = KO_DETAIL.replace("벤치마크 결과를 보여 줍니다.", "벤치마크 → 결과를 보여 줍니다.")
     cleaned = marked.replace("근거 없는 문장입니다.", "").replace("까닭을 설명합니다. \n", "까닭을 설명합니다.\n")
     answer = write_answer(detail={"ko": marked, "en": write_answer()["detail"]["en"]})
-    reported = {"unsupported": [{"lang": "ko", "field": "detail", "sentence": "근거 없는 문장입니다.", "reason": "not said"}]}
+    reported = {"unsupported": [{"lang": "ko", "field": "detail", "sentence": "근거 없는 문장입니다.", "reason": "not said", "verdict": "unsupported"}]}
     fix = {"oneLine": answer["oneLine"]["ko"], "summaryText": answer["summary"]["ko"]["text"],
            "points": answer["summary"]["ko"]["points"], "chapterTitles": ["소개", "성능"],
            "detail": cleaned.replace("벤치마크 → 결과를", "벤치마크 결과를")}
@@ -128,7 +134,7 @@ def test_reported_sentences_are_removed_and_marks_are_fixed(tmp_path):
 
 def test_a_flagged_sentence_that_cannot_be_cut_fails_the_session(tmp_path):
     store = make_store(tmp_path)
-    flagged = {"unsupported": [{"lang": "ko", "field": "oneLine", "sentence": write_answer()["oneLine"]["ko"], "reason": "x"}]}
+    flagged = {"unsupported": [{"lang": "ko", "field": "oneLine", "sentence": write_answer()["oneLine"]["ko"], "reason": "x", "verdict": "unsupported"}]}
     model = ScriptedModel(verify=[flagged])
     result, logs = run(store, model, keys=["2025-CMP307"], concurrency=1)
     assert result.written == 0 and result.failed == ["2025-CMP307"]

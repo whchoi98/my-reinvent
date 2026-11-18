@@ -141,8 +141,10 @@ def test_write_up_fails_with_the_tokens_it_spent():
 
 
 def test_find_unsupported_sends_the_texts_and_returns_the_rows():
-    row = {"lang": "ko", "field": "detail", "sentence": "근거 없는 문장입니다.", "reason": "not in the transcript"}
-    model = FakeModel({"unsupported": [row, "broken"]})
+    row = {"lang": "ko", "field": "detail", "sentence": "근거 없는 문장입니다.", "reason": "not in the transcript", "verdict": "unsupported"}
+    undecided = {"lang": "ko", "field": "detail", "sentence": "Arm 기반 프로세서를 고른 까닭을 설명합니다.", "reason": "no verdict given"}
+    spared = {"lang": "ko", "field": "detail", "sentence": "벤치마크 결과를 보여 줍니다.", "reason": "it is in the transcript", "verdict": "supported"}
+    model = FakeModel({"unsupported": [row, "broken", spared, undecided]})
     rows, _ = find_unsupported(model, session(), "[00:00] Hello.", assemble(answer()))
     assert rows == [row]
     assert '"oneLine"' in model.calls[0]["prompt"] and '"chapters"' not in model.calls[0]["prompt"].split("검증할 글(JSON):")[1]

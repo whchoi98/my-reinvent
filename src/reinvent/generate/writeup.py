@@ -10,7 +10,7 @@ from reinvent.generate.session_prompt import SYSTEM, source_block
 from reinvent.generate.style import has_hangul, style_problems
 from reinvent.normalize.model import Session
 
-WRITE_VERSION = "detail-2"
+WRITE_VERSION = "detail-3"
 WRITE_MAX_TOKENS = 32000
 VERIFY_MAX_TOKENS = 8000
 FIX_MAX_TOKENS = 16000
@@ -85,10 +85,12 @@ _WRITE_TASK = """\
 VERIFY_SCHEMA = {
     "type": "object", "additionalProperties": False, "required": ["unsupported"],
     "properties": {"unsupported": {"type": "array", "items": {
-        "type": "object", "additionalProperties": False, "required": ["lang", "field", "sentence", "reason"],
+        # The verdict comes after the reason: the model writes down what it found, then decides.
+        "type": "object", "additionalProperties": False, "required": ["lang", "field", "sentence", "reason", "verdict"],
         "properties": {"lang": {"type": "string", "enum": ["ko", "en"]},
                        "field": {"type": "string", "enum": ["oneLine", "summary", "detail"]},
-                       "sentence": _TEXT, "reason": _TEXT}}}},
+                       "sentence": _TEXT, "reason": _TEXT,
+                       "verdict": {"type": "string", "enum": ["unsupported", "supported"]}}}}},
 }
 
 VERIFY_TASK = """\
@@ -99,6 +101,7 @@ VERIFY_TASK = """\
 - 목록에 넣은 문장은 글에서 지워진다. 근거가 있는 문장, 조금 다르게 표현했을 뿐인 문장, 판단이 서지 않는 문장은 목록에 넣지 않는다.
 - 소제목(## 으로 시작하는 줄)과 시각 링크([mm:ss](#t=초))는 검증하지 않는다.
 - sentence에는 글에 있는 문장 하나를 한 글자도 바꾸지 않고 그대로 옮긴다. 여러 줄을 한 항목에 담지 않는다.
+- 항목마다 reason에 대본에서 확인한 내용을 먼저 쓰고, 그에 따라 verdict를 정한다. 대본과 설명문에 근거가 없다고 확신하면 "unsupported", 근거가 있거나 판단이 서지 않으면 "supported"다. "unsupported"인 문장만 지워진다.
 - 문제가 없으면 빈 목록을 답한다.
 
 검증할 글(JSON):
@@ -228,11 +231,16 @@ def write_up(model: JsonModel, session: Session, transcript: str, facts: dict) -
 
 
 def find_unsupported(model: JsonModel, session: Session, transcript: str, texts: dict) -> tuple[list[dict], Usage]:
-    """Call 3: the sentences of the texts that the transcript does not support."""
+    """Call 3: the sentences of the texts that the transcript does not support.
+
+    The model sometimes lists a sentence and then finds support for it, so each row carries a verdict
+    and only the rows it still calls unsupported are returned.
+    """
     check = {name: texts[name] for name in ("oneLine", "summary", "detail")}
     prompt = source_block(session, transcript) + "\n\n" + VERIFY_TASK + json.dumps(check, ensure_ascii=False)
     answer, usage = model.complete(prompt, VERIFY_SCHEMA, VERIFY_MAX_TOKENS, system=SYSTEM)
-    return [row for row in answer.get("unsupported") or [] if isinstance(row, dict)], usage
+    rows = [row for row in answer.get("unsupported") or [] if isinstance(row, dict)]
+    return [row for row in rows if row.get("verdict") == "unsupported"], usage
 
 
 def _tidy(text: str) -> str:
