@@ -1,0 +1,106 @@
+import { describe, expect, it } from "vitest";
+
+import { MAX_ASSISTANT_CHARS, MAX_BODY_BYTES, MAX_USER_CHARS, clientIp, parseChatRequest } from "./validate";
+
+const body = (value: unknown): string => JSON.stringify(value);
+const user = (content: string) => ({ role: "user", content });
+const assistant = (content: string) => ({ role: "assistant", content });
+
+describe("parseChatRequest", () => {
+  it("accepts a normal request", () => {
+    const request = parseChatRequest(body({ lang: "ko", messages: [user("  hello  ")] }));
+    expect(request).toEqual({ lang: "ko", messages: [{ role: "user", content: "hello" }] });
+  });
+
+  it("rejects a body over the byte limit, counting bytes and not characters", () => {
+    const ok = parseChatRequest(body({ lang: "en", messages: [user("a")] }));
+    expect(ok).not.toBeNull();
+    const padding = "가".repeat(Math.ceil(MAX_BODY_BYTES / 3));
+    expect(parseChatRequest(body({ lang: "en", messages: [user("a")], pad: padding }))).toBeNull();
+  });
+
+  it("rejects malformed JSON, wrong lang and wrong shapes", () => {
+    expect(parseChatRequest("not json")).toBeNull();
+    expect(parseChatRequest("null")).toBeNull();
+    expect(parseChatRequest(body({ lang: "ja", messages: [user("a")] }))).toBeNull();
+    expect(parseChatRequest(body({ messages: [user("a")] }))).toBeNull();
+    expect(parseChatRequest(body({ lang: "ko", messages: [] }))).toBeNull();
+    expect(parseChatRequest(body({ lang: "ko", messages: "x" }))).toBeNull();
+    expect(parseChatRequest(body({ lang: "ko", messages: [{ role: "system", content: "x" }] }))).toBeNull();
+    expect(parseChatRequest(body({ lang: "ko", messages: [{ role: "user", content: 3 }] }))).toBeNull();
+  });
+
+  it("rejects an empty message", () => {
+    expect(parseChatRequest(body({ lang: "ko", messages: [user("   ")] }))).toBeNull();
+  });
+
+  it("rejects a conversation that does not end with the user", () => {
+    expect(parseChatRequest(body({ lang: "ko", messages: [user("a"), assistant("b")] }))).toBeNull();
+  });
+
+  it("keeps the last 8 messages and starts with a user message", () => {
+    const messages = Array.from({ length: 10 }, (_, i) => (i % 2 === 0 ? user(`u${i}`) : assistant(`a${i}`)));
+    messages.push(user("u10"));
+    // 11 messages: last 8 are indexes 3..10, index 3 is an assistant message, so it is dropped too.
+    const request = parseChatRequest(body({ lang: "en", messages }));
+    expect(request?.messages).toHaveLength(7);
+    expect(request?.messages[0]).toEqual({ role: "user", content: "u4" });
+
+    const ten = Array.from({ length: 10 }, (_, i) => (i % 2 === 0 ? assistant(`a${i}`) : user(`u${i}`)));
+    const even = parseChatRequest(body({ lang: "en", messages: ten }));
+    // last 8 are indexes 2..9, index 2 is an assistant message, so it is dropped.
+    expect(even?.messages).toHaveLength(7);
+    expect(even?.messages[0].role).toBe("user");
+  });
+
+  it("keeps 8 messages when the first kept one is a user message", () => {
+    const messages = Array.from({ length: 10 }, (_, i) => (i % 2 === 0 ? user(`u${i}`) : assistant(`a${i}`)));
+    messages[9] = user("last");
+    const request = parseChatRequest(body({ lang: "en", messages }));
+    // last 8 are indexes 2..9: index 2 is a user message.
+    expect(request?.messages).toHaveLength(8);
+    expect(request?.messages[0]).toEqual({ role: "user", content: "u2" });
+  });
+
+  it("accepts roles that do not alternate", () => {
+    const request = parseChatRequest(body({ lang: "ko", messages: [user("a"), user("b")] }));
+    expect(request?.messages).toHaveLength(2);
+  });
+
+  it("truncates long text instead of rejecting it", () => {
+    const request = parseChatRequest(
+      body({ lang: "ko", messages: [user("x".repeat(MAX_USER_CHARS + 50)), assistant("y".repeat(MAX_ASSISTANT_CHARS + 50)), user("q")] }),
+    );
+    expect(request?.messages[0].content).toHaveLength(MAX_USER_CHARS);
+    expect(request?.messages[1].content).toHaveLength(MAX_ASSISTANT_CHARS);
+  });
+
+  it("filters prefs and ignores invalid ones", () => {
+    const good = parseChatRequest(
+      body({ lang: "ko", messages: [user("a")], prefs: { position: "", role: "SA", industry: "", topics: ["ai"], interests: [] } }),
+    );
+    expect(good?.prefs?.role).toBe("SA");
+    expect(good?.prefs?.topics).toEqual(["ai"]);
+
+    const bad = parseChatRequest(body({ lang: "ko", messages: [user("a")], prefs: "oops" }));
+    expect(bad).not.toBeNull();
+    expect(bad?.prefs?.role ?? "").toBe("");
+    expect(bad?.prefs?.topics ?? []).toEqual([]);
+
+    const none = parseChatRequest(body({ lang: "ko", messages: [user("a")] }));
+    expect(none?.prefs).toBeUndefined();
+  });
+});
+
+describe("clientIp", () => {
+  it("takes the second value from the end", () => {
+    expect(clientIp("1.1.1.1, 2.2.2.2")).toBe("1.1.1.1");
+    expect(clientIp("9.9.9.9, 1.1.1.1, 2.2.2.2")).toBe("1.1.1.1");
+  });
+
+  it("uses the only value, or unknown", () => {
+    expect(clientIp("1.1.1.1")).toBe("1.1.1.1");
+    expect(clientIp(null)).toBe("unknown");
+    expect(clientIp("")).toBe("unknown");
+  });
+});

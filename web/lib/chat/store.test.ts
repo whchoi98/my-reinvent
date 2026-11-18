@@ -1,0 +1,131 @@
+import { describe, expect, it } from "vitest";
+
+import { DynamoStore, MemoryStore, answerKey, microUsd, visitorId } from "./store";
+
+describe("visitorId", () => {
+  it("changes with the day and does not contain the address", () => {
+    const a = visitorId("203.0.113.9", "2026-11-18");
+    expect(a).toMatch(/^[0-9a-f]{32}$/);
+    expect(a).not.toContain("203.0.113.9");
+    expect(a).not.toBe(visitorId("203.0.113.9", "2026-11-19"));
+    expect(a).toBe(visitorId("203.0.113.9", "2026-11-18"));
+    expect(a).not.toBe(visitorId("203.0.113.10", "2026-11-18"));
+  });
+});
+
+describe("answerKey", () => {
+  it("ignores case, spacing and trailing punctuation", () => {
+    const key = answerKey("en", "What is  Bedrock");
+    expect(key).toMatch(/^[0-9a-f]{40}$/);
+    expect(answerKey("en", "  what is bedrock?! ")).toBe(key);
+    expect(answerKey("en", "WHAT IS BEDROCK.")).toBe(key);
+    expect(answerKey("ko", "베드록이 뭐야。")).toBe(answerKey("ko", "베드록이 뭐야"));
+  });
+
+  it("differs by language and by question", () => {
+    expect(answerKey("ko", "hello")).not.toBe(answerKey("en", "hello"));
+    expect(answerKey("en", "hello")).not.toBe(answerKey("en", "hello there"));
+  });
+});
+
+describe("microUsd", () => {
+  it("prices tokens and rounds up", () => {
+    expect(microUsd(15000, 600)).toBe(1800);
+    expect(microUsd(1, 0)).toBe(1);
+    expect(microUsd(0, 0)).toBe(0);
+  });
+});
+
+describe("MemoryStore", () => {
+  it("counts requests per visitor and window, and forgets after the ttl", async () => {
+    let now = 1_000_000;
+    const store = new MemoryStore(() => now);
+    expect(await store.countRequest("v", 1, 60)).toBe(1);
+    expect(await store.countRequest("v", 1, 60)).toBe(2);
+    expect(await store.countRequest("v", 2, 60)).toBe(1);
+    expect(await store.countRequest("w", 1, 60)).toBe(1);
+    now += 61_000;
+    expect(await store.countRequest("v", 1, 60)).toBe(1);
+  });
+
+  it("sums spend per day", async () => {
+    const store = new MemoryStore();
+    expect(await store.spentToday("2026-11-18")).toBe(0);
+    await store.addSpend("2026-11-18", 100);
+    await store.addSpend("2026-11-18", 50);
+    await store.addSpend("2026-11-19", 7);
+    expect(await store.spentToday("2026-11-18")).toBe(150);
+    expect(await store.spentToday("2026-11-19")).toBe(7);
+  });
+
+  it("returns a cached answer until it expires", async () => {
+    let now = 1_000_000;
+    const store = new MemoryStore(() => now);
+    expect(await store.cachedAnswer("k")).toBeNull();
+    await store.rememberAnswer("k", "answer", 100);
+    expect(await store.cachedAnswer("k")).toBe("answer");
+    now += 101_000;
+    expect(await store.cachedAnswer("k")).toBeNull();
+  });
+});
+
+type Sent = { name: string; input: Record<string, unknown> };
+
+function fake(replies: unknown[] = []) {
+  const sent: Sent[] = [];
+  const client = {
+    send: async (command: { constructor: { name: string }; input: Record<string, unknown> }) => {
+      sent.push({ name: command.constructor.name, input: command.input });
+      return replies.shift() ?? {};
+    },
+  };
+  return { sent, client: client as never };
+}
+
+describe("DynamoStore", () => {
+  const now = () => 1_700_000_000_000;
+  const sec = 1_700_000_000;
+
+  it("adds one request and returns the new count", async () => {
+    const { sent, client } = fake([{ Attributes: { n: 3 } }]);
+    const count = await new DynamoStore(client, "t", now).countRequest("vis", 42, 600);
+    expect(count).toBe(3);
+    expect(sent[0].name).toBe("UpdateCommand");
+    expect(sent[0].input).toMatchObject({
+      TableName: "t",
+      Key: { pk: "rate#vis#42" },
+      UpdateExpression: "ADD n :one SET expiresAt = :ttl",
+      ExpressionAttributeValues: { ":one": 1, ":ttl": sec + 600 },
+      ReturnValues: "UPDATED_NEW",
+    });
+  });
+
+  it("reads and adds the daily spend", async () => {
+    const { sent, client } = fake([{ Item: { pk: "spend#d", n: 900 } }, {}, {}]);
+    const store = new DynamoStore(client, "t", now);
+    expect(await store.spentToday("2026-11-18")).toBe(900);
+    expect(await store.spentToday("2026-11-19")).toBe(0);
+    await store.addSpend("2026-11-18", 25);
+    expect(sent[0].name).toBe("GetCommand");
+    expect(sent[0].input).toMatchObject({ TableName: "t", Key: { pk: "spend#2026-11-18" } });
+    expect(sent[2].name).toBe("UpdateCommand");
+    expect(sent[2].input).toMatchObject({
+      Key: { pk: "spend#2026-11-18" },
+      UpdateExpression: "ADD n :amount SET expiresAt = :ttl",
+      ExpressionAttributeValues: { ":amount": 25, ":ttl": sec + 2 * 86400 },
+    });
+  });
+
+  it("stores and reads answers, ignoring expired ones", async () => {
+    const { sent, client } = fake([{}, { Item: { answer: "hi", expiresAt: sec + 10 } }, { Item: { answer: "old", expiresAt: sec - 1 } }, {}]);
+    const store = new DynamoStore(client, "t", now);
+    await store.rememberAnswer("k", "hi", 86400);
+    expect(sent[0].name).toBe("PutCommand");
+    expect(sent[0].input).toMatchObject({ TableName: "t", Item: { pk: "answer#k", answer: "hi", expiresAt: sec + 86400 } });
+    expect(await store.cachedAnswer("k")).toBe("hi");
+    expect(sent[1].name).toBe("GetCommand");
+    expect(sent[1].input).toMatchObject({ Key: { pk: "answer#k" } });
+    expect(await store.cachedAnswer("k")).toBeNull();
+    expect(await store.cachedAnswer("missing")).toBeNull();
+  });
+});
