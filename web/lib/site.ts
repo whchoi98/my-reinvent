@@ -3,29 +3,36 @@ export type Lang = (typeof LANGS)[number];
 
 export const YEARS = [2026, 2025] as const;
 export type Year = (typeof YEARS)[number];
+export const DEFAULT_YEAR: Year = 2026;
 
 export function isLang(value: string): value is Lang {
   return (LANGS as readonly string[]).includes(value);
 }
 
-/** Path of the session index that the pipeline publishes for one year and language. */
+export function toYear(value: string): Year | null {
+  const year = YEARS.find((candidate) => String(candidate) === value);
+  return year ?? null;
+}
+
+/** Session keys look like "2026-ANT319" or "2025-yt-<videoId>". */
+export const KEY_PATTERN = /^\d{4}-[A-Za-z0-9_-]{1,60}$/;
+
+export type EventInfo = { start: string; end: string; utcOffsetMinutes: number; hasSchedule: boolean };
+
+/** Event weeks. Times in the data are local to Las Vegas (UTC-8 on these dates). */
+export const EVENTS: Record<Year, EventInfo> = {
+  2026: { start: "2026-11-30", end: "2026-12-04", utcOffsetMinutes: -480, hasSchedule: true },
+  2025: { start: "2025-12-01", end: "2025-12-05", utcOffsetMinutes: -480, hasSchedule: false },
+};
+
 export function indexUrl(year: Year, lang: Lang): string {
   return `/data/${year}/index.${lang}.json`;
 }
 
-export const TEXT: Record<Lang, { title: string; notice: string; sessions: string; loading: string; failed: string }> = {
-  ko: {
-    title: "re:Invent 세션 안내",
-    notice: "AWS 공식 사이트가 아닌 비공식 정리 사이트입니다.",
-    sessions: "세션",
-    loading: "불러오는 중",
-    failed: "데이터를 불러오지 못했습니다",
-  },
-  en: {
-    title: "re:Invent Session Guide",
-    notice: "An unofficial guide. This is not an AWS site.",
-    sessions: "sessions",
-    loading: "Loading",
-    failed: "Could not load the data",
-  },
-};
+export function sessionUrl(year: Year, key: string): string {
+  return `/data/${year}/sessions/${key}.json`;
+}
+
+export function whatsNewUrl(year: Year): string {
+  return `/data/whatsnew/${year}.json`;
+}

@@ -27,6 +27,8 @@ tfplan
 web/.next/
 web/next-env.d.ts
 *.tsbuildinfo
+web/public/data
+web/public/img
 
 # deployment values that must not be committed
 .kubeconfig

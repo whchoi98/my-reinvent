@@ -1,24 +1,27 @@
 import { notFound } from "next/navigation";
 
-import { TEXT, YEARS, isLang } from "@/lib/site";
+import { YEARS, isLang } from "@/lib/site";
+import { text } from "@/lib/text";
 
 import { SessionCount } from "./session-count";
 
 export default async function Home({ params }: { params: Promise<{ lang: string }> }) {
   const { lang } = await params;
   if (!isLang(lang)) notFound();
-  const text = TEXT[lang];
+  const t = text(lang);
   return (
-    <main style={{ maxWidth: 960, margin: "0 auto", padding: "48px 16px" }}>
-      <h1>{text.title}</h1>
-      <p>{text.notice}</p>
-      <ul>
-        {YEARS.map((year) => (
-          <li key={year}>
-            re:Invent {year}: <SessionCount year={year} lang={lang} />
-          </li>
-        ))}
-      </ul>
+    <main>
+      <div className="wrap">
+        <h1>{t.title}</h1>
+        <p>{t.foot1}</p>
+        <ul>
+          {YEARS.map((year) => (
+            <li key={year}>
+              re:Invent {year}: <SessionCount year={year} lang={lang} />
+            </li>
+          ))}
+        </ul>
+      </div>
     </main>
   );
 }

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { LANGS, TEXT, YEARS, indexUrl, isLang } from "./site";
+import { KEY_PATTERN, YEARS, indexUrl, isLang, sessionUrl, toYear, whatsNewUrl } from "./site";
 
 describe("site", () => {
   it("accepts only the two site languages", () => {
@@ -15,11 +15,17 @@ describe("site", () => {
     expect(indexUrl(2025, "en")).toBe("/data/2025/index.en.json");
   });
 
-  it("lists the newest year first and has text for every language", () => {
+  it("lists the newest year first", () => {
     expect([...YEARS]).toEqual([2026, 2025]);
-    for (const lang of LANGS) {
-      expect(TEXT[lang].title.length).toBeGreaterThan(0);
-      expect(TEXT[lang].notice.length).toBeGreaterThan(0);
-    }
+  });
+
+  it("parses years and builds data paths", () => {
+    expect(toYear("2026")).toBe(2026);
+    expect(toYear("2027")).toBeNull();
+    expect(toYear("")).toBeNull();
+    expect(sessionUrl(2025, "2025-CMP307")).toBe("/data/2025/sessions/2025-CMP307.json");
+    expect(whatsNewUrl(2026)).toBe("/data/whatsnew/2026.json");
+    expect(KEY_PATTERN.test("2025-yt-Sh0Ro00_rpA")).toBe(true);
+    expect(KEY_PATTERN.test("../etc")).toBe(false);
   });
 });

@@ -2,7 +2,8 @@
 
 import { useEffect, useState } from "react";
 
-import { TEXT, indexUrl, type Lang, type Year } from "@/lib/site";
+import { indexUrl, type Lang, type Year } from "@/lib/site";
+import { text } from "@/lib/text";
 
 type State = { status: "loading" } | { status: "ready"; count: number } | { status: "failed" };
 
@@ -25,12 +26,12 @@ export function SessionCount({ year, lang }: { year: Year; lang: Lang }) {
     };
   }, [year, lang]);
 
-  const text = TEXT[lang];
-  if (state.status === "loading") return <span>{text.loading}</span>;
-  if (state.status === "failed") return <span>{text.failed}</span>;
+  const t = text(lang);
+  if (state.status === "loading") return <span>{t.loading}</span>;
+  if (state.status === "failed") return <span>{t.failed}</span>;
   return (
     <span>
-      {state.count.toLocaleString(lang)} {text.sessions}
+      {state.count.toLocaleString(lang)} {t.sessions}
     </span>
   );
 }

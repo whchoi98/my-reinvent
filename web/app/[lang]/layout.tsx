@@ -1,8 +1,15 @@
+import "pretendard/dist/web/variable/pretendardvariable-dynamic-subset.css";
+import "../globals.css";
+
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import type { ReactNode } from "react";
 
-import { LANGS, TEXT, isLang } from "@/lib/site";
+import { SiteFooter } from "@/components/site-footer";
+import { SiteHeader } from "@/components/site-header";
+import { LANGS, isLang } from "@/lib/site";
+import { text } from "@/lib/text";
+import { THEME_SCRIPT } from "@/lib/theme";
 
 export const dynamicParams = false;
 
@@ -12,7 +19,9 @@ export function generateStaticParams() {
 
 export async function generateMetadata({ params }: { params: Promise<{ lang: string }> }): Promise<Metadata> {
   const { lang } = await params;
-  return { title: isLang(lang) ? TEXT[lang].title : "re:Invent" };
+  if (!isLang(lang)) return { title: "re:Invent" };
+  const title = text(lang).title;
+  return { title: { default: title, template: `%s | ${title}` } };
 }
 
 export default async function RootLayout({
@@ -25,8 +34,16 @@ export default async function RootLayout({
   const { lang } = await params;
   if (!isLang(lang)) notFound();
   return (
-    <html lang={lang}>
-      <body style={{ margin: 0, fontFamily: "system-ui, sans-serif" }}>{children}</body>
+    <html lang={lang} suppressHydrationWarning>
+      <head>
+        <meta name="color-scheme" content="light dark" />
+        <script dangerouslySetInnerHTML={{ __html: THEME_SCRIPT }} />
+      </head>
+      <body>
+        <SiteHeader lang={lang} />
+        {children}
+        <SiteFooter lang={lang} />
+      </body>
     </html>
   );
 }
