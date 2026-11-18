@@ -6,7 +6,7 @@ from reinvent.normalize.model import Session
 
 GAP_MS = 30_000  # a paragraph closes at the first sentence end after this much speech
 HARD_MS = 75_000  # or here when no sentence end comes (automatic captions without punctuation)
-_SENTENCE_END = (".", "?", "!", '."', '?"', '!"')
+_SENTENCE_END = (".", "?", "!", '."', '?"', '!"', ".”", "?”", "!”")
 
 
 def stamp(seconds: int) -> str:
@@ -28,7 +28,10 @@ def paragraphs(json3: dict) -> list[tuple[int, str]]:
         text = " ".join(spoken.split())
         if not text:
             continue
-        at = int(event.get("tStartMs") or 0)
+        at = event.get("tStartMs") or 0
+        if isinstance(at, bool) or not isinstance(at, (int, float)):
+            continue
+        at = int(at)
         if start is None:
             start = at
         parts.append(text)

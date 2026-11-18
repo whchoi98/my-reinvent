@@ -10,7 +10,7 @@ from reinvent.generate.session_prompt import SYSTEM, source_block
 from reinvent.generate.style import has_hangul, style_problems
 from reinvent.normalize.model import Session
 
-WRITE_VERSION = "detail-1"
+WRITE_VERSION = "detail-2"
 WRITE_MAX_TOKENS = 32000
 VERIFY_MAX_TOKENS = 8000
 FIX_MAX_TOKENS = 16000
@@ -19,8 +19,13 @@ MAX_REMOVED_SHARE = 0.3  # a write-up that loses more than this to verification 
 
 _TARGET = re.compile(r"\]\(([^)]*)\)")
 _IMAGE = re.compile(r"!\[[^\]]*\]\([^)]*\)")
+_IMAGE_START = re.compile(r"!\[[^\]]*\]\(")
 _REFERENCE = re.compile(r"(?m)^[ \t]{0,3}\[[^\]]+\]:")
-_ADDRESS = re.compile(r"<[A-Za-z][A-Za-z0-9+.-]{1,31}:[^\s>]+>|\w@\w")
+_ADDRESS = re.compile(r"<[A-Za-z][A-Za-z0-9+.-]{1,31}:[^\s>]+>|\w@[\w-]+\.\w")
+_CODE = re.compile(r"```.*?```|`[^`\n]*`", re.DOTALL)
+_OPENERS = "(\"'“‘*_"
+_CLOSERS = ")\"'”’*_"
+_EMPTY_WRAPPER = re.compile(r"[ ]?(?:\(\s*\)|\"\s*\"|“\s*”|'\s*'|‘\s*’|\*\*\s*\*\*|__\s*__)(?=[ \n]|$)")
 _SETEXT = re.compile(r"(?m)^.*\S.*\n=+[ \t]*$")
 _TIME_TARGET = re.compile(r"^#t=(\d+)$")
 _TIME_LINK_LINE = re.compile(r"^\[[0-9:]+\]\(#t=\d+\)$")
@@ -63,7 +68,8 @@ _WRITE_TASK = """\
   - 장 안에서는 발표자가 설명한 배경, 구조, 동작 방식, 권고, 사례, 수치를 문단으로 풀어 쓴다. 나열이 자연스러운 곳만 목록을 쓴다.
   - 비교가 있으면 표를 쓴다. 코드나 명령은 대본에 나온 것만 쓴다.
   - 시각 링크 말고는 링크를 쓰지 않는다. 웹 주소(URL)와 그림도 쓰지 않는다.
-  - 마지막에 "## 정리"(영어는 "## Takeaways")를 두고 실무에 가져갈 점을 3개에서 5개 쓴다. 이 소제목에는 시각 링크를 달지 않는다.
+  - 마지막에 "## 정리"(영어는 "## Takeaways")를 두고 발표의 핵심을 3개에서 5개로 간추린다(10분 이하의 발표는 2개에서 3개). 발표자가 실제로 말한 사실과 권고만 쓴다. 발표자가 하지 않은 권고나 행동 지침을 만들지 않는다. 이 소제목에는 시각 링크를 달지 않는다.
+  - 발표자의 이름, 직함, 소속은 추출 결과에 있는 것만 쓴다.
   - 분량은 한국어 {ko}자 안팎, 영어 {en}단어 안팎.
 
 한국어 문체:
@@ -89,6 +95,7 @@ VERIFY_TASK = """\
 
 - 근거가 없는 수치, 고객 이름, 기능, 효과, 발표자가 하지 않은 권고가 든 문장을 고른다.
 - 표현을 바꿔 쓴 것, 여러 문장을 합쳐 요약한 것, 받아쓰기 오류를 바로잡은 표기는 문제 삼지 않는다.
+- 목록에 넣은 문장은 글에서 지워진다. 근거가 있는 문장, 조금 다르게 표현했을 뿐인 문장, 판단이 서지 않는 문장은 목록에 넣지 않는다.
 - 소제목(## 으로 시작하는 줄)과 시각 링크([mm:ss](#t=초))는 검증하지 않는다.
 - sentence에는 글에 있는 문장 하나를 한 글자도 바꾸지 않고 그대로 옮긴다. 여러 줄을 한 항목에 담지 않는다.
 - 문제가 없으면 빈 목록을 답한다.
@@ -127,7 +134,8 @@ def write_task(duration_sec: int) -> str:
 def link_problems(markdown: str, duration_sec: int) -> list[str]:
     """What a write-up may not contain: anything that renders as a link but a time link, a top-level heading."""
     problems: list[str] = []
-    if "![" in markdown:
+    markdown = _CODE.sub("", markdown)  # code is shown as it is: nothing in it becomes a link or a heading
+    if _IMAGE_START.search(markdown):
         problems.append("has an image")
     plain = _IMAGE.sub("", markdown)
     for target in _TARGET.findall(plain):
@@ -223,12 +231,15 @@ def find_unsupported(model: JsonModel, session: Session, transcript: str, texts:
 
 def _tidy(text: str) -> str:
     """Close the gaps a removed sentence leaves: an empty list item, a run of blank lines."""
+    text = _EMPTY_WRAPPER.sub("", text)
     return re.sub(r"\n{3,}", "\n\n", _EMPTY_BULLET.sub("", text)).strip()
 
 
 def _cut_all(text: str, sentence: str) -> str | None:
     """The text without every whole occurrence of the sentence, or None when it does not occur."""
-    spans = [m.span() for m in re.finditer(r"(?<!\S)" + re.escape(sentence) + r"(?!\S)", text)]
+    before = r"(?:(?<=^)|(?<=\s)|(?<=[" + re.escape(_OPENERS) + r"]))"
+    after = r"(?=$|\s|[" + re.escape(_CLOSERS) + r"])"
+    spans = [m.span() for m in re.finditer(before + re.escape(sentence) + after, text)]
     if not spans:
         return None
     for start, end in reversed(spans):
@@ -268,6 +279,14 @@ def remove_unsupported(texts: dict, unsupported: list[dict]) -> tuple[dict, list
             continue
         if field not in ("detail", "summary"):
             continue
+        points = result["summary"][lang]["points"] if field == "summary" else []
+        if field == "summary" and any(point.strip() == sentence for point in points):
+            if len(points) <= 2:
+                fail("the summary needs its points")
+                continue
+            result["summary"][lang]["points"] = [point for point in points if point.strip() != sentence]
+            removed.append({"lang": lang, "field": field, "sentence": sentence, "reason": str(row.get("reason") or "")})
+            continue
         if len(sentence) < 8:
             fail("too short to match safely")
             continue
@@ -286,15 +305,8 @@ def remove_unsupported(texts: dict, unsupported: list[dict]) -> tuple[dict, list
                     continue
                 summary["text"] = _tidy(cut)
             else:
-                points = summary["points"]
-                matches = [point for point in points if point.strip() == sentence]
-                if not matches:
-                    fail("not found in the text")
-                    continue
-                if len(points) <= 2:
-                    fail("the summary needs its points")
-                    continue
-                summary["points"] = [point for point in points if point.strip() != sentence]
+                fail("not found in the text")
+                continue
         removed.append({"lang": lang, "field": field, "sentence": sentence, "reason": str(row.get("reason") or "")})
     for lang in LANGS:
         before, after = len(texts["detail"][lang]), len(result["detail"][lang])

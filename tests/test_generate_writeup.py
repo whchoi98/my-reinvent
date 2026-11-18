@@ -189,6 +189,41 @@ def test_removing_too_much_fails_the_session():
         remove_unsupported(texts, [{"lang": "en", "field": "detail", "sentence": "First claim that is long enough.", "reason": "r"}])
 
 
+def test_code_is_not_checked_for_links_or_headings():
+    fenced = "```bash\n# install deps\ncurl https://example.com/x\nssh user@host\nlet v = vec![1];\n```"
+    assert link_problems(fenced, 2649) == []
+    assert link_problems("# install deps\ncurl https://example.com/x", 2649) != []
+    assert link_problems("Open `https://example.com` now.", 2649) == []
+    assert link_problems("```\n# never closed\n", 2649) == ["has a top-level heading"]
+
+
+def test_prose_with_brackets_and_at_signs_is_fine():
+    assert link_problems("Use vec![1] in Rust. Lambda@Edge runs at the edge. Run ssh user@host.", 2649) == []
+    assert link_problems("write to ana@example.com", 2649) == ["has an address"]
+
+
+@pytest.mark.parametrize("text", [
+    '앞 문장입니다. (지울 문장입니다.) 뒤 문장입니다.',
+    '앞 문장입니다. "지울 문장입니다." 뒤 문장입니다.',
+    '앞 문장입니다. **지울 문장입니다.** 뒤 문장입니다.',
+])
+def test_a_flagged_sentence_inside_marks_is_cut_with_its_marks(text):
+    texts = assemble(answer())
+    texts["detail"]["ko"] = KO_DETAIL.strip() + "\n\n" + text
+    cleaned, removed, unresolved = remove_unsupported(texts, [row("지울 문장입니다.")])
+    assert cleaned["detail"]["ko"].endswith("앞 문장입니다. 뒤 문장입니다.") and len(removed) == 1 and unresolved == []
+
+
+def test_a_five_character_point_is_dropped_when_three_exist():
+    texts = assemble(answer())
+    texts["summary"]["ko"]["points"] = ["첫째 점입니다", "짧은 점이다", "셋째 점입니다"]
+    cleaned, removed, unresolved = remove_unsupported(texts, [row("짧은 점이다", field="summary")])
+    assert cleaned["summary"]["ko"]["points"] == ["첫째 점입니다", "셋째 점입니다"] and unresolved == []
+    texts["summary"]["ko"]["points"] = ["짧은 점", "셋째 점입니다"]
+    _, _, unresolved = remove_unsupported(texts, [row("짧은 점", field="summary")])
+    assert [item["reason"] for item in unresolved] == ["the summary needs its points"]
+
+
 def row(sentence, field="detail", lang="ko", reason="r"):
     return {"lang": lang, "field": field, "sentence": sentence, "reason": reason}
 

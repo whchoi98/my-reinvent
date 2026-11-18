@@ -43,6 +43,11 @@ def test_rolling_automatic_events_and_broken_rows_are_skipped():
     assert paragraphs(json3) == [(0, "hello world")]
 
 
+def test_an_event_with_a_broken_start_is_skipped_and_curly_quotes_end_a_sentence():
+    json3 = {"events": [event("later", "skipped"), event(0, "Start here."), event(31_000, "That was it.”"), event(40_000, "Next.")]}
+    assert paragraphs(json3) == [(0, "Start here. That was it.”"), (40, "Next.")]
+
+
 def test_render_puts_the_start_time_before_each_paragraph():
     assert render([(0, "One."), (3725, "Two.")]) == "[00:00] One.\n[1:02:05] Two."
 

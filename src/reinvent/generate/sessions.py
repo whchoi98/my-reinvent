@@ -152,13 +152,17 @@ def generate_sessions(
 
     with ThreadPoolExecutor(max_workers=max(1, concurrency)) as pool:
         futures = [pool.submit(work, item) for item in todo]
-        for done, future in enumerate(as_completed(futures), start=1):
-            key, failure, usage = future.result()
-            result.usage.add(usage)
-            if failure is None:
-                result.written += 1
-                log(f"{done}/{len(todo)} {key}: written ({usage.input_tokens} in, {usage.output_tokens} out)")
-            else:
-                result.failed.append(key)
-                log(f"{done}/{len(todo)} {key}: failed: {failure}")
+        try:
+            for done, future in enumerate(as_completed(futures), start=1):
+                key, failure, usage = future.result()
+                result.usage.add(usage)
+                if failure is None:
+                    result.written += 1
+                    log(f"{done}/{len(todo)} {key}: written ({usage.input_tokens} in, {usage.output_tokens} out)")
+                else:
+                    result.failed.append(key)
+                    log(f"{done}/{len(todo)} {key}: failed: {failure}")
+        except BaseException:
+            pool.shutdown(wait=True, cancel_futures=True)  # queued sessions must not start and make paid calls
+            raise
     return result

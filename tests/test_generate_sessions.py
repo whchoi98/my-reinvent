@@ -1,3 +1,4 @@
+import time
 from datetime import datetime, timezone
 
 import pytest
@@ -72,11 +73,11 @@ def test_a_second_run_skips_what_is_already_written(tmp_path):
 def test_a_new_write_version_reuses_the_facts(tmp_path, monkeypatch):
     store = make_store(tmp_path)
     run(store, ScriptedModel())
-    monkeypatch.setattr(sessions_module, "WRITE_VERSION", "detail-2")
+    monkeypatch.setattr(sessions_module, "WRITE_VERSION", "detail-3")
     again = ScriptedModel()
     result, _ = run(store, again)
     assert result.written == 2 and sorted(again.calls) == ["verify", "verify", "write", "write"]
-    assert store.read_json(detail_key(2025, "2025-STG201"))["promptVersion"] == "detail-2"
+    assert store.read_json(detail_key(2025, "2025-STG201"))["promptVersion"] == "detail-3"
 
 
 def test_a_changed_caption_starts_over(tmp_path):
@@ -193,3 +194,20 @@ def test_a_caption_in_the_index_but_missing_on_disk_is_no_caption(tmp_path):
     assert any("2025-STG201: failed: no caption" in line for line in logs)
     result, _ = run(store, ScriptedModel())
     assert (result.written, result.failed) == (1, [])
+
+
+def test_a_failure_stops_the_queued_sessions(tmp_path):
+    codes = ("CMP307", "STG201", "AIM301")
+    sessions = [session(code, f"vid{code}", 1200) for code in codes]
+    store = make_store(tmp_path, videos=tuple(f"vid{code}" for code in codes))
+
+    class SlowAfterTheFirst(ScriptedModel):
+        def complete(self, prompt, schema, max_tokens, system=None):
+            if self.calls:
+                time.sleep(0.3)  # a session that is already running when the run stops
+            return super().complete(prompt, schema, max_tokens, system)
+
+    model = SlowAfterTheFirst(facts=[RuntimeError("boom")])
+    with pytest.raises(RuntimeError, match="boom"):
+        generate_sessions(store, Normalized(2025, sessions, {}), model, VOCABULARY, now=NOW, log=lambda line: None, concurrency=1)
+    assert model.calls.count("facts") <= 2 and "write" not in model.calls

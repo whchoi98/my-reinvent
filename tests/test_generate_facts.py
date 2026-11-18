@@ -111,3 +111,12 @@ def test_extract_facts_fails_with_the_tokens_it_spent():
     with pytest.raises(GenerateError, match="no usable chapter") as raised:
         extract_facts(FakeModel(answer(chapters=[])), session(), "[00:00] Hello.", VOCABULARY)
     assert raised.value.usage.output_tokens == 200
+
+
+def test_clean_facts_skips_odd_chapters_blank_features_and_extra_claims():
+    claims = [{"text": f"Claim {n}", "atSec": n} for n in range(20)]
+    services = [{"name": "Amazon EC2", "features": ["Graviton4", " ", ""]}]
+    chapters = ["bad", {"startSec": 0, "title": "Intro", "points": []}]
+    facts, _ = clean_facts(answer(chapters=chapters, claims=claims, services=services), VOCABULARY, 2649)
+    assert [chapter["title"] for chapter in facts["chapters"]] == ["Intro"]
+    assert facts["services"][0]["features"] == ["Graviton4"] and len(facts["claims"]) == 12

@@ -5,7 +5,7 @@ from reinvent.generate.bedrock import JsonModel, Usage
 from reinvent.generate.session_prompt import SYSTEM, source_block
 from reinvent.normalize.model import Session
 
-FACTS_VERSION = "facts-1"
+FACTS_VERSION = "facts-2"
 FACTS_MAX_TOKENS = 12000
 MAX_CHAPTERS = 20
 TAG_LIMITS = {"topics": 3, "interests": 4, "roles": 4, "industries": 2}
@@ -58,7 +58,7 @@ _TASK = """\
 - numbers: 대본에 나온 수치와 그 뜻, 나온 시각. 대본에 없는 수치는 넣지 않는다.
 - demos: 시연이나 코드 설명이 있으면 무엇을 보였는지와 시각. 없으면 빈 목록.
 - speakers: 대본이나 설명문에서 확인되는 발표자의 이름, 직함, 회사. 확인되지 않는 칸은 빈 문자열.
-- tags: 이 세션에 맞는 주제(topics, 1~3개), 관심 분야(interests, 0~4개), 이 세션이 도움이 될 역할(roles, 1~4개), 산업(industries, 특정 산업을 다룰 때만 0~2개).
+- tags: 이 세션에 맞는 주제(topics, 1~3개), 관심 분야(interests, 0~4개), 이 세션이 도움이 될 역할(roles, 1~4개), 산업(industries, 특정 산업을 다룰 때만 0~2개). 발표의 중심 내용에 분명히 맞는 것만 고른다. 개수를 채우려고 넣지 않는다. 주제는 가장 중심인 것부터 쓴다.
 """
 
 
@@ -84,7 +84,8 @@ def clean_facts(answer: dict, vocabulary: Vocabulary, duration_sec: int) -> tupl
     problems: list[str] = []
     chapters: list[dict] = []
     seen: set[int] = set()
-    for chapter in sorted(answer.get("chapters") or [], key=lambda row: row.get("startSec") or 0):
+    rows = [row for row in answer.get("chapters") or [] if isinstance(row, dict)]
+    for chapter in sorted(rows, key=lambda row: row.get("startSec") if isinstance(row.get("startSec"), int) else 0):
         start, title = chapter.get("startSec"), str(chapter.get("title") or "").strip()
         outside = not isinstance(start, int) or start < 0 or (duration_sec and start >= duration_sec)
         if outside or not title or start in seen:
@@ -105,7 +106,7 @@ def clean_facts(answer: dict, vocabulary: Vocabulary, duration_sec: int) -> tupl
         tags[name] = kept[: TAG_LIMITS[name]]
 
     services = [
-        {"name": row["name"], "features": [str(feature).strip() for feature in row["features"] or []]}
+        {"name": row["name"], "features": [str(feature).strip() for feature in row["features"] or [] if str(feature).strip()]}
         for row in _clean_rows(answer.get("services"), ("name", "features"))
     ]
     by_name = {english.casefold(): slug for slug, english in vocabulary.get("service", {}).items()}
@@ -115,7 +116,7 @@ def clean_facts(answer: dict, vocabulary: Vocabulary, duration_sec: int) -> tupl
 
     facts = {
         "chapters": chapters,
-        "claims": _clean_rows(answer.get("claims"), ("text", "atSec")),
+        "claims": _clean_rows(answer.get("claims"), ("text", "atSec"))[:12],
         "services": services,
         "serviceIds": service_ids,
         "customers": _clean_rows(answer.get("customers"), ("name", "what", "atSec")),
