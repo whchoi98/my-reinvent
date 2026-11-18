@@ -3,6 +3,7 @@
 
 /* Tokens. Without a stored choice the page follows the system setting; <html data-theme> holds a stored choice. */
 :root {
+  color-scheme: light;
   --navy: #232f3e;
   --navy-line: #3d4b5c;
   --navy-text: #ffffff;
@@ -29,6 +30,7 @@
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
+    color-scheme: dark;
     --navy: #1a2532;
     --navy-line: #324152;
     --navy-text-2: #b3bdc9;
@@ -47,6 +49,7 @@
   }
 }
 :root[data-theme="dark"] {
+  color-scheme: dark;
   --navy: #1a2532;
   --navy-line: #324152;
   --navy-text-2: #b3bdc9;
@@ -159,6 +162,7 @@ main { padding: 8px 0 56px; }
 .btn:hover { background: var(--line-soft); text-decoration: none; }
 .btn-primary { border-color: var(--accent); background: var(--accent); color: var(--on-accent); }
 .btn-primary:hover { border-color: var(--accent-hover); background: var(--accent-hover); }
+.btn:disabled, .btn:disabled:hover { border-color: var(--line); background: var(--line-soft); color: var(--text-2); cursor: not-allowed; }
 .search .btn { height: 48px; padding: 0 22px; }
 
 /* Personal picks */
@@ -228,6 +232,7 @@ main { padding: 8px 0 56px; }
 .tabs button:hover { color: var(--text); }
 .tabs button[aria-selected="true"] { color: var(--text); border-bottom-color: var(--accent); }
 .tabpanel { padding: 20px 0 0; }
+.tabpanel > .meta:first-child { margin: 0 0 12px; }
 .points { margin: 16px 0 0; padding: 0; list-style: none; }
 .points li { position: relative; padding: 9px 0 9px 22px; border-top: 1px solid var(--line-soft); }
 .points li::before { content: ""; position: absolute; left: 4px; top: 20px; width: 6px; height: 6px; background: var(--accent); }
@@ -251,6 +256,7 @@ main { padding: 8px 0 56px; }
 .rail { display: grid; gap: 16px; position: sticky; top: 16px; }
 .rail .panel { padding: 16px 18px; }
 .rail h2 { margin: 0 0 8px; font-size: 14px; font-weight: 700; color: var(--text-2); }
+.rail h2 + .tags { margin-top: 0; }
 .chapters { margin: 0; padding: 0; list-style: none; }
 .chapters button { display: grid; grid-template-columns: 50px minmax(0, 1fr); gap: 10px; width: 100%; padding: 7px 0; background: none; border: 0; border-top: 1px solid var(--line-soft); text-align: left; cursor: pointer; font-size: 14px; line-height: 1.45; }
 .chapters li:first-child button { border-top: 0; }
@@ -312,10 +318,10 @@ main { padding: 8px 0 56px; }
 .pin:hover { border-color: var(--text-2); color: var(--text); }
 .pin[aria-pressed="true"] { border-color: var(--text); color: var(--text); }
 .pin svg { width: 13px; height: 13px; }
-.tablewrap { overflow-x: auto; }
-.stable { width: 100%; border-collapse: collapse; font-size: 14px; }
+.tablewrap { position: relative; overflow-x: auto; }
+.stable { width: 100%; min-width: 720px; border-collapse: collapse; font-size: 14px; }
 .stable th { text-align: left; padding: 10px 12px; font-size: 13px; font-weight: 700; color: var(--text-2); border-bottom: 1px solid var(--line); white-space: nowrap; }
-.stable td { padding: 10px 12px; border-bottom: 1px solid var(--line-soft); vertical-align: top; }
+.stable td { padding: 10px 12px; border-bottom: 1px solid var(--line-soft); vertical-align: top; overflow-wrap: normal; }
 .stable tr:last-child td { border-bottom: 0; }
 .stable .mono { font-size: 13px; white-space: nowrap; }
 
@@ -326,14 +332,15 @@ main { padding: 8px 0 56px; }
 .aday h2 small { font-size: 13px; font-weight: 400; color: var(--text-2); }
 .alist { margin: 0; padding: 0 24px; list-style: none; }
 .aitem { display: grid; grid-template-columns: 112px minmax(0, 1fr) auto; gap: 16px; padding: 14px 0; border-top: 1px solid var(--line-soft); align-items: start; }
-.alist > li:first-child { border-top: 0; }
+.alist > li:first-child .aitem { border-top: 0; }
 .aitem time { font: 14px/1.5 var(--mono); }
 .aitem h3 { margin: 0; font-size: 16px; line-height: 1.4; font-weight: 600; }
 .aitem .tagline { margin: 4px 0 0; font-size: 13px; color: var(--text-2); }
 .badge { display: inline-block; margin-right: 8px; padding: 1px 6px; border: 1px solid var(--line); border-radius: 4px; font-size: 12px; font-weight: 600; color: var(--text-2); }
 .badge.mine { border-color: var(--text); color: var(--text); }
-.travel { padding: 6px 0 6px 128px; border-top: 1px dashed var(--line); font-size: 13px; color: var(--text-2); }
+.travel { margin: 0; padding: 6px 0 6px 128px; border-top: 1px dashed var(--line); font-size: 13px; color: var(--text-2); }
 .prefs-box { margin-top: 16px; }
+.aday > .meta { margin: 0 0 10px; }
 .prefs-box > summary { padding: 12px 18px; font-size: 14px; font-weight: 600; cursor: pointer; }
 .prefs-box .pick-form { border-right: 0; border-top: 1px solid var(--line); }
 
@@ -376,10 +383,11 @@ main { padding: 8px 0 56px; }
   .brand { flex: 1; }
   .nav { order: 3; flex: 0 0 100%; overflow-x: auto; margin: 4px -12px 0; }
   .nav a { padding: 8px 12px; white-space: nowrap; }
+  .nav a:focus-visible { outline-offset: -2px; }
   .cols, .pick, .dgrid { grid-template-columns: minmax(0, 1fr); }
   .dhead { flex-direction: column; align-items: flex-start; gap: 14px; }
   /* On narrow screens the chapters sit right under the video, before the summary. */
-  .dgrid { display: flex; flex-direction: column; gap: 16px; }
+  .dgrid { display: flex; flex-direction: column; gap: 16px; align-items: stretch; }
   .dmain, .rail { display: contents; }
   .video { order: 1; }
   .video-note { order: 2; margin-top: -8px; }
