@@ -32,12 +32,15 @@ done
 check "unknown year" "$(curl -s -o /dev/null -w '%{http_code}' "$BASE/ko/2027/sessions")" "404"
 check "session key of another year" "$(curl -s -o /dev/null -w '%{http_code}' "$BASE/ko/2026/sessions/2025-CMP307")" "404"
 
-expected_csp="$(grep -v '^$' "$ROOT/infra/terraform/edge/content-security-policy.txt" | paste -sd ';' - | sed 's/;/; /g')"
+# Same reading as Terraform and the preview: trim each line, drop empty lines, join with "; ".
+expected_csp="$(tr -d '\r' < "$ROOT/infra/terraform/edge/content-security-policy.txt" \
+  | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' | grep -v '^$' | paste -sd ';' - | sed 's/;/; /g')"
 
 # Every kind of response (page, data, image, build asset) carries the full header set.
 check_headers() {
   local name="$1" url="$2" raw header value
   raw="$(curl -s -o /dev/null -D - "$url" | tr -d '\r')"
+  check "status of $name" "$(printf '%s\n' "$raw" | awk 'NR==1 {print $2}')" "200"
   value="$(printf '%s\n' "$raw" | awk 'tolower($1)=="content-security-policy:" {sub(/^[^:]*: */, ""); print}')"
   check "csp of $name" "$value" "$expected_csp"
   raw="$(printf '%s\n' "$raw" | tr 'A-Z' 'a-z')"
@@ -55,19 +58,55 @@ check_headers() {
 check_headers "page" "$BASE/ko"
 check_headers "data" "$BASE/data/2026/index.ko.json"
 
-korean="$(curl -s --compressed "$BASE/data/2026/index.ko.json" | python3 -c '
+index_2026="$(curl -s --compressed "$BASE/data/2026/index.ko.json")"
+read -r korean total <<<"$(printf '%s' "$index_2026" | python3 -c '
 import json, re, sys
 sessions = json.load(sys.stdin)["sessions"]
-print(sum(1 for s in sessions if re.search("[가-힣]", s["oneLine"])))')"
-if [ "$korean" -gt 1500 ]; then
-  echo "ok    $korean sessions of 2026 have a Korean one-liner"
+print(sum(1 for s in sessions if re.search("[가-힣]", s["oneLine"])), len(sessions))')"
+if [ "$total" -gt 0 ] && [ $((korean * 4)) -ge $((total * 3)) ]; then
+  echo "ok    $korean of $total sessions of 2026 have a Korean one-liner"
 else
-  echo "FAIL  only $korean sessions of 2026 have a Korean one-liner"
+  echo "FAIL  only $korean of $total sessions of 2026 have a Korean one-liner (need 75%)"
   exit 1
 fi
-thumb="$(curl -s --compressed "$BASE/data/2025/index.ko.json" | python3 -c 'import json,sys; print(json.load(sys.stdin)["sessions"][0]["key"])')"
-check "thumbnail type" "$(curl -s -o /dev/null -w '%{content_type}' "$BASE/img/2025/$thumb.jpg")" "image/jpeg"
-check_headers "thumbnail" "$BASE/img/2025/$thumb.jpg"
+
+# Private folders must not be readable through the site.
+for private in /raw/youtube/2025/videos.json /work/abstract/2026/2026-KEY002.json; do
+  code="$(curl -s -o /dev/null -w '%{http_code}' "$BASE$private")"
+  if [ "$code" = "403" ] || [ "$code" = "404" ]; then
+    echo "ok    $private is not served ($code)"
+  else
+    echo "FAIL  $private answered $code"
+    exit 1
+  fi
+done
+
+for path in /data/2026/index.ko.json /data/2026/index.en.json /data/2025/index.ko.json /data/2025/index.en.json \
+  /data/whatsnew/2026.json /data/whatsnew/2025.json; do
+  check "status of $path" "$(curl -s -o /dev/null -w '%{http_code}' "$BASE$path")" "200"
+  check "type of $path" "$(curl -s -o /dev/null -w '%{content_type}' "$BASE$path")" "application/json"
+done
+
+first_key="$(printf '%s' "$index_2026" | python3 -c 'import json,sys; print(json.load(sys.stdin)["sessions"][0]["key"])')"
+detail="/data/2026/sessions/$first_key.json"
+check "status of $detail" "$(curl -s -o /dev/null -w '%{http_code}' "$BASE$detail")" "200"
+check "type of $detail" "$(curl -s -o /dev/null -w '%{content_type}' "$BASE$detail")" "application/json"
+
+# A 2025 session whose detail file names a thumbnail.
+index_2025="$(curl -s --compressed "$BASE/data/2025/index.ko.json")"
+thumb=""
+for key in $(printf '%s' "$index_2025" | python3 -c 'import json,sys; print(" ".join(s["key"] for s in json.load(sys.stdin)["sessions"][:20]))'); do
+  thumb="$(curl -s --compressed "$BASE/data/2025/sessions/$key.json" \
+    | python3 -c 'import json,sys; print(((json.load(sys.stdin).get("video") or {}).get("thumb")) or "")' 2>/dev/null || true)"
+  [ -n "$thumb" ] && break
+done
+if [ -z "$thumb" ]; then
+  echo "FAIL  none of the first 20 sessions of 2025 has a thumbnail in its detail file"
+  exit 1
+fi
+check "thumbnail status" "$(curl -s -o /dev/null -w '%{http_code}' "$BASE$thumb")" "200"
+check "thumbnail type" "$(curl -s -o /dev/null -w '%{content_type}' "$BASE$thumb")" "image/jpeg"
+check_headers "thumbnail" "$BASE$thumb"
 asset="$(curl -s "$BASE/ko" | grep -o '/_next/static/[^"]*\.\(css\|js\)' | head -1 || true)"
 if [ -z "$asset" ]; then
   echo "FAIL  no /_next/static asset found in the HTML of /ko"

@@ -55,11 +55,12 @@ scripts/verify-site.sh
 |---|---|
 | 웹 코드 | `scripts/build-web.sh`, `k8s/web/install.sh diff`, `k8s/web/install.sh apply` |
 | 데이터 | `uv run reinvent build --year <연도>`, `uv run reinvent build-whatsnew --year <연도>`, `scripts/publish-data.sh` |
+| 새 기기, 또는 `data/`를 지운 뒤 | 먼저 `scripts/pull-data.sh`로 `raw/`, `work/`, 그림을 내려받는다. 그러지 않고 `build`와 `publish-data.sh`를 돌리면 생성한 한국어 글이 없는 데이터가 만들어지고, `publish-data.sh`가 올리기를 거부한다 |
 | 생성한 글과 썸네일 | `uv run reinvent generate-abstracts --year 2026`, `uv run reinvent generate-whatsnew --year <연도>`, `uv run reinvent collect-thumbnails --year 2025`을 돌린 뒤 위의 데이터 줄을 실행한다. 생성 명령은 Bedrock의 Sonnet 5.5를 부르므로 비용이 든다. 이미 만든 항목은 다시 만들지 않는다 |
 | 매니페스트 | `k8s/web/install.sh diff`, `k8s/web/install.sh apply` |
 | CloudFront, WAF | `terraform -chdir=infra/terraform/edge apply` |
 
-데이터는 CloudFront가 5분 동안 캐시한다. 올린 뒤 5분 안에 반영된다.
+데이터는 CloudFront가 5분 동안, 그림은 하루 동안 캐시한다. 데이터는 올린 뒤 5분 안에 반영된다.
 
 ## 내리기
 
@@ -73,6 +74,7 @@ terraform -chdir=infra/terraform/base destroy
 
 ## 주의
 
+- `work/`는 한 곳에서만 쓴다. 지금은 이 저장소의 `data/work/`이고, 생성 작업을 클러스터로 옮기면 그쪽이 쓰고 로컬은 `pull-data.sh`로 받기만 한다.
 - 클러스터 `ow-on-gpu`는 다른 실습과 함께 쓴다. `reinvent` 네임스페이스와 `reinvent` NodePool 밖의 자원은 건드리지 않는다.
 - `infra/terraform/edge`는 Ingress가 만든 ALB를 태그로 찾는다. Ingress를 지우고 다시 만들면 ALB가 바뀌므로 `edge`를 다시 적용한다.
 - WAF는 IP 하나가 5분에 10,000번 넘게 요청하면 막는다. 행사장처럼 여러 사람이 같은 IP로 접속하는 환경을 고려해 높게 잡았다. 값은 `waf_rate_limit` 변수로 바꾼다.

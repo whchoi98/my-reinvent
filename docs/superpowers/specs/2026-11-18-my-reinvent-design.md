@@ -90,6 +90,8 @@ raw/                                   원본, 비공개
   whatsnew/2025.json, 2026.json        11월 1일부터 행사 종료일까지
 
 work/                                  중간 산출물, 비공개
+  abstract/<연도>/<key>.json            초록으로 만든 한국어 한 줄 소개와 요약
+  whatsnew/<연도>.json                  공지의 한국어 제목과 요약, 분류
   facts/<연도>/<key>.json              사실 추출 결과
   manifest.json                        세션별 처리 상태와 입력 해시
 
@@ -288,6 +290,9 @@ Next.js(App Router), React, TypeScript로 만든다. 마크다운은 react-markd
 - **워크로드.** `web` Deployment(복제본 2, HPA, PodDisruptionBudget, 가용 영역 분산), 수집 CronJob, 생성 Job. 모두 arm64 이미지다.
 - **권한.** Pod Identity. `web`은 Haiku 호출, `public/` 읽기, 사용량 테이블 쓰기만. 수집과 생성은 Sonnet 호출과 버킷 쓰기.
 - **코드.** Terraform은 이 저장소의 별도 상태로 관리하고, 기존 `ow-on-gpu` 상태는 건드리지 않는다. 계정 ID, ARN, 배포 주소 같은 환경 식별자는 저장소에 넣지 않고 추적하지 않는 변수 파일에 둔다.
+
+- **응답 헤더.** CloudFront가 모든 응답에 보안 응답 헤더 정책(콘텐츠 보안 정책, HSTS, 콘텐츠 형식 추측 금지, 프레임 삽입 금지, 리퍼러 정책)을 붙인다.
+- **요청 로그.** CloudFront 요청 로그는 비공개 버킷에 쌓이고 90일 뒤 지워진다.
 
 `ow-on-gpu`는 정리 단계가 남은 실습 클러스터다. 클러스터를 지우면 이 사이트도 내려간다.
 

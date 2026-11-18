@@ -64,6 +64,18 @@ def test_keeps_fresh_items_and_redoes_changed_ones(tmp_path):
     assert sorted(store.read_json(work_key(2026))["items"]) == ["launch-a", "launch-b"]
 
 
+def test_redoes_items_written_with_an_older_prompt_version(tmp_path):
+    store, model, first = LocalStore(tmp_path), FakeModel(), entry("launch-a")
+    run(store, model, first)
+    data = store.read_json(work_key(2026))
+    data["items"]["launch-a"]["promptVersion"] = "whatsnew-ko-0"
+    store.write_json(work_key(2026), data)
+    result = run(store, model, first)
+    assert result.written == 1
+    assert [row["id"] for row in model.sent[-1]] == ["launch-a"]
+    assert store.read_json(work_key(2026))["items"]["launch-a"]["promptVersion"] == PROMPT_VERSION
+
+
 def test_batches_and_limit(tmp_path):
     store, model = LocalStore(tmp_path), FakeModel()
     assert run(store, model, *[entry(f"launch-{n}") for n in range(40)], batch_size=15, limit=31).written == 31

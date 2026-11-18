@@ -193,3 +193,55 @@ def test_collect_thumbnails_reports_counts(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(cli, "collect_thumbnails", lambda *args, **options: ThumbResult(saved=3, kept=2, missing=["x"]))
     assert cli.main(["--data-dir", str(tmp_path), "collect-thumbnails", "--year", "2026"]) == 0
     assert "thumbnails saved: 3  kept: 2  missing: 1" in capsys.readouterr().out
+
+
+def test_generate_rejects_a_batch_size_that_is_too_large_or_small(tmp_path, monkeypatch, capsys):
+    from reinvent import cli
+
+    store = LocalStore(tmp_path)
+    store.write_json("raw/catalog/2026/sessions-2026-11-18.json", {"total": 1, "items": [CATALOG_ITEM]})
+    store.write_json("raw/whatsnew/2026.json", {"year": 2026, "items": []})
+
+    def no_model():
+        raise AssertionError("the model must not be created")
+
+    monkeypatch.setattr(cli, "sonnet", no_model)
+    assert run(tmp_path, "generate-abstracts", "--year", "2026", "--batch-size", "40") == 1
+    assert "error: --batch-size must be between 1 and 25" in capsys.readouterr().err
+    assert run(tmp_path, "generate-abstracts", "--year", "2026", "--batch-size", "0") == 1
+    assert "between 1 and 25" in capsys.readouterr().err
+    assert run(tmp_path, "generate-whatsnew", "--year", "2026", "--batch-size", "31") == 1
+    assert "error: --batch-size must be between 1 and 30" in capsys.readouterr().err
+
+
+def test_generate_abstracts_refuses_a_year_without_catalog_abstracts(tmp_path, monkeypatch, capsys):
+    from reinvent import cli
+
+    LocalStore(tmp_path).write_json("raw/youtube/2025/videos.json", VIDEOS)
+    monkeypatch.setattr(cli, "sonnet", lambda: (_ for _ in ()).throw(AssertionError("no model call")))
+    assert run(tmp_path, "generate-abstracts", "--year", "2025") == 1
+    err = capsys.readouterr().err
+    assert err.startswith("error: generate-abstracts works from catalog abstracts; 2025 comes from video descriptions")
+
+
+def test_generate_abstracts_fails_when_nothing_was_written(tmp_path, monkeypatch, capsys):
+    from reinvent import cli
+    from reinvent.errors import GenerateError
+
+    LocalStore(tmp_path).write_json("raw/catalog/2026/sessions-2026-11-18.json", {"total": 1, "items": [{
+        "code": "AIM333", "title": "Build agents that remember", "type": "Chalk talk",
+        "abstract": "Learn how to give agents short-term and long-term memory with a managed service.",
+        "attributevalues": [], "times": [], "participants": [],
+    }]})
+
+    class Failing:
+        model = "fake-sonnet"
+
+        def complete(self, prompt, schema, max_tokens):
+            raise GenerateError("the model refused")
+
+    monkeypatch.setattr(cli, "sonnet", lambda: Failing())
+    assert run(tmp_path, "generate-abstracts", "--year", "2026") == 1
+    err = capsys.readouterr().err
+    assert err.startswith("error: nothing was written")
+    assert len(err.strip().splitlines()) == 1

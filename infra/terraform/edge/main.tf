@@ -15,7 +15,7 @@ locals {
   content_paths         = ["/data/*", "/downloads/*", "/img/*"]
 
   # Next.js needs inline scripts and styles. The only outside frame is the cookie-less YouTube player.
-  content_security_policy = join("; ", compact(split("\n", trimspace(file("${path.module}/content-security-policy.txt")))))
+  content_security_policy = join("; ", compact([for line in split("\n", file("${path.module}/content-security-policy.txt")) : trimspace(line)]))
 }
 
 data "aws_vpc" "this" {

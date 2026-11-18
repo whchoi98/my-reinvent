@@ -238,6 +238,17 @@ def test_publish_merges_fresh_text_and_ignores_stale_text(tmp_path):
     assert store.read_json("public/data/2026/sessions/2026-ANT319.json")["summary"] is None
 
 
+def test_publish_keeps_text_from_an_older_prompt_version_while_regeneration_is_pending(tmp_path):
+    store = LocalStore(tmp_path)
+    session = catalog_session()
+    record = generated_for(session)
+    record["promptVersion"] = "abstract-ko-0"
+    store.write_json(abstract_key(2026, session.key), record)
+    publish_sessions(store, Normalized(2026, [session], LABELS_2026), now=NOW)
+    assert store.read_json("public/data/2026/index.ko.json")["sessions"][0]["oneLine"].startswith("Apache Iceberg 질의")
+    assert store.read_json("public/data/2026/sessions/2026-ANT319.json")["summary"]["ko"]["points"] == ["하나", "둘", "셋"]
+
+
 def test_publish_points_at_a_stored_thumbnail(tmp_path):
     store = LocalStore(tmp_path)
     session = video_session()

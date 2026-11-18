@@ -114,21 +114,40 @@ def report(result) -> None:
         raise ReinventError(f"nothing was written; first failures: {', '.join(result.failed[:5])}")
 
 
+MAX_ABSTRACT_BATCH = 25  # larger answers exceed the non-streaming output limit
+MAX_WHATSNEW_BATCH = 30
+
+
+def batch_size_of(args: argparse.Namespace, default: int, largest: int) -> int:
+    size = default if args.batch_size is None else args.batch_size
+    if not 1 <= size <= largest:
+        raise ReinventError(f"--batch-size must be between 1 and {largest} for {args.command} (got {size})")
+    return size
+
+
 def generate_abstract_summaries(store: LocalStore, args: argparse.Namespace) -> None:
+    batch_size = batch_size_of(args, 20, MAX_ABSTRACT_BATCH)
+    normalized = load_normalized(store, args.year)
+    if any(session.source_abstract != "catalog" for session in normalized.sessions):
+        raise ReinventError(
+            f"generate-abstracts works from catalog abstracts; {args.year} comes from video descriptions "
+            "and gets its summaries from transcripts in a later stage"
+        )
     result = generate_abstracts(
-        store, load_normalized(store, args.year), sonnet(),
-        batch_size=args.batch_size or 20, concurrency=args.concurrency, limit=args.limit,
+        store, normalized, sonnet(),
+        batch_size=batch_size, concurrency=args.concurrency, limit=args.limit,
     )
     report(result)
 
 
 def generate_whats_new(store: LocalStore, args: argparse.Namespace) -> None:
+    batch_size = batch_size_of(args, 15, MAX_WHATSNEW_BATCH)
     key = whatsnew_key(args.year)
     if not store.exists(key):
         raise ReinventError(f"{key} is missing: run collect-whatsnew --year {args.year} first")
     result = generate_whatsnew(
         store, store.read_json(key), sonnet(),
-        batch_size=args.batch_size or 15, concurrency=args.concurrency, limit=args.limit,
+        batch_size=batch_size, concurrency=args.concurrency, limit=args.limit,
     )
     report(result)
 
