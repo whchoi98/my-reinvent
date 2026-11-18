@@ -13,6 +13,21 @@ locals {
   content_bucket        = data.terraform_remote_state.base.outputs.content_bucket
   alb_security_group_id = data.terraform_remote_state.base.outputs.alb_security_group_id
   content_paths         = ["/data/*", "/downloads/*", "/img/*"]
+
+  # Next.js needs inline scripts and styles. The only outside frame is the cookie-less YouTube player.
+  content_security_policy = join("; ", [
+    "default-src 'self'",
+    "script-src 'self' 'unsafe-inline'",
+    "style-src 'self' 'unsafe-inline'",
+    "img-src 'self' data:",
+    "font-src 'self'",
+    "connect-src 'self'",
+    "frame-src https://www.youtube-nocookie.com",
+    "frame-ancestors 'none'",
+    "base-uri 'self'",
+    "form-action 'self'",
+    "object-src 'none'",
+  ])
 }
 
 data "aws_vpc" "this" {
@@ -80,6 +95,111 @@ data "aws_cloudfront_cache_policy" "disabled" {
 
 data "aws_cloudfront_origin_request_policy" "all_viewer_except_host" {
   name = "Managed-AllViewerExceptHostHeader"
+}
+
+resource "aws_cloudfront_response_headers_policy" "site" {
+  name    = "${var.project}-security"
+  comment = "Security headers for every response of the site"
+
+  security_headers_config {
+    strict_transport_security {
+      access_control_max_age_sec = 31536000
+      include_subdomains         = false
+      preload                    = false
+      override                   = true
+    }
+
+    content_type_options {
+      override = true
+    }
+
+    frame_options {
+      frame_option = "DENY"
+      override     = true
+    }
+
+    # The YouTube player refuses to play without a referrer.
+    referrer_policy {
+      referrer_policy = "strict-origin-when-cross-origin"
+      override        = true
+    }
+
+    content_security_policy {
+      content_security_policy = local.content_security_policy
+      override                = true
+    }
+  }
+}
+
+# Request logs of the distribution. CloudFront's standard logging writes with a bucket ACL,
+# so this bucket keeps ACLs on and grants the log delivery account.
+data "aws_canonical_user_id" "current" {}
+
+data "aws_cloudfront_log_delivery_canonical_user_id" "cloudfront" {}
+
+resource "aws_s3_bucket" "logs" {
+  bucket_prefix = "${var.project}-logs-"
+  force_destroy = true
+}
+
+resource "aws_s3_bucket_public_access_block" "logs" {
+  bucket                  = aws_s3_bucket.logs.id
+  block_public_acls       = true
+  block_public_policy     = true
+  ignore_public_acls      = true
+  restrict_public_buckets = true
+}
+
+resource "aws_s3_bucket_ownership_controls" "logs" {
+  bucket = aws_s3_bucket.logs.id
+
+  rule {
+    object_ownership = "BucketOwnerPreferred"
+  }
+}
+
+resource "aws_s3_bucket_acl" "logs" {
+  bucket     = aws_s3_bucket.logs.id
+  depends_on = [aws_s3_bucket_ownership_controls.logs]
+
+  access_control_policy {
+    owner {
+      id = data.aws_canonical_user_id.current.id
+    }
+
+    grant {
+      permission = "FULL_CONTROL"
+
+      grantee {
+        id   = data.aws_canonical_user_id.current.id
+        type = "CanonicalUser"
+      }
+    }
+
+    grant {
+      permission = "FULL_CONTROL"
+
+      grantee {
+        id   = data.aws_cloudfront_log_delivery_canonical_user_id.cloudfront.id
+        type = "CanonicalUser"
+      }
+    }
+  }
+}
+
+resource "aws_s3_bucket_lifecycle_configuration" "logs" {
+  bucket = aws_s3_bucket.logs.id
+
+  rule {
+    id     = "expire"
+    status = "Enabled"
+
+    filter {}
+
+    expiration {
+      days = var.log_retention_days
+    }
+  }
 }
 
 resource "aws_wafv2_web_acl" "site" {
@@ -150,6 +270,14 @@ resource "aws_cloudfront_distribution" "site" {
   price_class     = "PriceClass_200"
   web_acl_id      = aws_wafv2_web_acl.site.arn
 
+  logging_config {
+    bucket          = aws_s3_bucket.logs.bucket_domain_name
+    prefix          = "cloudfront/"
+    include_cookies = false
+  }
+
+  depends_on = [aws_s3_bucket_acl.logs]
+
   # Pre-built content. Only the public/ prefix of the bucket is reachable.
   origin {
     origin_id                = "content"
@@ -178,6 +306,8 @@ resource "aws_cloudfront_distribution" "site" {
     cache_policy_id          = data.aws_cloudfront_cache_policy.disabled.id
     origin_request_policy_id = data.aws_cloudfront_origin_request_policy.all_viewer_except_host.id
     compress                 = true
+
+    response_headers_policy_id = aws_cloudfront_response_headers_policy.site.id
   }
 
   # Hashed build assets never change.
@@ -189,6 +319,8 @@ resource "aws_cloudfront_distribution" "site" {
     cached_methods         = ["GET", "HEAD"]
     cache_policy_id        = data.aws_cloudfront_cache_policy.optimized.id
     compress               = true
+
+    response_headers_policy_id = aws_cloudfront_response_headers_policy.site.id
   }
 
   # API answers are streamed. Compression would make CloudFront buffer them.
@@ -201,6 +333,8 @@ resource "aws_cloudfront_distribution" "site" {
     cache_policy_id          = data.aws_cloudfront_cache_policy.disabled.id
     origin_request_policy_id = data.aws_cloudfront_origin_request_policy.all_viewer_except_host.id
     compress                 = false
+
+    response_headers_policy_id = aws_cloudfront_response_headers_policy.site.id
   }
 
   # Pre-built JSON, downloads and images come straight from the bucket. How long they are
@@ -216,6 +350,8 @@ resource "aws_cloudfront_distribution" "site" {
       cached_methods         = ["GET", "HEAD"]
       cache_policy_id        = data.aws_cloudfront_cache_policy.optimized.id
       compress               = true
+
+      response_headers_policy_id = aws_cloudfront_response_headers_policy.site.id
     }
   }
 

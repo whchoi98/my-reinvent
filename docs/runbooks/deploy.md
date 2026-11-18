@@ -8,8 +8,8 @@
 |---|---|
 | `infra/terraform/base` | 이미지 저장소(ECR), 콘텐츠 버킷(S3), 내부 ALB의 보안 그룹 |
 | `k8s/web` | 전용 NodePool, 웹 Deployment와 Service, 내부 ALB를 만드는 Ingress |
-| `infra/terraform/edge` | CloudFront 배포, VPC origin, WAF, 버킷 정책 |
-| `scripts/` | 이미지 빌드, 데이터 올리기, 배포 확인 |
+| `infra/terraform/edge` | CloudFront 배포, VPC origin, WAF, 버킷 정책, 보안 응답 헤더, 요청 로그 버킷 |
+| `scripts/` | 이미지 빌드, 데이터 올리기, 배포 확인, 로컬 미리보기 |
 
 Terraform 상태는 각 폴더의 로컬 파일이고 git이 추적하지 않는다. 배포 주소, 계정 ID, 이미지 주소는 저장소에 적지 않는다.
 
@@ -45,6 +45,10 @@ scripts/verify-site.sh
 - 4번의 CloudFront 배포는 10분 안팎 걸린다.
 - 주소는 `terraform -chdir=infra/terraform/edge output -raw site_domain`으로 본다.
 
+## 배포 전 확인
+
+`scripts/preview-web.sh`는 웹을 빌드해 `http://127.0.0.1:3210`에서 연다. `/data/*`와 `/img/*`는 로컬의 `data/public/`에서 답하고 응답 헤더는 배포와 같다. 화면을 고친 뒤에는 여기서 먼저 확인한다.
+
 ## 다시 배포
 
 | 바뀐 것 | 실행할 것 |
@@ -75,3 +79,5 @@ terraform -chdir=infra/terraform/base destroy
 - 처음 배포할 때는 `reinvent` 네임스페이스가 아직 없어서 `k8s/web/install.sh diff`가 오류로 끝난다. 그때는 `k8s/web/install.sh render`의 출력을 확인하고 적용한다.
 - 클러스터 `ow-on-gpu`를 정리하기 전에 이 사이트를 먼저 내린다. 순서가 바뀌면 ALB와 보안 그룹, 노드가 남아 VPC를 지울 수 없다.
 - `terraform plan -out`으로 저장한 plan 파일에는 계정 값이 들어 있다. git이 무시하지만 적용한 뒤에는 지운다.
+- 요청 로그는 `terraform -chdir=infra/terraform/edge output -raw log_bucket`의 버킷 `cloudfront/` 아래에 쌓이고 90일 뒤 지워진다. 로그에는 접속 IP가 들어 있다.
+- 콘텐츠 보안 정책은 `infra/terraform/edge/main.tf`와 `scripts/preview-site.mjs` 두 곳에 있다. 바깥 주소를 새로 쓰게 되면 두 곳을 함께 고친다.

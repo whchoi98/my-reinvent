@@ -33,3 +33,9 @@ variable "waf_rate_limit" {
   type        = number
   default     = 10000
 }
+
+variable "log_retention_days" {
+  description = "Days the CloudFront request logs are kept"
+  type        = number
+  default     = 90
+}
