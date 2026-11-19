@@ -185,6 +185,15 @@ def test_pull_downloads_the_2026_folders_and_files_the_cluster_writes(env):
     assert (data / "public/data/status.json").is_file() and (data / "public/data/whatsnew/2026.json").is_file()
 
 
+def test_pull_takes_a_changed_file_even_when_its_size_is_the_same(env):
+    # By default `aws s3 sync` to a folder skips a file of the same size unless the local copy is the newer one,
+    # so an index whose count went from 450 to 451 stayed at 450 here after the cluster's first refresh.
+    data, bucket, log, run = env
+    assert run("pull-data.sh").returncode == 0
+    syncs = uploads(log)
+    assert syncs and all("--exact-timestamps" in line for line in syncs)
+
+
 def test_only_the_two_2026_public_folders_are_mirrored_with_delete(env):
     data, bucket, log, run = env
     assert run("pull-data.sh").returncode == 0

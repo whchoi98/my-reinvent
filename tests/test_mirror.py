@@ -35,6 +35,7 @@ def test_pull_of_a_folder_syncs_it_down_and_creates_the_local_folder(tmp_path):
     mirror(tmp_path, run).pull("work/insights/2026/")
     assert run.calls == [[
         "aws", "s3", "sync", f"s3://{BUCKET}/work/insights/2026/", str(tmp_path / "work/insights/2026") + "/", "--only-show-errors",
+        "--exact-timestamps",  # without it a changed file of the same size is not downloaded over an older local one
     ]]
     assert (tmp_path / "work/insights/2026").is_dir()
 
@@ -42,7 +43,7 @@ def test_pull_of_a_folder_syncs_it_down_and_creates_the_local_folder(tmp_path):
 def test_pull_with_only_picks_just_those_files(tmp_path):
     run = FakeRun()
     mirror(tmp_path, run).pull("raw/catalog/2026/", only=["sessions-2026-11-18.json"])
-    assert run.calls[0][-5:] == ["--only-show-errors", "--exclude", "*", "--include", "sessions-2026-11-18.json"]
+    assert run.calls[0][-6:] == ["--only-show-errors", "--exact-timestamps", "--exclude", "*", "--include", "sessions-2026-11-18.json"]
 
 
 def test_pull_of_a_file_copies_it_when_it_exists(tmp_path):

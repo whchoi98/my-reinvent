@@ -60,7 +60,9 @@ class AwsCliMirror:
         target = self._root / prefix
         if prefix.endswith("/"):
             target.mkdir(parents=True, exist_ok=True)
-            command = ["s3", "sync", self._url(prefix), str(target) + "/", "--only-show-errors"]
+            # Without --exact-timestamps a download skips a file of the same size unless the local copy is
+            # the newer one, so a changed file of the same size would stay as it was on a machine that has it.
+            command = ["s3", "sync", self._url(prefix), str(target) + "/", "--only-show-errors", "--exact-timestamps"]
             if only:
                 command += ["--exclude", "*"]
                 for pattern in only:

@@ -16,7 +16,10 @@ for triple in raw:raw:0 work:work:0 public/img:public/img:0 public/data/2026:pub
   rest="${triple#*:}"
   local_path="${rest%%:*}"
   mirror_exactly="${rest##*:}"
-  options=(--only-show-errors)
+  # By default a download skips a file of the same size unless the local copy is the newer one, so a list whose
+  # count went from 450 to 451 would stay at 450 here. With --exact-timestamps every file whose time differs
+  # from the bucket's is taken (the first pull after local builds downloads those files once more).
+  options=(--only-show-errors --exact-timestamps)
   if [ "$mirror_exactly" = "1" ]; then
     options+=(--delete)
   fi
