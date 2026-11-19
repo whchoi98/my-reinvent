@@ -427,3 +427,93 @@ def test_generate_insights_refuses_bad_options(tmp_path, monkeypatch, capsys, op
     monkeypatch.setattr(cli, "sonnet", lambda: (_ for _ in ()).throw(AssertionError("no model call")))
     assert run(tmp_path, "generate-insights", "--year", "2025", option, value) == 1
     assert message in capsys.readouterr().err
+
+
+def collect_catalog_with(tmp_path, monkeypatch, total):
+    monkeypatch.setattr("reinvent.cli.config.catalog_ids", lambda year: ("profile", "widget"))
+    monkeypatch.setattr("reinvent.cli.collect_sessions", lambda client, profile, widget: {"total": total, "items": []})
+
+
+def test_collect_catalog_refresh_overwrites_todays_file(tmp_path, capsys, monkeypatch):
+    today = datetime.now(timezone.utc).date().isoformat()
+    store = LocalStore(tmp_path)
+    key = f"raw/catalog/2026/sessions-{today}.json"
+    store.write_json(key, {"total": 1, "items": [CATALOG_ITEM]})
+    collect_catalog_with(tmp_path, monkeypatch, 7)
+    assert run(tmp_path, "collect-catalog", "--year", "2026", "--refresh") == 0
+    assert "catalog sessions: 7" in capsys.readouterr().out
+    assert store.read_json(key)["total"] == 7
+
+
+def test_collect_catalog_without_refresh_keeps_todays_file(tmp_path, capsys, monkeypatch):
+    today = datetime.now(timezone.utc).date().isoformat()
+    store = LocalStore(tmp_path)
+    key = f"raw/catalog/2026/sessions-{today}.json"
+    store.write_json(key, {"total": 1, "items": [CATALOG_ITEM]})
+    collect_catalog_with(tmp_path, monkeypatch, 7)
+    assert run(tmp_path, "collect-catalog", "--year", "2026") == 0
+    assert "already collected today" in capsys.readouterr().out
+    assert store.read_json(key)["total"] == 1
+
+
+def test_refresh_is_only_a_collect_catalog_option(tmp_path, capsys):
+    with pytest.raises(SystemExit):
+        run(tmp_path, "collect-youtube", "--year", "2026", "--refresh")
+    assert "unrecognized arguments: --refresh" in capsys.readouterr().err
+
+
+def test_collect_youtube_without_a_playlist_ends_with_an_error_line(tmp_path, capsys, monkeypatch):
+    from reinvent.errors import NothingYet
+
+    def nothing_yet(*args, **options):
+        raise NothingYet("no re:Invent 2026 playlist found on channel X")
+
+    monkeypatch.setattr("reinvent.cli.config.youtube_api_key", lambda: "KEY")
+    monkeypatch.setattr("reinvent.cli.collect_videos", nothing_yet)
+    assert run(tmp_path, "collect-youtube", "--year", "2026") == 1
+    assert capsys.readouterr().err.startswith("error: no re:Invent 2026 playlist")
+
+
+def stored_videos(tmp_path, ids, with_captions):
+    store = LocalStore(tmp_path)
+    store.write_json("raw/youtube/2026/videos.json", {"videos": [{"id": video_id} for video_id in ids]})
+    for video_id in with_captions:
+        store.write_bytes(f"raw/youtube/2026/captions/{video_id}.json3", b"{}")
+    return store
+
+
+def test_pending_captions_lists_videos_without_a_caption_in_list_order(tmp_path, capsys):
+    store = stored_videos(tmp_path, ["c", "a", "b", "d"], ["a", "d"])
+    assert run(tmp_path, "pending-captions", "--year", "2026") == 0
+    assert capsys.readouterr().out == "pending captions: 2 of 4 videos\n"
+    assert store.read_bytes("public/data/2026/captions-needed.txt") == (
+        b"https://www.youtube.com/watch?v=c\nhttps://www.youtube.com/watch?v=b\n"
+    )
+
+
+def test_pending_captions_is_empty_when_every_video_has_one(tmp_path, capsys):
+    store = stored_videos(tmp_path, ["a"], ["a"])
+    assert run(tmp_path, "pending-captions", "--year", "2026") == 0
+    assert capsys.readouterr().out == "pending captions: 0 of 1 videos\n"
+    assert store.read_bytes("public/data/2026/captions-needed.txt") == b""
+
+
+def test_pending_captions_without_a_video_list_writes_an_empty_file(tmp_path, capsys):
+    assert run(tmp_path, "pending-captions", "--year", "2026") == 0
+    assert capsys.readouterr().out == "pending captions: 0 of 0 videos\n"
+    assert LocalStore(tmp_path).read_bytes("public/data/2026/captions-needed.txt") == b""
+
+
+def test_pending_captions_replaces_a_stale_list(tmp_path):
+    store = stored_videos(tmp_path, ["a"], [])
+    store.write_bytes("public/data/2026/captions-needed.txt", b"https://www.youtube.com/watch?v=old\n")
+    assert run(tmp_path, "pending-captions", "--year", "2026") == 0
+    assert store.read_bytes("public/data/2026/captions-needed.txt") == b"https://www.youtube.com/watch?v=a\n"
+
+
+def test_pending_videos_returns_ids_and_the_total(tmp_path):
+    from reinvent.cli import pending_videos
+
+    store = stored_videos(tmp_path, ["a", "b"], ["b"])
+    assert pending_videos(store, 2026) == (["a"], 2)
+    assert pending_videos(LocalStore(tmp_path / "empty"), 2026) == ([], 0)

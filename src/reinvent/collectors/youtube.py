@@ -7,7 +7,7 @@ from typing import Any
 
 import httpx
 
-from reinvent.errors import CollectError
+from reinvent.errors import CollectError, NothingYet
 
 API = "https://www.googleapis.com/youtube/v3/"
 _DURATION = re.compile(r"^P(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?)?$")
@@ -64,7 +64,7 @@ def collect_videos(
         if is_event_playlist(playlist["snippet"]["title"], year)
     ]
     if not playlists:
-        raise CollectError(f"no re:Invent {year} playlist found on channel {channel_id}")
+        raise NothingYet(f"no re:Invent {year} playlist found on channel {channel_id}")
 
     membership: dict[str, list[str]] = {}
     for playlist in playlists:

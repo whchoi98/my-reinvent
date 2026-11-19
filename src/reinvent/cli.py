@@ -8,7 +8,7 @@ from pathlib import Path
 import httpx
 
 from reinvent import config
-from reinvent.captions import import_captions
+from reinvent.captions import captions_prefix, import_captions
 from reinvent.collectors.catalog import collect_sessions
 from reinvent.collectors.thumbnails import collect_thumbnails
 from reinvent.collectors.whatsnew import collect_whatsnew
@@ -49,14 +49,35 @@ def collect_youtube(store: LocalStore, args: argparse.Namespace) -> None:
 def collect_catalog(store: LocalStore, args: argparse.Namespace) -> None:
     today = datetime.now(timezone.utc).date().isoformat()
     key = f"{catalog_prefix(args.year)}/sessions-{today}.json"
-    if store.exists(key):
-        print(f"catalog sessions: already collected today ({key}); the catalog is fetched once a day")
+    if store.exists(key) and not args.refresh:
+        print(f"catalog sessions: already collected today ({key}); the catalog is fetched once a day unless --refresh is given")
         return
     profile, widget = config.catalog_ids(args.year)
     with httpx.Client(timeout=40) as client:
         raw = collect_sessions(client, profile, widget)
     store.write_json(key, raw)
     print(f"catalog sessions: {raw['total']}")
+
+
+def captions_needed_key(year: int) -> str:
+    return f"public/data/{year}/captions-needed.txt"
+
+
+def pending_videos(store: LocalStore, year: int) -> tuple[list[str], int]:
+    """Ids of the videos without a stored caption (in list order) and the number of videos."""
+    key = videos_key(year)
+    if not store.exists(key):
+        return [], 0
+    ids = [video["id"] for video in store.read_json(key)["videos"]]
+    prefix = captions_prefix(year)
+    return [video_id for video_id in ids if not store.exists(f"{prefix}/{video_id}.json3")], len(ids)
+
+
+def pending_captions(store: LocalStore, args: argparse.Namespace) -> None:
+    pending, total = pending_videos(store, args.year)
+    text = "".join(f"https://www.youtube.com/watch?v={video_id}\n" for video_id in pending)
+    store.write_bytes(captions_needed_key(args.year), text.encode("utf-8"))
+    print(f"pending captions: {len(pending)} of {total} videos")
 
 
 def collect_whats_new(store: LocalStore, args: argparse.Namespace) -> None:
@@ -241,6 +262,7 @@ COMMANDS = {
     "collect-catalog": collect_catalog,
     "collect-whatsnew": collect_whats_new,
     "import-captions": import_caption_bundle,
+    "pending-captions": pending_captions,
     "build": build,
     "build-whatsnew": build_whats_new,
     "generate-abstracts": generate_abstract_summaries,
@@ -268,6 +290,8 @@ def main(argv: list[str] | None = None) -> int:
             command.add_argument("--stop-after-failures", type=int, default=10,
                                  help="stop starting items after this many failures in a row (default: 10)")
             command.add_argument("--keys", default=None, help="comma-separated keys (default: every session with a caption, every announcement)")
+        if name == "collect-catalog":
+            command.add_argument("--refresh", action="store_true", help="collect again even if today's file exists")
         if name == "import-captions":
             command.add_argument("source", help="a folder, .zip or .tar.gz of caption files")
         command.set_defaults(handler=handler)

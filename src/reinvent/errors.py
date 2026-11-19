@@ -10,6 +10,10 @@ class CollectError(ReinventError):
     """An upstream source answered in a way the collector cannot use."""
 
 
+class NothingYet(CollectError):
+    """The source has no data for this period yet; not a failure of the source."""
+
+
 class GenerateError(ReinventError):
     """A model call failed or its answer cannot be used."""
 
