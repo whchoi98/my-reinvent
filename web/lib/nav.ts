@@ -1,13 +1,13 @@
 import { DEFAULT_YEAR, type Lang, NEWS_ID, type Year, isLang, toYear } from "./site";
 
-export type Section = "home" | "sessions" | "agenda" | "whats-new";
+export type Section = "home" | "sessions" | "agenda" | "whats-new" | "map";
 export type Place = { lang: Lang; year: Year; section: Section; sessionKey: string | null };
 
 export function parsePath(pathname: string): Place {
   const [first, second, third, fourth] = pathname.split("/").filter(Boolean);
   const lang: Lang = first && isLang(first) ? first : "ko";
   const year = (second ? toYear(second) : null) ?? DEFAULT_YEAR;
-  const section: Section = third === "sessions" || third === "agenda" || third === "whats-new" ? third : "home";
+  const section: Section = third === "sessions" || third === "agenda" || third === "whats-new" || third === "map" ? third : "home";
   return { lang, year, section, sessionKey: section === "sessions" && fourth ? fourth : null };
 }
 

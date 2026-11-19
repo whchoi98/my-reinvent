@@ -9,6 +9,7 @@ describe("nav", () => {
     expect(parsePath("/ko/2026/sessions")).toEqual({ lang: "ko", year: 2026, section: "sessions", sessionKey: null });
     expect(parsePath("/ko/2025/sessions/2025-CMP307")).toEqual({ lang: "ko", year: 2025, section: "sessions", sessionKey: "2025-CMP307" });
     expect(parsePath("/en/2026/whats-new").section).toBe("whats-new");
+    expect(parsePath("/ko/2026/map")).toEqual({ lang: "ko", year: 2026, section: "map", sessionKey: null });
     expect(parsePath("/").lang).toBe("ko");
   });
 
@@ -17,6 +18,7 @@ describe("nav", () => {
     expect(homeHref("ko", 2025)).toBe("/ko/2025");
     expect(sectionHref("en", 2025, "agenda")).toBe("/en/2025/agenda");
     expect(sectionHref("en", 2026, "home")).toBe("/en");
+    expect(sectionHref("ko", 2026, "map")).toBe("/ko/2026/map");
     expect(sessionHref("ko", 2025, "2025-CMP307")).toBe("/ko/2025/sessions/2025-CMP307");
   });
 

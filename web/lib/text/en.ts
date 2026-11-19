@@ -2,7 +2,7 @@ import type { Text } from "./ko";
 
 export const en: Text = {
   brandSub: "Session Guide", unofficial: "Unofficial",
-  navSessions: "Sessions", navAgenda: "My agenda", navNews: "What's New",
+  navSessions: "Sessions", navAgenda: "My agenda", navNews: "What's New", navMap: "Map",
   toDark: "Dark mode", toLight: "Light mode", langLabel: "Language", yearLabel: "Year",
   skipToContent: "Skip to content", city: "LAS VEGAS",
   h1_2026: "Choose sessions to experience the future of AI innovation",

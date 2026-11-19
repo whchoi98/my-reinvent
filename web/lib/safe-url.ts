@@ -5,6 +5,8 @@
 
 /** Where What's New announcements live. */
 export const AWS_HOSTS = ["aws.amazon.com"];
+/** Where the map links lead. */
+export const MAP_HOSTS = ["www.google.com"];
 /** Where the session videos live. */
 export const YOUTUBE_HOSTS = ["www.youtube.com", "youtu.be"];
 

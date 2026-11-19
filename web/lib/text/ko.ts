@@ -1,7 +1,7 @@
 // Screen text. Session titles stay in the original language; What's New titles are shown in Korean with the original below.
 export const ko = {
   brandSub: "세션 안내", unofficial: "비공식",
-  navSessions: "세션", navAgenda: "내 일정", navNews: "What's New",
+  navSessions: "세션", navAgenda: "내 일정", navNews: "What's New", navMap: "지도",
   toDark: "다크 모드", toLight: "라이트 모드", langLabel: "언어", yearLabel: "연도",
   skipToContent: "본문으로 건너뛰기", city: "LAS VEGAS",
   h1_2026: "미래의 AI 혁신을 경험할 수 있는 세션을 선택해 보세요",

@@ -21,6 +21,7 @@ export function SiteHeader({ lang }: { lang: Lang }) {
     ["sessions", t.navSessions],
     ["agenda", t.navAgenda],
     ["whats-new", t.navNews],
+    ...(place.year === 2026 ? [["map", t.navMap] as [Section, string]] : []),
   ];
 
   /**
