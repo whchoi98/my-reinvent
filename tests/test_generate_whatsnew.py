@@ -105,6 +105,39 @@ def test_progress_survives_a_crash(tmp_path):
     assert list(store.read_json(work_key(2026))["items"]) == ["launch-a"]
 
 
+class CountingStore(LocalStore):
+    def __init__(self, root):
+        super().__init__(root)
+        self.work_writes = 0
+
+    def write_json(self, key, obj):
+        if key == work_key(2026):
+            self.work_writes += 1
+        super().write_json(key, obj)
+
+
+def test_the_work_file_is_written_every_fifteen_items_and_at_the_end(tmp_path):
+    store = CountingStore(tmp_path)
+    entries = [entry(f"launch-{n}") for n in range(31)]
+    assert run(store, FakeModel(), *entries, batch_size=10).written == 31
+    assert store.work_writes <= 4
+    assert sorted(store.read_json(work_key(2026))["items"]) == sorted(public_id(item) for item in entries)
+
+
+def test_items_saved_before_an_error_are_in_the_work_file(tmp_path):
+    class FailsSecond(FakeModel):
+        def complete(self, prompt, schema, max_tokens):
+            if self.sent:
+                raise RuntimeError("the disk is full")
+            return super().complete(prompt, schema, max_tokens)
+
+    store = CountingStore(tmp_path)
+    with pytest.raises(RuntimeError):
+        run(store, FailsSecond(), *[entry(f"launch-{n}") for n in range(10)], batch_size=5)
+    assert sorted(store.read_json(work_key(2026))["items"]) == [f"launch-{n}" for n in range(5)]
+    assert store.work_writes == 1
+
+
 def test_invalid_answer_is_not_written(tmp_path):
     class English(FakeModel):
         def complete(self, prompt, schema, max_tokens):

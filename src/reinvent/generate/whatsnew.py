@@ -18,6 +18,7 @@ BODY_LIMIT = 1500
 MAX_TITLE = 140  # some originals list several version numbers and run past 120 characters
 TOKENS_PER_ITEM = 500  # an answer for one announcement is about 200 tokens
 THINKING_ROOM = 4000  # thinking counts toward max_tokens
+WRITE_EVERY = 15  # the work file of a year runs to megabytes: write it every so many saved items and at the end
 
 SCHEMA = {
     "type": "object", "additionalProperties": False, "required": ["items"],
@@ -120,12 +121,19 @@ def generate_whatsnew(
     if limit is not None:
         todo = todo[:limit]
     lock = threading.Lock()
+    unsaved = 0  # items saved in memory since the work file was last written
 
     def call(batch: list[dict]) -> tuple[dict[str, dict], Usage]:
         answer, usage = model.complete(build_prompt(batch), SCHEMA, TOKENS_PER_ITEM * len(batch) + THINKING_ROOM)
         return {item["id"]: item for item in answer.get("items", []) if "id" in item}, usage
 
+    def flush() -> None:  # call with the lock held
+        nonlocal unsaved
+        store.write_json(work_key(year), {"items": items})
+        unsaved = 0
+
     def save(entry: dict, answer: dict) -> None:
+        nonlocal unsaved
         with lock:
             items[public_id(entry)] = {
                 "inputHash": item_hash(entry),
@@ -136,10 +144,17 @@ def generate_whatsnew(
                 "summary": answer["summary"].strip(),
                 "category": answer["category"],
             }
-            store.write_json(work_key(year), {"items": items})
+            unsaved += 1
+            if unsaved >= WRITE_EVERY:
+                flush()
 
-    result = run_batches(
-        todo, key=public_id, call=call, validate=lambda entry, answer: validate(answer),
-        save=save, batch_size=batch_size, concurrency=concurrency, log=log,
-    )
-    return result
+    try:
+        return run_batches(
+            todo, key=public_id, call=call, validate=lambda entry, answer: validate(answer),
+            save=save, batch_size=batch_size, concurrency=concurrency, log=log,
+        )
+    finally:
+        # Also after an error: the items already answered must not be paid for again.
+        with lock:
+            if unsaved:
+                flush()

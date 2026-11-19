@@ -18,6 +18,7 @@ class GenerateResult:
     skipped: int = 0
     failed: list[str] = field(default_factory=list)
     usage: Usage = field(default_factory=Usage)
+    stopped: bool = False  # the run stopped starting items after failures in a row
 
 
 def run_batches(
