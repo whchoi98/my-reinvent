@@ -33,6 +33,7 @@ export const ko = {
   chapters: "장별 바로가기", facts: "세션 정보", fType: "유형", fLevel: "수준", fLength: "길이", fPublished: "게시일",
   relNews: "관련 What's New", relSessions: "관련 세션", covered: "세션에서 다룸", related: "같은 서비스",
   foot1: "AWS 공식 사이트가 아닌 비공식 정리 사이트입니다. 세션 정보와 영상의 원문은 AWS에 있고, 요약과 정리는 AI가 작성했습니다.",
+  updatedAt: "자료 갱신",
   srcCatalog: "re:Invent 세션 카탈로그", srcYoutube: "AWS Events YouTube 채널", srcNews: "AWS What's New",
   title: "re:Invent 세션 안내",
   mainNav: "주 메뉴",

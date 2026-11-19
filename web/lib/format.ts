@@ -94,3 +94,19 @@ export function eventPhase(today: string, event: { start: string; end: string })
   if (now > end) return { phase: "after" };
   return { phase: "during", day: now - start + 1 };
 }
+
+/**
+ * When the data was last refreshed, as "11월 19일 09:05" or "Nov 19, 09:05" in the given time zone (the
+ * visitor's own when none is given). Null when `iso` is not a date.
+ */
+export function formatUpdated(iso: string, lang: Lang, timeZone?: string): string | null {
+  const time = new Date(iso);
+  if (Number.isNaN(time.getTime())) return null;
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone, month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+  }).formatToParts(time);
+  const get = (type: string) => parts.find((part) => part.type === type)?.value ?? "";
+  const month = Number(get("month")), day = Number(get("day"));
+  const clockText = `${get("hour").padStart(2, "0")}:${get("minute").padStart(2, "0")}`;
+  return lang === "ko" ? `${month}월 ${day}일 ${clockText}` : `${MONTHS[month - 1]} ${day}, ${clockText}`;
+}

@@ -83,3 +83,9 @@ export type NewsDetailFile = {
   insight: Both<Insight> | null;
   sessions: NewsItem["sessions"];
 };
+
+/** public/data/status.json: when the refresh job last finished and how each step went. */
+export type StatusFile = {
+  updatedAt: string;
+  steps: Record<string, { ok: boolean; at: string; error?: string; failed?: number; [count: string]: unknown }>;
+};

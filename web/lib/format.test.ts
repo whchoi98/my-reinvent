@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  addDays, clock, count, dateParts, dayList, eventPhase, eventToday, longDate, longMonthDay, monthDay, monthLabel, shortDate, toMinutes,
+  addDays, clock, formatUpdated, count, dateParts, dayList, eventPhase, eventToday, longDate, longMonthDay, monthDay, monthLabel, shortDate, toMinutes,
 } from "./format";
 
 describe("format", () => {
@@ -52,5 +52,19 @@ describe("format", () => {
     expect(monthLabel("2025-12", "ko")).toBe("12월");
     expect(monthLabel("2025-12", "en")).toBe("Dec");
     expect(monthLabel("2026-01", "en")).toBe("Jan");
+  });
+
+  it("writes when the data was refreshed in the given time zone", () => {
+    const iso = "2026-11-19T00:05:41+00:00";
+    expect(formatUpdated(iso, "ko", "Asia/Seoul")).toBe("11월 19일 09:05");
+    expect(formatUpdated(iso, "en", "Asia/Seoul")).toBe("Nov 19, 09:05");
+    expect(formatUpdated(iso, "en", "America/Los_Angeles")).toBe("Nov 18, 16:05");
+    expect(formatUpdated("2026-11-19T15:00:00Z", "ko", "Asia/Seoul")).toBe("11월 20일 00:00");
+    expect(formatUpdated("2026-03-02T01:07:00Z", "en", "UTC")).toBe("Mar 2, 01:07");
+  });
+
+  it("gives nothing for a date that does not parse", () => {
+    expect(formatUpdated("", "ko", "UTC")).toBeNull();
+    expect(formatUpdated("not a date", "en", "UTC")).toBeNull();
   });
 });

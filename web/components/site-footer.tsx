@@ -1,6 +1,8 @@
 import type { Lang } from "@/lib/site";
 import { text } from "@/lib/text";
 
+import { DataStatus } from "./data-status";
+
 const SOURCES = {
   catalog: "https://registration.awsevents.com/flow/awsevents/reinvent2026/eventcatalog/page/eventcatalog",
   youtube: "https://www.youtube.com/@AWSEventsChannel",
@@ -18,6 +20,7 @@ export function SiteFooter({ lang }: { lang: Lang }) {
     <footer className="foot">
       <div className="wrap">
         <p>{t.foot1}</p>
+        <DataStatus lang={lang} />
         <ul>
           {links.map(([href, label]) => (
             <li key={href}>

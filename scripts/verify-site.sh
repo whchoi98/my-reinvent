@@ -118,6 +118,35 @@ for path in /data/2026/index.ko.json /data/2026/index.en.json /data/2025/index.k
   check "type of $path" "$(curl -s -o /dev/null -w '%{content_type}' "$BASE$path")" "application/json"
 done
 
+# Written by the refresh job, so absent until it has run once: 403 or 404 is skipped, anything but 200 fails.
+status_code="$(curl -s -o /dev/null -w '%{http_code}' "$BASE/data/status.json")"
+if [ "$status_code" = "200" ]; then
+  check "refresh time in /data/status.json" "$(curl -s --compressed "$BASE/data/status.json" | python3 -c '
+import json, sys
+from datetime import datetime
+value = json.load(sys.stdin).get("updatedAt")
+try:
+    datetime.fromisoformat(value.replace("Z", "+00:00"))
+    print("a date")
+except Exception:
+    print("not a date")' 2>/dev/null || echo "not json")" "a date"
+elif [ "$status_code" = "403" ] || [ "$status_code" = "404" ]; then
+  echo "skip  /data/status.json is not there yet ($status_code)"
+else
+  echo "FAIL  /data/status.json answered $status_code"
+  exit 1
+fi
+captions_code="$(curl -s -o /dev/null -w '%{http_code}' "$BASE/data/2026/captions-needed.txt")"
+if [ "$captions_code" = "200" ]; then
+  check "lines of /data/2026/captions-needed.txt that are not video addresses" "$(curl -s --compressed "$BASE/data/2026/captions-needed.txt" | tr -d '\r' \
+    | grep -v '^$' | grep -v -c '^https://www\.youtube\.com/watch?v=' || true)" "0"
+elif [ "$captions_code" = "403" ] || [ "$captions_code" = "404" ]; then
+  echo "skip  /data/2026/captions-needed.txt is not there yet ($captions_code)"
+else
+  echo "FAIL  /data/2026/captions-needed.txt answered $captions_code"
+  exit 1
+fi
+
 # What's New: for each year the index, the first month file, the detail file of the first latest item with
 # its write-up, and its page. The month and the id go into addresses, so anything else than their own
 # shapes counts as missing.

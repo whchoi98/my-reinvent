@@ -35,6 +35,7 @@ export const en: Text = {
   chapters: "Chapters", facts: "Session info", fType: "Type", fLevel: "Level", fLength: "Length", fPublished: "Published",
   relNews: "Related What's New", relSessions: "Related sessions", covered: "Covered in this session", related: "Same service",
   foot1: "This is an unofficial guide, not an AWS site. Session information and videos belong to AWS. Summaries and write-ups were written by AI.",
+  updatedAt: "Data updated",
   srcCatalog: "re:Invent session catalog", srcYoutube: "AWS Events on YouTube", srcNews: "AWS What's New",
   title: "re:Invent Session Guide",
   mainNav: "Main",
