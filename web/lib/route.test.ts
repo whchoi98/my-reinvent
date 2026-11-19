@@ -35,6 +35,19 @@ describe("dayRoute", () => {
     expect(route.tight).toBe(1);
   });
 
+  it("gives a negative gap, and a tight leg, when the next session starts before the last one ends", () => {
+    const route = dayRoute(day(item("a", "venetian", "09:00", "10:30"), item("b", "mgm-grand", "10:00", "11:00")));
+    expect(route.stops.map((s) => s.session.key)).toEqual(["a", "b"]);
+    expect(route.legs[0]).toMatchObject({ gapMin: -30, needMin: 35, tight: true });
+    expect(route).toMatchObject({ moves: 1, travelMin: 35, tight: 1 });
+  });
+
+  it("orders the stops by start time whatever order they come in", () => {
+    const route = dayRoute(day(item("late", "mgm-grand", "15:00", "16:00"), item("early", "venetian", "09:00", "10:00")));
+    expect(route.stops.map((s) => s.session.key)).toEqual(["early", "late"]);
+    expect(route.stops.map((s) => s.order)).toEqual([1, 2]);
+  });
+
   it("does not mark a leg tight when the gap equals the travel time", () => {
     const route = dayRoute(day(item("a", "venetian", "09:00", "10:00"), item("b", "caesars-forum", "10:15", "11:00")));
     expect(route.legs[0].tight).toBe(false);

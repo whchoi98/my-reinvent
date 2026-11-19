@@ -44,6 +44,35 @@ describe("project", () => {
     expect(touchesX || touchesY).toBe(true);
   });
 
+  it("draws a degree of longitude shorter than a degree of latitude by the cosine of the mean latitude", () => {
+    // Two points on one parallel and two on one meridian, 0.01 degrees apart: a missing cosine makes dx equal dy.
+    const west = project(36.11, -115.17);
+    const east = project(36.11, -115.16);
+    const north = project(36.12, -115.17);
+    const lats = [...VENUES.map((v) => v.lat), ...STATIONS.map((s) => s.lat), ...STRIP.map((p) => p[0]), ...MONORAIL.map((p) => p[0])];
+    const mean = (Math.min(...lats) + Math.max(...lats)) / 2;
+    const ratio = (east.x - west.x) / (west.y - north.y);
+    expect(ratio).toBeCloseTo(Math.cos((mean * Math.PI) / 180), 6);
+    expect(ratio).toBeLessThan(0.82);
+    expect(east.y).toBeCloseTo(west.y, 9);
+    expect(north.x).toBeCloseTo(west.x, 9);
+  });
+
+  it("centres the content on the axis that has room left", () => {
+    const points = [
+      ...VENUES.map((v) => project(v.lat, v.lon)), ...STATIONS.map((s) => project(s.lat, s.lon)),
+      ...STRIP.map(([lat, lon]) => project(lat, lon)), ...MONORAIL.map(([lat, lon]) => project(lat, lon)),
+    ];
+    const xs = points.map((p) => p.x);
+    const ys = points.map((p) => p.y);
+    // East-west is the tight axis: it touches the padding on both sides.
+    expect(Math.min(...xs)).toBeCloseTo(PAD, 6);
+    expect(Math.max(...xs)).toBeCloseTo(MAP_SIZE.width - PAD, 6);
+    // North-south has room: the free space above equals the free space below.
+    expect(Math.min(...ys) - PAD).toBeGreaterThan(1);
+    expect(Math.min(...ys) - PAD).toBeCloseTo(MAP_SIZE.height - PAD - Math.max(...ys), 6);
+  });
+
   it("scales east-west by the cosine of the latitude so both axes share one scale", () => {
     const a = byId("wynn-encore"), b = byId("allegiant-stadium");
     const pa = project(a.lat, a.lon), pb = project(b.lat, b.lon);
