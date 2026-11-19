@@ -57,14 +57,24 @@ fi
 BUCKET="$(terraform -chdir="$ROOT/infra/terraform/base" output -raw content_bucket)"
 TEMP_EXCLUDES=(--exclude "*.tmp-*" --exclude ".tmp-*")
 
-# The cluster refreshes the 2026 data and writes public/data/status.json last. A newer bucket copy means this
-# mirror is behind, and publishing it would roll the cluster's work back. A missing file on either side skips the check.
-if [ "${ALLOW_STALE:-}" != "1" ] && [ -s "$DATA/public/data/status.json" ]; then
+# The cluster refreshes the 2026 data and writes public/data/status.json last. A bucket copy that is newer than this
+# mirror's (or one that this mirror lacks) means the mirror is behind, and publishing it would roll the cluster's work
+# back. A bucket without the file passes. Any other failure of the lookup stops the script.
+if [ "${ALLOW_STALE:-}" != "1" ]; then
   REMOTE_STATUS="$(mktemp)"
   trap 'rm -f "$REMOTE_STATUS"' EXIT
-  if aws s3 cp "s3://$BUCKET/public/data/status.json" "$REMOTE_STATUS" --only-show-errors 2>/dev/null; then
+  if LOOKUP_ERROR="$(aws s3 cp "s3://$BUCKET/public/data/status.json" "$REMOTE_STATUS" --only-show-errors 2>&1 >/dev/null)"; then
+    REMOTE_HAS_STATUS=1
+  elif printf '%s' "$LOOKUP_ERROR" | grep -qE '\(404\)|NoSuchKey|Not Found'; then
+    REMOTE_HAS_STATUS=0
+  else
+    echo "버킷의 public/data/status.json을 확인하지 못했다(없는 것이 아니라 조회가 실패했다). 자격 증명과 네트워크를 확인하라." >&2
+    echo "확인 없이 올리려면 ALLOW_STALE=1을 붙인다." >&2
+    exit 1
+  fi
+  if [ "$REMOTE_HAS_STATUS" = "1" ]; then
     python3 - "$DATA/public/data/status.json" "$REMOTE_STATUS" <<'PY' || {
-import json, sys
+import json, os, sys
 from datetime import datetime
 
 
@@ -76,10 +86,13 @@ def stamp(path):
         return None
 
 
-local, remote = stamp(sys.argv[1]), stamp(sys.argv[2])
-sys.exit(1 if local and remote and remote > local else 0)
+local, remote = sys.argv[1], sys.argv[2]
+if not os.path.isfile(local):
+    sys.exit(1)  # the bucket has a status file and this mirror has none
+mine, theirs = stamp(local), stamp(remote)
+sys.exit(1 if mine is None or (theirs and theirs > mine) else 0)
 PY
-      echo "클러스터가 더 새 자료를 올렸다: 버킷의 public/data/status.json이 이 PC의 것보다 새롭다." >&2
+      echo "클러스터가 더 새 자료를 올렸다: 버킷의 public/data/status.json이 이 PC의 것보다 새롭거나 이 PC에 없다." >&2
       echo "scripts/pull-data.sh를 먼저 돌려 받은 뒤 올려라. 그래도 올리려면 ALLOW_STALE=1을 붙인다." >&2
       exit 1
     }
@@ -91,8 +104,9 @@ if [ -d "$DATA/public/img" ]; then
   aws s3 sync "$DATA/public/img/" "s3://$BUCKET/public/img/" "${TEMP_EXCLUDES[@]}" \
     --delete --cache-control "public, max-age=86400" --only-show-errors
 fi
+# status.json and the caption list belong to the cluster: a PC never uploads or deletes them.
 aws s3 sync "$DATA/public/" "s3://$BUCKET/public/" "${TEMP_EXCLUDES[@]}" \
-  --exclude "img/*" --delete --cache-control "public, max-age=300" --only-show-errors
+  --exclude "img/*" --exclude "data/status.json" --exclude "data/2026/captions-needed.txt" --delete --cache-control "public, max-age=300" --only-show-errors
 for private in raw work; do
   if [ -d "$DATA/$private" ]; then
     aws s3 sync "$DATA/$private/" "s3://$BUCKET/$private/" "${TEMP_EXCLUDES[@]}" --only-show-errors
