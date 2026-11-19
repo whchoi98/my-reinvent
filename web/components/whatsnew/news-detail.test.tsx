@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 
-import type { Insight, NewsDetailFile, NewsIndexFile } from "@/lib/types";
+import type { Insight, NewsDetailFile, NewsIndexFile, NewsItem } from "@/lib/types";
 
 import { NewsDetailBody, validInsight } from "./news-detail";
 
@@ -24,8 +24,12 @@ const INDEX: NewsIndexFile = {
   year: 2026, range: { from: "2026-01-01", to: "2026-11-18" }, updatedAt: "2026-11-18T00:00:00+00:00", total: 1,
   categories: [{ id: "compute", label: { ko: "컴퓨팅", en: "Compute" }, count: 1 }], months: [], latest: [],
 };
-const render = (file: NewsDetailFile, lang: "ko" | "en", categories: NewsIndexFile["categories"] | null = INDEX.categories) =>
-  renderToStaticMarkup(<NewsDetailBody item={file} lang={lang} year={2026} categories={categories} />);
+const render = (file: NewsDetailFile, lang: "ko" | "en", categories: NewsIndexFile["categories"] | null = INDEX.categories, latest: NewsItem[] | null = null) =>
+  renderToStaticMarkup(<NewsDetailBody item={file} lang={lang} year={2026} categories={categories} latest={latest} />);
+const other = (id: string, date: string, ko: string): NewsItem => ({
+  id, date, url: "https://aws.amazon.com/about-aws/whats-new/x/", title: { ko, en: `${ko} (en)` }, summary: { ko: "", en: "" },
+  categories: [], products: [], sessions: [],
+});
 
 const at = (html: string, needle: string) => {
   const position = html.indexOf(needle);
@@ -108,6 +112,45 @@ describe("NewsDetailBody", () => {
 
   it("encodes the category id in the chip link", () => {
     expect(render(detail({ categories: ["a b"] }), "en")).toContain("?category=a%20b");
+  });
+
+  it("uses the wide layout of the session page: a header, then a main column and a side column", () => {
+    const html = render(detail(), "ko");
+    const head = at(html, 'class="dhead"'), grid = at(html, 'class="ngrid"'), main = at(html, 'class="nmain"'), side = at(html, '<aside class="nrail"');
+    expect([head, at(html, "<h1>"), grid, main, side]).toEqual([head, at(html, "<h1>"), grid, main, side].sort((a, b) => a - b));
+    // The write-up and the link to the original stay in the main column, the link last.
+    expect(at(html, "Lead one ko")).toBeGreaterThan(main);
+    expect(at(html, "AWS 원문 보기")).toBeLessThan(side);
+  });
+
+  it("lists the date and the categories in the side column", () => {
+    const html = render(detail(), "ko");
+    const side = html.slice(at(html, '<aside class="nrail"'));
+    expect(side).toContain("공지 정보");
+    expect(side).toContain("2026년 11월 17일");
+    expect(side).toContain("컴퓨팅");
+    expect(render(detail(), "en").slice(at(render(detail(), "en"), '<aside class="nrail"'))).toContain("About this announcement");
+  });
+
+  it("links the latest other announcements in the side column, six at most", () => {
+    const latest = [
+      other("abc-1", "2026-11-17", "지금 보는 공지"), other("def-2", "2026-11-16", "다른 공지 하나"), other("Bad Id", "2026-11-15", "주소가 될 수 없는 id"),
+      ...Array.from({ length: 7 }, (_, i) => other(`more-${i}`, "2026-11-14", `공지 ${i}`)),
+    ];
+    const html = render(detail(), "ko", INDEX.categories, latest);
+    const side = html.slice(at(html, '<aside class="nrail"'));
+    expect(side).toContain("최근 공지");
+    expect(side).toContain('href="/ko/2026/whats-new/def-2"');
+    expect(side).toContain("다른 공지 하나");
+    expect(side).not.toContain("지금 보는 공지");
+    expect(side).not.toContain("주소가 될 수 없는 id");
+    expect(side.match(/<li>/g)).toHaveLength(6);
+    expect(render(detail(), "en", INDEX.categories, latest)).toContain("다른 공지 하나 (en)");
+  });
+
+  it("leaves the latest list out when there is nothing else to show", () => {
+    expect(render(detail(), "ko")).not.toContain("최근 공지");
+    expect(render(detail(), "ko", INDEX.categories, [other("abc-1", "2026-11-17", "지금 보는 공지")])).not.toContain("최근 공지");
   });
 });
 

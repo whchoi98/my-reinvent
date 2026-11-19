@@ -122,6 +122,7 @@ export const en: Text = {
   newsOneLine: "In one line", newsTakeaway: "Why it matters", newsOriginal: "Read the original on AWS",
   newsNote: "Written by AI from the original announcement. Check the original for exact details.",
   newsNoInsight: "The write-up is not ready yet.",
+  newsFacts: "About this announcement", newsLatest: "Latest announcements",
   periodLabel: "Period", periodDefault: "Last 3 months", period7d: "Last 7 days", periodAll: "All dates",
   periodFrom: "From", periodTo: "To", fresh: "New", periodWiden: "Search all dates",
   // Venue map

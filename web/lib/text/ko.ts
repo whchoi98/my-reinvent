@@ -117,6 +117,7 @@ export const ko = {
   newsOneLine: "한 줄 요약", newsTakeaway: "핵심", newsOriginal: "AWS 원문 보기",
   newsNote: "AI가 공지 원문을 바탕으로 정리했습니다. 정확한 내용은 원문을 확인하세요.",
   newsNoInsight: "정리가 아직 준비되지 않았습니다.",
+  newsFacts: "공지 정보", newsLatest: "최근 공지",
   periodLabel: "기간", periodDefault: "최근 3개월", period7d: "최근 7일", periodAll: "전체 기간",
   periodFrom: "시작일", periodTo: "종료일", fresh: "신규", periodWiden: "전체 기간에서 찾기",
   // Venue map
