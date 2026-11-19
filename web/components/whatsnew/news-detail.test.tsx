@@ -1,0 +1,95 @@
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it, vi } from "vitest";
+
+import type { Insight, NewsDetailFile, NewsIndexFile } from "@/lib/types";
+
+import { NewsDetailBody } from "./news-detail";
+
+vi.mock("next/link", () => ({ default: ({ href, children, ...rest }: { href: string; children: React.ReactNode }) => <a href={href} {...rest}>{children}</a> }));
+
+const insight = (tag: string): Insight => ({
+  headline: `Headline ${tag}`, benefit: `Benefit ${tag}`, lead: [`Lead one ${tag}`, `Lead two ${tag}`],
+  features: [
+    { title: `Group A ${tag}`, points: ["a1", "a2"] },
+    { title: `Group B ${tag}`, points: ["b1"] },
+  ],
+  regions: `Regions text ${tag}`, pricing: `Pricing text ${tag}`, oneLine: `One line ${tag}`, takeaway: [`Take one ${tag}`, `Take two ${tag}`],
+});
+const detail = (extra: Partial<NewsDetailFile> = {}): NewsDetailFile => ({
+  id: "abc-1", year: 2026, date: "2026-11-17", url: "https://aws.amazon.com/about-aws/whats-new/2026/11/abc/",
+  title: { ko: "한국어 제목", en: "English title" }, summary: { ko: "한국어 요약", en: "English summary" },
+  categories: ["compute", "unknown-id"], products: [], insight: { ko: insight("ko"), en: insight("en") }, sessions: [], ...extra,
+});
+const INDEX: NewsIndexFile = {
+  year: 2026, range: { from: "2026-01-01", to: "2026-11-18" }, updatedAt: "2026-11-18T00:00:00+00:00", total: 1,
+  categories: [{ id: "compute", label: { ko: "컴퓨팅", en: "Compute" }, count: 1 }], months: [], latest: [],
+};
+const render = (file: NewsDetailFile, lang: "ko" | "en", categories: NewsIndexFile["categories"] | null = INDEX.categories) =>
+  renderToStaticMarkup(<NewsDetailBody item={file} lang={lang} year={2026} categories={categories} />);
+
+const at = (html: string, needle: string) => {
+  const position = html.indexOf(needle);
+  expect(position, needle).toBeGreaterThanOrEqual(0);
+  return position;
+};
+
+describe("NewsDetailBody", () => {
+  it.each([["ko", "주요 특징", "지원 리전", "가격", "한 줄 요약", "핵심", "AWS 원문 보기", "발표일"] as const,
+    ["en", "Key features", "Regions", "Pricing", "In one line", "Why it matters", "Read the original on AWS", "Announced"] as const])(
+    "lays out the write-up in order (%s)", (lang, features, regions, pricing, one, takeaway, original, announced) => {
+      const html = render(detail(), lang);
+      const tag = lang;
+      const order = [
+        at(html, announced), at(html, `<h1>Headline ${tag}`), at(html, `Benefit ${tag}`), at(html, `Lead one ${tag}`),
+        at(html, features), at(html, `Group A ${tag}`), at(html, `Group B ${tag}`), at(html, regions), at(html, `Regions text ${tag}`),
+        at(html, pricing), at(html, `Pricing text ${tag}`), at(html, one), at(html, `One line ${tag}`),
+        at(html, takeaway), at(html, `Take two ${tag}`), at(html, original), at(html, "AI"),
+      ];
+      expect(order).toEqual([...order].sort((a, b) => a - b));
+      expect(html.match(/<h3>/g)).toHaveLength(2);
+      expect(html).toContain('<time dateTime="2026-11-17">');
+      expect(html).toContain('href="https://aws.amazon.com/about-aws/whats-new/2026/11/abc/"');
+      expect(html).toContain('target="_blank"');
+      expect(html).toContain('rel="noopener noreferrer"');
+      expect(html).not.toContain("“");
+    });
+
+  it("shows the original title in English under the Korean headline only", () => {
+    expect(render(detail(), "ko")).toContain('lang="en">English title');
+    expect(render(detail(), "en")).not.toContain('lang="en">English title');
+  });
+
+  it("links category chips to the filtered list with names from the index and the id as fallback", () => {
+    const html = render(detail(), "ko");
+    expect(html).toContain('href="/ko/2026/whats-new?category=compute"');
+    expect(html).toContain("컴퓨팅");
+    expect(html).toContain("unknown-id");
+    expect(render(detail(), "ko", null)).toContain(">compute<");
+  });
+
+  it("without an insight shows the title, the summary and the notice, and keeps the original link", () => {
+    const html = render(detail({ insight: null }), "ko");
+    expect(html).toContain("<h1>한국어 제목</h1>");
+    expect(html).toContain("한국어 요약");
+    expect(html).toContain("정리가 아직 준비되지 않았습니다.");
+    expect(html).toContain("AWS 원문 보기");
+    expect(html).not.toContain("주요 특징");
+    expect(render(detail({ insight: null }), "en")).toContain("The write-up is not ready yet.");
+  });
+
+  it("leaves out the link when the address is not on AWS but still shows the address text", () => {
+    const html = render(detail({ url: "https://evil.example.com/x" }), "en");
+    expect(html).not.toContain('href="https://evil.example.com');
+    expect(html).not.toContain("Read the original on AWS");
+  });
+
+  it("draws markup in the text as plain characters", () => {
+    const bad = insight("ko");
+    bad.takeaway = ["<script>alert(1)</script>"];
+    bad.features = [{ title: "<img src=x>", points: ["<b>x</b>"] }];
+    const html = render(detail({ insight: { ko: bad, en: bad } }), "ko");
+    expect(html).not.toContain("<script>");
+    expect(html).not.toContain("<img");
+    expect(html).toContain("&lt;script&gt;alert(1)&lt;/script&gt;");
+  });
+});

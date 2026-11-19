@@ -112,6 +112,10 @@ export const en: Text = {
   linkedSessions: "Linked sessions",
   newsEmptyTitle: "No announcements match", newsEmptyBody: "Try other words or another category.",
   openOriginal: "Read on AWS",
+  newsBack: "Back to What's New", newsDate: "Announced", newsFeatures: "Key features", newsRegions: "Regions", newsPricing: "Pricing",
+  newsOneLine: "In one line", newsTakeaway: "Why it matters", newsOriginal: "Read the original on AWS",
+  newsNote: "Written by AI from the original announcement. Check the original for exact details.",
+  newsNoInsight: "The write-up is not ready yet.",
   periodLabel: "Period", periodDefault: "Last 3 months", period7d: "Last 7 days", periodAll: "All dates",
   periodFrom: "From", periodTo: "To", fresh: "New", periodWiden: "Search all dates",
   // AI assistant
