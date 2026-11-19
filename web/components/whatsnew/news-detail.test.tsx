@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import type { Insight, NewsDetailFile, NewsIndexFile } from "@/lib/types";
 
-import { NewsDetailBody } from "./news-detail";
+import { NewsDetailBody, validInsight } from "./news-detail";
 
 vi.mock("next/link", () => ({ default: ({ href, children, ...rest }: { href: string; children: React.ReactNode }) => <a href={href} {...rest}>{children}</a> }));
 
@@ -92,4 +92,36 @@ describe("NewsDetailBody", () => {
     expect(html).not.toContain("<img");
     expect(html).toContain("&lt;script&gt;alert(1)&lt;/script&gt;");
   });
+
+  it("falls back to the plain view when the stored write-up is malformed", () => {
+    const broken = { ...insight("ko"), features: "x" } as unknown as Insight;
+    const html = render(detail({ insight: { ko: broken, en: broken } }), "ko");
+    expect(html).toContain("정리가 아직 준비되지 않았습니다.");
+    expect(html).toContain("<h1>한국어 제목</h1>");
+    expect(html).toContain("AWS 원문 보기");
+  });
+
+  it("does not throw when title, summary or categories are absent", () => {
+    const file = { ...detail({ insight: null }), title: undefined, summary: undefined, categories: undefined } as unknown as NewsDetailFile;
+    expect(() => render(file, "en")).not.toThrow();
+  });
+
+  it("encodes the category id in the chip link", () => {
+    expect(render(detail({ categories: ["a b"] }), "en")).toContain("?category=a%20b");
+  });
+});
+
+describe("validInsight", () => {
+  const good = insight("ko");
+  const bad = (change: Record<string, unknown>) => ({ ...good, ...change });
+  it("accepts a good write-up", () => expect(validInsight(good)).toBe(true));
+  it.each([
+    ["lead a string", bad({ lead: "x" })],
+    ["features a string", bad({ features: "x" })],
+    ["a group without points", bad({ features: [{ title: "t" }] })],
+    ["a number in takeaway", bad({ takeaway: ["a", 1] })],
+    ["a missing oneLine", bad({ oneLine: undefined })],
+    ["null", null],
+    ["an array", []],
+  ])("rejects %s", (_name, value) => expect(validInsight(value)).toBe(false));
 });
