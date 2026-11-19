@@ -33,3 +33,4 @@ web/public/img
 # deployment values that must not be committed
 .kubeconfig
 k8s/web/.image
+k8s/pipeline/.image

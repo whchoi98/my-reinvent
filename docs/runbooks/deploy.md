@@ -8,6 +8,8 @@
 |---|---|
 | `infra/terraform/base` | 이미지 저장소(ECR), 콘텐츠 버킷(S3), 내부 ALB의 보안 그룹 |
 | `infra/terraform/chat` | AI 도우미의 DynamoDB 테이블, `web` Pod의 IAM 역할, 역할을 `reinvent` 네임스페이스의 `web` 서비스 계정에 잇는 Pod Identity 연결 |
+| `infra/terraform/pipeline` | 자동 갱신 작업의 이미지 저장소(ECR), 비밀 하나(Secrets Manager, 값 없이 생성), `pipeline` 서비스 계정의 IAM 역할과 Pod Identity 연결 |
+| `k8s/pipeline` | 자동 갱신 CronJob `refresh`와 서비스 계정 `pipeline`, 설치 스크립트 |
 | `k8s/web` | 전용 NodePool, 웹 Deployment와 Service, 내부 ALB를 만드는 Ingress |
 | `infra/terraform/edge` | CloudFront 배포, VPC origin, WAF(공통 규칙, 전체 속도 제한, `/api/chat` 속도 제한), 버킷 정책, 보안 응답 헤더, 요청 로그 버킷 |
 | `scripts/` | 이미지 빌드, 데이터 올리기, 배포 확인, 로컬 미리보기 |
@@ -108,12 +110,71 @@ scripts/verify-site.sh
 - 테이블은 요청 수(방문자와 날짜를 해시한 값만 쓴다), 하루 사용액, 답 캐시를 담고 `expiresAt`이 지나면 지운다. 대화 내용은 저장하지 않는다.
 - Pod의 권한은 Haiku 5.5 호출, 이 테이블의 읽기와 쓰기, 콘텐츠 버킷 `public/`의 읽기뿐이다.
 
+## 자동 갱신 켜기
+
+`reinvent refresh --year 2026`을 하루 네 번(한국 시각 03:05, 09:05, 15:05, 21:05) 클러스터의 CronJob `refresh`로 돌린다. 먼저 AI 도우미와 같은 `base`와 `k8s/web`이 적용돼 있어야 한다(버킷과 `reinvent` 네임스페이스를 쓴다). 순서는 다음과 같다.
+
+```bash
+# 1. 이미지 저장소, 비밀(값 없음), 역할, Pod Identity 연결
+terraform -chdir=infra/terraform/pipeline init
+terraform -chdir=infra/terraform/pipeline apply
+
+# 2. 비밀 값 넣기: ~/.config/my-reinvent의 youtube_api_key와 catalog.json(2026)을 읽는다
+k8s/pipeline/install.sh put-secret
+
+# 3. 이미지
+scripts/build-pipeline.sh
+
+# 4. 매니페스트
+k8s/pipeline/install.sh diff
+k8s/pipeline/install.sh apply
+
+# 5. 한 번 돌려 보기
+k8s/pipeline/install.sh run-now
+kubectl --kubeconfig .kubeconfig -n reinvent get jobs
+kubectl --kubeconfig .kubeconfig -n reinvent logs job/<방금 만든 작업 이름>
+```
+
+- 2번은 값을 화면, 파일, 명령줄에 쓰지 않는다. 파일이 없거나 값이 비면 무엇이 없는지만 알리고 멈춘다. 비밀은 Terraform이 값 없이 만들므로 값은 상태 파일에 들어가지 않는다.
+- 4번의 `diff`는 처음에는 모든 객체가 새로 생긴다고 나온다. `apply`는 `reinvent` 네임스페이스가 없으면 `k8s/web/install.sh apply`를 먼저 하라고 알리고 멈춘다.
+- 5번은 로그에 단계별 결과가 나온다. 이어서 사이트의 `/data/status.json`에서 단계마다 `ok`가 `true`인지, `updatedAt`이 방금인지 확인한다. 사이트 주소는 `terraform -chdir=infra/terraform/edge output -raw site_domain`으로 본다.
+- 작업은 `refresh-manual-<시각>`이라는 이름으로 생기고 2일 뒤에 지워진다. 예약 실행의 작업도 최근 4개씩 남는다.
+- 이미지를 바꾸면 3번부터 다시 한다. 태그가 바뀌지 않는 덮어쓰기는 저장소가 막는다.
+
+끄려면 CronJob을 멈춘다. 이미 돌고 있는 작업은 끝까지 간다.
+
+```bash
+kubectl --kubeconfig .kubeconfig -n reinvent patch cronjob refresh -p '{"spec":{"suspend":true}}'
+# 다시 켜기
+kubectl --kubeconfig .kubeconfig -n reinvent patch cronjob refresh -p '{"spec":{"suspend":false}}'
+```
+
+작업이 켜져 있는 동안 지켜야 할 규칙이 있다.
+
+- 작업은 `raw/`, `work/`, `public/data/` 중 2026 자료를 버킷에 직접 쓴다. 로컬에서 2026 자료를 만지기 전에는 항상 `scripts/pull-data.sh`를 먼저 돌려 최신 상태를 받는다. 받지 않고 `publish-data.sh`로 올리면 작업이 만든 내용을 덮어쓰게 된다.
+- 작업은 2025 자료(`public/data/2025/`, `public/data/whatsnew/2025*`)와 `public/img/`를 지우거나 덮어쓰지 않는다. 역할에 그 권한이 없다. 삭제는 `public/data/2026/`과 `public/data/whatsnew/2026/` 안에서만 된다.
+- 자막은 이 작업이 받지 않는다. PC에서 받아 `inbox/captions/2026/`에 올린 파일을 작업이 가져가고, 아직 필요한 영상의 주소는 `public/data/2026/captions-needed.txt`에 쓴다.
+
+한 번의 갱신에서 만드는 글에는 상한이 있다. 넘은 것은 다음 갱신이 이어서 한다.
+
+| 대상 | 한 번에 만드는 수 |
+|---|---|
+| 공지의 제목과 요약 | 300건 |
+| 공지 정리(insights) | 150건 |
+| 세션 초록 요약 | 400건 |
+
+비용의 최대치는 세 상한을 모두 채우는 경우로 센다. 한 번에 Sonnet 5.5 호출이 최대 850건이고 하루 네 번이면 최대 3,400건이다. 건당 토큰 수는 측정하지 않았으므로 최대 비용은 이 호출 수에 건당 입력과 출력 토큰, 그 시점의 Sonnet 5.5 공개 단가를 곱해 배포 전에 계산한다. 평소에는 새로 생긴 공지와 세션만 만들어 상한보다 훨씬 적게 부른다. 처음 며칠은 쌓인 항목이 많아 상한까지 채울 수 있으므로 `run-now`로 돌려 본 뒤 Bedrock 사용량을 확인한다. 상한은 CronJob의 환경 변수 `REFRESH_MAX_TITLES`, `REFRESH_MAX_INSIGHTS`, `REFRESH_MAX_ABSTRACTS`로 바꾼다. 값을 바꾸려면 `k8s/pipeline/pipeline.yaml`의 `env`에 줄을 더하고 `k8s/pipeline/install.sh apply`를 실행한다.
+
+원본의 건수가 직전 갱신의 90%보다 적으면 그 단계는 실패로 끝나고 올리지 않는다. 한 단계가 실패해도 다른 단계는 계속하고, 공개된 내용은 그대로 남는다.
+
 ## 내리기
 
 만든 순서의 반대로 지운다. 버킷에는 내용이 있으므로 Terraform이 지우지 못한다. 버킷을 지우려면 먼저 내용을 직접 비운다.
 
 ```bash
 terraform -chdir=infra/terraform/edge destroy
+k8s/pipeline/install.sh render | kubectl --kubeconfig .kubeconfig delete -f -   # CronJob과 서비스 계정
+terraform -chdir=infra/terraform/pipeline destroy   # 비밀은 7일 동안 삭제 대기 상태로 남는다
 k8s/web/install.sh render | kubectl --kubeconfig .kubeconfig delete -f -
 kubectl --kubeconfig .kubeconfig -n reinvent delete secret web-chat   # install.sh apply가 만든 Secret
 terraform -chdir=infra/terraform/chat destroy

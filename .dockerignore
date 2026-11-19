@@ -1,0 +1,18 @@
+# Keep everything but the source of the refresh image out of the build context.
+data/
+dist/
+web/
+.git
+.venv
+.superpowers
+infra/
+k8s/
+tests/
+docs/
+tools/
+.pytest_cache/
+__pycache__/
+*.pyc
+.env
+.env.*
+.kubeconfig
