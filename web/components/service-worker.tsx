@@ -56,9 +56,36 @@ export function ServiceWorker({ lang }: { lang: Lang }) {
       }
     };
 
+    // A new version of the worker takes over an open tab after it has deleted the caches of the old one.
+    // The warm-up above went to the old worker, so it is asked again. Not on a first install: that tab had
+    // no worker before and its warm-up already reached the new one.
+    let updated: (() => void) | undefined;
+    try {
+      if (navigator.serviceWorker.controller) {
+        updated = () => {
+          try {
+            sessionStorage.removeItem(WARMED);
+          } catch {
+            // Storage blocked: the warm-up runs anyway.
+          }
+          void warm();
+        };
+        navigator.serviceWorker.addEventListener("controllerchange", updated);
+      }
+    } catch {
+      // The site works without the service worker.
+    }
+
     if (document.readyState === "complete") register();
     else window.addEventListener("load", register, { once: true });
-    return () => window.removeEventListener("load", register);
+    return () => {
+      window.removeEventListener("load", register);
+      try {
+        if (updated) navigator.serviceWorker.removeEventListener("controllerchange", updated);
+      } catch {
+        // Nothing to remove.
+      }
+    };
   }, [lang]);
 
   return null;

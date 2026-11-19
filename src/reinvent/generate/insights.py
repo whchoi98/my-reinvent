@@ -12,6 +12,7 @@ from reinvent.generate.batch import GenerateResult
 from reinvent.generate.bedrock import JsonModel, Usage
 from reinvent.generate.sessions import _attempt
 from reinvent.generate.style import has_hangul
+from reinvent.normalize.whatsnew import PUBLIC_ID
 from reinvent.generate.whatsnew import public_id
 from reinvent.store import LocalStore
 from reinvent.text import clean_text
@@ -297,7 +298,11 @@ def generate_insights(
     the result is marked `stopped` when announcements were left unstarted.
     """
     year = raw["year"]
-    by_id = {public_id(entry): entry for entry in raw["items"]}
+    # An id that cannot be a file name is never published (see normalize.whatsnew), so it is not paid for either.
+    by_id = {public_id(entry): entry for entry in raw["items"] if PUBLIC_ID.fullmatch(public_id(entry))}
+    unusable = len(raw["items"]) - len(by_id)
+    if unusable:
+        log(f"left out {unusable} announcement(s) with an unusable id")
     result = GenerateResult()
     if keys is None:
         chosen = list(by_id.values())

@@ -416,3 +416,21 @@ def test_the_particle_man_after_a_number_is_not_a_unit():
     answer = changed(("ko", "oneLine"), "PostgreSQL 17만 지원합니다")
     assert "ko.oneLine: number 17 is not in the source" in problems(answer)
     assert insight_problems(answer, SOURCE + " Amazon RDS supports PostgreSQL 17.") == []
+
+
+def test_an_announcement_with_an_unusable_id_is_never_paid_for(tmp_path):
+    store = LocalStore(tmp_path)
+    model = Scripted()
+    result, logs = run(store, [entry("a"), entry("x/../y"), entry("B")], model)
+    assert (result.written, result.failed) == (1, [])
+    assert len(model.prompts) == 1
+    assert store.list("work/insights/2026") == ["work/insights/2026/a.json"]
+    assert any("left out 2 announcement(s) with an unusable id" in line for line in logs)
+
+
+def test_an_unusable_id_named_in_keys_counts_as_a_failure_without_a_call(tmp_path):
+    store = LocalStore(tmp_path)
+    model = Scripted()
+    result, _ = run(store, [entry("a"), entry("x/../y")], model, keys=["x/../y"])
+    assert (result.written, result.failed) == (0, ["x/../y"])
+    assert model.prompts == []
