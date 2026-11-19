@@ -1,8 +1,7 @@
 import { sectionHref } from "@/lib/nav";
 import type { Prefs } from "@/lib/recommend";
 import type { Lang } from "@/lib/site";
-import { text } from "@/lib/text";
-import { type Mode, UNKNOWN_TRAVEL, VENUES, type Venue, modeName, travelBetween } from "@/lib/venues";
+import { type Mode, UNKNOWN_TRAVEL, VENUES, type Venue, travelBetween } from "@/lib/venues";
 
 import { TOOLS, type ToolDefinition } from "./tools";
 import type { ChatEvent, ChatRequest, ToolName } from "./types";
@@ -80,33 +79,49 @@ function pairsPhrase(pairs: Pair[]): string {
   return listed.length > 0 ? `${hub.name} to any venue other than ${andList(listed)}` : `${hub.name} to any other venue`;
 }
 
+/** The ways to travel in short words written for the prompt; the screen's texts are longer. */
+export const PROMPT_WAYS: Record<Mode, string> = {
+  walk: "walk", "walk-or-shuttle": "walk/shuttle", shuttle: "shuttle", monorail: "monorail",
+  "monorail-walk-or-shuttle": "monorail+walk/shuttle", unknown: "check the official app",
+};
+
 /**
  * The venues of 2026 and the estimated travel between every pair, written from venues.ts, so the assistant
- * answers travel questions with the numbers of the map and sends the visitor there.
+ * answers travel questions with the numbers of the map and sends the visitor there. The pairs of the table are
+ * grouped by minutes and way, shortest first; the pairs it does not list share one phrase.
  */
 export function travelBlock(lang: Lang): string {
-  const en = text("en");
   const venues = VENUES.map((venue) => `${venue.name} (${venue.station ?? "none"})`);
   const all: Pair[] = VENUES.flatMap((a, i) => VENUES.slice(i + 1).flatMap((b) => {
     const travel = travelBetween(a.id, b.id);
     return travel ? [{ a, b, ...travel }] : [];
   }));
-  const way = (mode: Mode) => modeName(mode, en).toLowerCase();
+  const groups = new Map<string, Pair[]>();
+  for (const pair of all) {
+    if (pair.mode === "unknown") continue;
+    const key = `${pair.minutes}|${pair.mode}`;
+    groups.set(key, [...(groups.get(key) ?? []), pair]);
+  }
+  const listed = [...groups.values()]
+    .sort((a, b) => a[0].minutes - b[0].minutes)
+    .map((pairs) => `${pairs.map((pair) => `${pair.a.name} to ${pair.b.name}`).join(", ")}: ${pairs[0].minutes} min ${PROMPT_WAYS[pairs[0].mode]}`);
   const unlisted = all.filter((pair) => pair.mode === "unknown");
-  const pairs = [
-    ...all.filter((pair) => pair.mode !== "unknown").map((pair) => `${pair.a.name} to ${pair.b.name} ${pair.minutes} min (${way(pair.mode)})`),
-    // The table does not list these: one phrase, without a claimed way.
-    ...(unlisted.length > 0 ? [`${pairsPhrase(unlisted)} ${UNKNOWN_TRAVEL.minutes} min (${way("unknown")})`] : []),
-  ];
+  const rest = unlisted.length > 0 ? [`${pairsPhrase(unlisted)}: about ${UNKNOWN_TRAVEL.minutes} min, ${PROMPT_WAYS.unknown}`] : [];
   return [
     // The rules above take facts and links only from tool results; this block is the exception.
     "Venues and travel at re:Invent 2026 (no tool needed: use these facts and the map link as they are):",
-    `- The six venues, north to south, with the nearest monorail station: ${venues.join("; ")}.`,
-    `- Door-to-door minutes and the suggested way, either direction: ${pairs.join("; ")}.`,
-    "- All times are estimates. AWS advises allowing 30 to 45 minutes between venues; shuttles and the monorail are free with a badge, and live shuttle times are in the official app. Never invent shuttle routes or times.",
-    `- For a travel question, say the times are estimates and link this site's map page as [title](${sectionHref(lang, 2026, "map")}).`,
+    `- Venues north to south (nearest monorail station): ${venues.join("; ")}.`,
+    `- Either direction: ${[...listed, ...rest].join("; ")}.`,
+    "- These times and suggested ways are this site's estimates, not AWS data; say so. AWS advises 30 to 45 minutes between venues; shuttles and the monorail are free with a badge; live shuttle times are in the official app. Never invent shuttle routes or times.",
+    `- For travel questions, link the map page as [title](${sectionHref(lang, 2026, "map")}).`,
   ].join("\n");
 }
+
+/**
+ * Part of the key of every cached answer. Raise it whenever the rules of the prompt or its data blocks (the
+ * venue block, the link rules) change, so that answers written under the old prompt are not served again.
+ */
+export const PROMPT_VERSION = "2";
 
 export function systemPrompt(lang: Lang, now: Date, prefs?: Prefs): string {
   const answerLanguage =

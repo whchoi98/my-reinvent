@@ -26,8 +26,9 @@ check "english page title" "$(curl -s "$BASE/en" | grep -o '<title>[^<]*</title>
 check "unknown language" "$(curl -s -o /dev/null -w '%{http_code}' "$BASE/ja")" "404"
 check "http redirects to https" "$(curl -s -o /dev/null -w '%{http_code}' "http://$DOMAIN/healthz")" "301"
 
+# /ko/2025/map is the notice page that points to the 2026 map.
 for page in /ko/2025 /ko/2026/sessions /en/2025/sessions /ko/2026/sessions/2026-KEY002 /ko/2026/agenda /ko/2025/agenda /ko/2026/whats-new \
-  /ko/2026/map /en/2026/map; do
+  /ko/2026/map /en/2026/map /ko/2025/map; do
   check "page $page" "$(curl -s -o /dev/null -w '%{http_code}' "$BASE$page")" "200"
 done
 # Install and offline files. Content types are compared by their first characters (a charset may follow).

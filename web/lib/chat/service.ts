@@ -2,7 +2,7 @@ import { DynamoDBClient } from "@aws-sdk/client-dynamodb";
 import { S3Client } from "@aws-sdk/client-s3";
 import { DynamoDBDocumentClient } from "@aws-sdk/lib-dynamodb";
 
-import { runAgent, type ChatModel } from "./agent";
+import { PROMPT_VERSION, runAgent, type ChatModel } from "./agent";
 import { bedrockModel, chatModelFromEnv } from "./bedrock";
 import { cachedContent, folderReader, s3Reader, type ContentSource } from "./content";
 import { DynamoStore, MemoryStore, answerKey, daysKey, microUsd, visitorId } from "./store";
@@ -89,7 +89,7 @@ export async function handleChat(
 
   // Only a first question without preferences is cached: a visitor controls the history they send.
   const cacheable = request.messages.length === 1 && request.prefs === undefined;
-  const key = cacheable ? answerKey(request.lang, request.messages[0].content, daysKey(now)) : "";
+  const key = cacheable ? answerKey(request.lang, request.messages[0].content, daysKey(now), PROMPT_VERSION) : "";
   const hit = cacheable ? await lenient("cache read", () => deps.store.cachedAnswer(key)) : undefined;
 
   // A cache hit costs nothing, so it is answered even when the budget is used up.

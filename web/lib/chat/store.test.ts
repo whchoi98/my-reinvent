@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 
 import { DynamoStore, MemoryStore, answerKey as rawKey, daysKey, microUsd, visitorId } from "./store";
 
-const answerKey = (lang: "ko" | "en", question: string) => rawKey(lang, question, "2026-11-18|2026-11-17");
+const answerKey = (lang: "ko" | "en", question: string) => rawKey(lang, question, "2026-11-18|2026-11-17", "2");
 
 describe("visitorId", () => {
   it("changes with the day and does not contain the address", () => {
@@ -53,9 +53,17 @@ describe("answerKey and the day", () => {
     expect(daysKey(new Date("2026-11-18T12:00:00Z"))).toBe(base);
     expect(daysKey(new Date("2026-11-18T16:00:00Z"))).toBe("2026-11-19|2026-11-18"); // Seoul is already the next day
     expect(daysKey(new Date("2026-11-19T09:00:00Z"))).toBe("2026-11-19|2026-11-19");
-    expect(rawKey("en", "q", daysKey(new Date("2026-11-18T10:00:00Z")))).toBe(rawKey("en", "q", daysKey(new Date("2026-11-18T12:00:00Z"))));
-    expect(rawKey("en", "q", base)).not.toBe(rawKey("en", "q", daysKey(new Date("2026-11-18T16:00:00Z"))));
-    expect(rawKey("en", "q", base)).not.toBe(rawKey("en", "q", daysKey(new Date("2026-11-19T09:00:00Z"))));
+    expect(rawKey("en", "q", daysKey(new Date("2026-11-18T10:00:00Z")), "2")).toBe(rawKey("en", "q", daysKey(new Date("2026-11-18T12:00:00Z")), "2"));
+    expect(rawKey("en", "q", base, "2")).not.toBe(rawKey("en", "q", daysKey(new Date("2026-11-18T16:00:00Z")), "2"));
+    expect(rawKey("en", "q", base, "2")).not.toBe(rawKey("en", "q", daysKey(new Date("2026-11-19T09:00:00Z")), "2"));
+  });
+});
+
+describe("answerKey and the prompt", () => {
+  it("changes with the version of the prompt, so an answer written under other rules is not served", () => {
+    const days = "2026-11-18|2026-11-18";
+    expect(rawKey("en", "How do I get to MGM Grand?", days, "2")).not.toBe(rawKey("en", "How do I get to MGM Grand?", days, "3"));
+    expect(rawKey("en", "How do I get to MGM Grand?", days, "2")).toBe(rawKey("en", "how do i get to mgm grand", days, "2"));
   });
 });
 

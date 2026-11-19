@@ -1,12 +1,12 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import type { ChatModel, ModelTurn } from "./agent";
+import { PROMPT_VERSION, type ChatModel, type ModelTurn } from "./agent";
 import { LIMITS, handleChat, limitsFromEnv, productionDeps, resetLocalSpend, type ChatDeps } from "./service";
 import { MemoryStore, answerKey as rawKey, daysKey } from "./store";
 import type { ChatEvent, ChatStore } from "./types";
 
 const NOW = new Date("2026-11-18T10:00:00Z");
-const answerKey = (lang: "ko" | "en", question: string) => rawKey(lang, question, daysKey(NOW));
+const answerKey = (lang: "ko" | "en", question: string) => rawKey(lang, question, daysKey(NOW), PROMPT_VERSION);
 const body = (messages: { role: string; content: string }[] = [{ role: "user", content: "What is Bedrock?" }], extra: object = {}) =>
   JSON.stringify({ lang: "en", messages, ...extra });
 
@@ -86,9 +86,17 @@ describe("handleChat", () => {
 
   it("does not serve yesterday's cached answer", async () => {
     const { deps: d, model } = deps();
-    await d.store.rememberAnswer(rawKey("en", "What is Bedrock?", daysKey(new Date("2026-11-17T10:00:00Z"))), "Old text", 100);
+    await d.store.rememberAnswer(rawKey("en", "What is Bedrock?", daysKey(new Date("2026-11-17T10:00:00Z")), PROMPT_VERSION), "Old text", 100);
     const { events } = await read(await handleChat(body(), null, d));
     expect(events[1]).toEqual({ type: "done", cached: false });
+    expect(model.turn).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not serve an answer written under an earlier version of the prompt", async () => {
+    const { deps: d, model } = deps();
+    await d.store.rememberAnswer(rawKey("en", "What is Bedrock?", daysKey(NOW), `${PROMPT_VERSION}-before`), "Old rules", 100);
+    const { events } = await read(await handleChat(body(), null, d));
+    expect(events).toEqual([{ type: "text", text: "An answer." }, { type: "done", cached: false }]);
     expect(model.turn).toHaveBeenCalledTimes(1);
   });
 

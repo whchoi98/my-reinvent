@@ -26,10 +26,13 @@ export function daysKey(now: Date): string {
   return `${day("Asia/Seoul")}|${day("America/Los_Angeles")}`;
 }
 
-/** Cache key for a question: case, spacing and trailing punctuation do not matter. `days` ties an answer to the day it was written. */
-export function answerKey(lang: Lang, question: string, days: string): string {
+/**
+ * Cache key for a question: case, spacing and trailing punctuation do not matter. `days` ties an answer to the
+ * day it was written, `version` (the prompt's PROMPT_VERSION) to the prompt it was written under.
+ */
+export function answerKey(lang: Lang, question: string, days: string, version: string): string {
   const normal = question.toLowerCase().trim().replace(/\s+/g, " ").replace(/[?!.。？！\s]+$/u, "");
-  return sha256(`${lang}|${days}|${normal}`).slice(0, 40);
+  return sha256(`${lang}|${version}|${days}|${normal}`).slice(0, 40);
 }
 
 export function microUsd(inputTokens: number, outputTokens: number): number {

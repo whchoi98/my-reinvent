@@ -1,8 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { TRAVEL, VENUES } from "@/lib/venues";
+import { text } from "@/lib/text";
+import { type Mode, TRAVEL, UNKNOWN_TRAVEL, VENUES, modeName, venueById } from "@/lib/venues";
 
-import { MAX_TOOL_CALLS, runAgent, systemPrompt, travelBlock, type ChatModel, type ModelTurn } from "./agent";
+import { MAX_TOOL_CALLS, PROMPT_VERSION, PROMPT_WAYS, runAgent, systemPrompt, travelBlock, type ChatModel, type ModelTurn } from "./agent";
 import { TOOLS } from "./tools";
 import type { ChatEvent, ChatRequest } from "./types";
 
@@ -316,25 +317,47 @@ describe("narration and clean answers", () => {
 });
 
 describe("systemPrompt venues and travel", () => {
+  /** The groups of the travel line, "A to B, C to D: 30 min shuttle", as [minutes, way, pairs]. */
+  const groups = (block: string) => {
+    const head = "- Either direction: ";
+    const line = block.split("\n").find((candidate) => candidate.startsWith(head)) ?? "";
+    return line.slice(head.length).replace(/\.$/, "").split("; ").flatMap((group) => {
+      const match = group.match(/^(.+): (\d+) min (.+)$/);
+      return match ? [[Number(match[2]), match[3], match[1].split(", ")] as const] : [];
+    });
+  };
+  const pairName = (a: string, b: string) => {
+    const i = VENUES.findIndex((venue) => venue.id === a), j = VENUES.findIndex((venue) => venue.id === b);
+    return i < j ? `${VENUES[i].name} to ${VENUES[j].name}` : `${VENUES[j].name} to ${VENUES[i].name}`;
+  };
+
   it("names the six venues, the minutes and way for every pair, the official advice and the map page", () => {
     for (const lang of ["ko", "en"] as const) {
       const prompt = systemPrompt(lang, NOW);
       for (const venue of VENUES) expect(prompt).toContain(venue.name);
-      expect(prompt).toContain("Venetian to Caesars Forum 15 min (walk)");
-      expect(prompt).toContain("Venetian to MGM Grand 35 min (monorail and a walk, or shuttle)");
-      expect(prompt).toContain("Caesars Forum to MGM Grand 30 min (monorail)");
+      expect(prompt).toContain("Either direction: Wynn/Encore to Venetian, Venetian to Caesars Forum, Caesars Forum to Caesars Palace: 15 min walk;");
+      expect(prompt).toContain("; Venetian to MGM Grand: 35 min monorail+walk/shuttle;");
+      expect(prompt).toContain("; Caesars Forum to MGM Grand: 30 min monorail;");
       // The pairs the table does not name share one phrase with the default minutes, and claim no shuttle.
-      expect(prompt).toContain("Allegiant Stadium to any venue other than MGM Grand 45 min (check the official app)");
-      expect(prompt).not.toContain("Allegiant Stadium 45 min (shuttle)");
-      // The eleven pairs of the table, then the phrase for the other four of the fifteen pairs.
-      expect(travelBlock(lang).match(/ min \(/g)).toHaveLength(12);
+      expect(prompt).toContain("; Allegiant Stadium to any venue other than MGM Grand: about 45 min, check the official app.");
+      expect(prompt).not.toMatch(/45 min[^;.]*shuttle/);
       expect(prompt).toContain("Venetian (Harrah's/The LINQ); ");
       expect(prompt).toContain("Allegiant Stadium (none).");
-      expect(prompt).toContain("estimates");
-      expect(prompt).toContain("AWS advises allowing 30 to 45 minutes between venues");
-      expect(prompt).toContain("free with a badge");
+      expect(prompt).toContain("These times and suggested ways are this site's estimates, not AWS data; say so.");
+      expect(prompt).toContain("AWS advises 30 to 45 minutes between venues");
+      expect(prompt).toContain("shuttles and the monorail are free with a badge");
+      expect(prompt).toContain("live shuttle times are in the official app");
+      expect(prompt).toContain("Never invent shuttle routes or times.");
       expect(prompt).toContain(`(/${lang}/2026/map)`);
     }
+  });
+
+  it("writes the ways in short words of its own, not the screen's texts", () => {
+    const block = travelBlock("en");
+    for (const mode of ["monorail-walk-or-shuttle", "unknown"] as Mode[]) {
+      expect(PROMPT_WAYS[mode].length).toBeLessThanOrEqual(modeName(mode, text("en")).length);
+    }
+    for (const mode of ["walk-or-shuttle", "monorail-walk-or-shuttle"] as Mode[]) expect(block).not.toContain(modeName(mode, text("en")).toLowerCase());
   });
 
   it("lets the facts and the map link of the block be used without a tool result", () => {
@@ -344,22 +367,47 @@ describe("systemPrompt venues and travel", () => {
     expect(travelBlock("en").split("\n")[0]).toBe("Venues and travel at re:Invent 2026 (no tool needed: use these facts and the map link as they are):");
   });
 
-  it("follows the travel table of venues.ts", () => {
-    const block = travelBlock("en");
+  it("follows the travel table of venues.ts: every row once, in the group of its minutes and way", () => {
+    const found = groups(travelBlock("en"));
+    const where = new Map(found.flatMap(([minutes, way, pairs]) => pairs.map((pair) => [pair, { minutes, way }] as const)));
+    expect(found.reduce((sum, [, , pairs]) => sum + pairs.length, 0)).toBe(TRAVEL.length);
     for (const row of TRAVEL) {
-      const a = VENUES.findIndex((venue) => venue.id === row.a), b = VENUES.findIndex((venue) => venue.id === row.b);
-      const [north, south] = a < b ? [VENUES[a], VENUES[b]] : [VENUES[b], VENUES[a]];
-      expect(block).toContain(`${north.name} to ${south.name} ${row.minutes} min (`);
+      expect(where.get(pairName(row.a, row.b)), pairName(row.a, row.b)).toEqual({ minutes: row.minutes, way: PROMPT_WAYS[row.mode] });
     }
+    // Shortest first.
+    const minutes = found.map(([n]) => n);
+    expect([...minutes].sort((a, b) => a - b)).toEqual(minutes);
   });
 
-  it("adds at most 1,500 characters to the prompt", () => {
+  it("covers every pair the table does not list with the phrase of the default", () => {
+    const listed = new Set(TRAVEL.map((row) => pairName(row.a, row.b)));
+    const unlisted = VENUES.flatMap((a, i) => VENUES.slice(i + 1).map((b) => pairName(a.id, b.id))).filter((pair) => !listed.has(pair));
+    // All four reach Allegiant Stadium, whose only row of the table is with MGM Grand.
+    expect(unlisted).toHaveLength(4);
+    const hub = venueById("allegiant-stadium")!;
+    expect(unlisted.every((pair) => pair.includes(hub.name))).toBe(true);
+    const others = TRAVEL.filter((row) => row.a === hub.id || row.b === hub.id).map((row) => venueById(row.a === hub.id ? row.b : row.a)!.name);
+    expect(travelBlock("en")).toContain(
+      `${hub.name} to any venue other than ${others.join(" and ")}: about ${UNKNOWN_TRAVEL.minutes} min, ${PROMPT_WAYS[UNKNOWN_TRAVEL.mode]}.`,
+    );
+    expect(PROMPT_WAYS.unknown).toBe("check the official app");
+  });
+
+  it("adds at most 1,500 characters to the prompt, and stays at 1,250 or less so that growth shows early", () => {
     for (const lang of ["ko", "en"] as const) {
       const prompt = systemPrompt(lang, NOW);
       const block = travelBlock(lang);
       expect(prompt).toContain(`\n\n${block}\n\n`);
-      expect(prompt.length - prompt.replace(`\n\n${block}`, "").length).toBeLessThanOrEqual(1500);
+      const added = prompt.length - prompt.replace(`\n\n${block}`, "").length;
+      expect(added).toBeLessThanOrEqual(1500);
+      expect(added).toBeLessThanOrEqual(1250);
     }
+  });
+});
+
+describe("PROMPT_VERSION", () => {
+  it("is a short version string for the answer cache", () => {
+    expect(PROMPT_VERSION).toMatch(/^\d+$/);
   });
 });
 
