@@ -20,6 +20,29 @@ locals {
   partition      = data.aws_partition.current.partition
   account_id     = data.aws_caller_identity.current.account_id
   bucket_arn     = "arn:${local.partition}:s3:::${local.content_bucket}"
+
+  # The job refreshes the event year only (REFRESH_YEARS in src/reinvent/config.py).
+  refresh_year = 2026
+  # Every object the job writes: what `pushes()` in src/reinvent/refresh.py uploads, and the status file.
+  # tests/test_pipeline_role.py checks that the two agree.
+  job_writes = [
+    "raw/whatsnew/${local.refresh_year}.json",
+    "raw/catalog/${local.refresh_year}/*",
+    "raw/youtube/${local.refresh_year}/*",
+    "work/whatsnew/${local.refresh_year}.json",
+    "work/insights/${local.refresh_year}/*",
+    "work/abstract/${local.refresh_year}/*",
+    "work/rejected/insights/${local.refresh_year}/*",
+    "public/data/${local.refresh_year}/*",
+    "public/data/whatsnew/${local.refresh_year}.json",
+    "public/data/whatsnew/${local.refresh_year}/*",
+    "public/data/status.json",
+  ]
+  # The folders the job uploads with deletion.
+  job_deletes = [
+    "public/data/${local.refresh_year}/*",
+    "public/data/whatsnew/${local.refresh_year}/*",
+  ]
 }
 
 resource "aws_ecr_repository" "pipeline" {
@@ -113,28 +136,16 @@ resource "aws_iam_role_policy" "pipeline" {
         ]
       },
       {
-        Sid    = "WriteContent"
-        Effect = "Allow"
-        Action = ["s3:PutObject", "s3:AbortMultipartUpload"]
-        Resource = [
-          "${local.bucket_arn}/raw/whatsnew/*",
-          "${local.bucket_arn}/raw/catalog/*",
-          "${local.bucket_arn}/raw/youtube/*",
-          "${local.bucket_arn}/work/*",
-          "${local.bucket_arn}/public/data/2026/*",
-          "${local.bucket_arn}/public/data/whatsnew/2026.json",
-          "${local.bucket_arn}/public/data/whatsnew/2026/*",
-          "${local.bucket_arn}/public/data/status.json",
-        ]
+        Sid      = "WriteContent"
+        Effect   = "Allow"
+        Action   = ["s3:PutObject", "s3:AbortMultipartUpload"]
+        Resource = [for path in local.job_writes : "${local.bucket_arn}/${path}"]
       },
       {
-        Sid    = "DeleteStale2026Content"
-        Effect = "Allow"
-        Action = "s3:DeleteObject"
-        Resource = [
-          "${local.bucket_arn}/public/data/2026/*",
-          "${local.bucket_arn}/public/data/whatsnew/2026/*",
-        ]
+        Sid      = "DeleteStale2026Content"
+        Effect   = "Allow"
+        Action   = "s3:DeleteObject"
+        Resource = [for path in local.job_deletes : "${local.bucket_arn}/${path}"]
       },
       {
         Sid      = "ReadPipelineSecret"
