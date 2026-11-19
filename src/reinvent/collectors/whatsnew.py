@@ -13,6 +13,13 @@ SITE = "https://aws.amazon.com"
 PACIFIC = ZoneInfo("America/Los_Angeles")
 _PRODUCTS = "whats-new-v2#general-products"
 _CATEGORIES = "whats-new-v2#marketing-marchitecture"
+# Posts from the newer publishing path carry none of the whats-new-v2 tags (no year, no category): their
+# product is in this namespace, with a display name ("Amazon DynamoDB") and the slug at the end of the id.
+_GLOBAL_PRODUCTS = "GLOBAL#aws-aws-products-and-services"
+# The source's order among posts of the same minute changes between requests, so a post can fall between
+# two pages of one walk. Two walks whose pages end at different places lose a post only if both miss it.
+PAGE_SIZES = (100, 73)
+RESULT_LIMIT = 10_000  # the source answers nothing past this many results
 
 
 def pacific_date(post_datetime: str) -> date:
@@ -30,18 +37,17 @@ def _tag_names(tags: list[dict], namespace: str) -> list[str]:
     return names
 
 
-def collect_whatsnew(
-    client: httpx.Client,
-    year: int,
-    start: date,
-    end: date,
-    *,
-    page_size: int = 100,
-    max_pages: int = 60,
-    now: datetime | None = None,
-) -> dict:
-    """What's New posts tagged with the year whose Pacific date falls in [start, end]."""
-    found: dict[str, dict] = {}
+def _products(tags: list[dict]) -> list[str]:
+    names = _tag_names(tags, _PRODUCTS)
+    for tag in tags:
+        slug = (tag.get("id") or "").split("#")[-1].strip()
+        if tag.get("tagNamespaceId") == _GLOBAL_PRODUCTS and slug and slug not in names:
+            names.append(slug)
+    return names
+
+
+def _walk(client: httpx.Client, year: int, start: date, end: date, page_size: int, max_pages: int, found: dict[str, dict]) -> None:
+    """One pass over the list, newest first, down to the first page that lies wholly before `start`."""
     for page in range(max_pages):
         response = client.get(
             API,
@@ -52,7 +58,6 @@ def collect_whatsnew(
                 "size": page_size,
                 "item.locale": "en_US",
                 "page": page,
-                "tags.id": f"whats-new-v2#year#{year}",
             },
             headers={"user-agent": "Mozilla/5.0"},
         )
@@ -64,7 +69,8 @@ def collect_whatsnew(
         if not entries:
             if page == 0:
                 raise CollectError(f"What's New returned no items for {year}")
-            break
+            # The list goes back many years, so it cannot end inside the window: the answer was cut short.
+            raise CollectError(f"What's New ended on page {page} before {start.isoformat()}")
         newest: date | None = None
         for entry in entries:
             item = entry["item"]
@@ -85,13 +91,32 @@ def collect_whatsnew(
                 "title": fields["headline"].strip(),
                 "url": urljoin(SITE + "/", link),
                 "bodyHtml": fields.get("postBody", ""),
-                "products": _tag_names(tags, _PRODUCTS),
+                "products": _products(tags),
                 "categories": _tag_names(tags, _CATEGORIES),
             }
         if newest is not None and newest < start:
-            break
-    else:
-        raise CollectError(f"What's New window not exhausted after {max_pages} pages")
+            return
+    raise CollectError(f"What's New window not exhausted after {max_pages} pages")
+
+
+def collect_whatsnew(
+    client: httpx.Client,
+    year: int,
+    start: date,
+    end: date,
+    *,
+    page_sizes: tuple[int, ...] = PAGE_SIZES,
+    max_pages: int | None = None,
+    now: datetime | None = None,
+) -> dict:
+    """What's New posts whose Pacific date falls in [start, end], whatever their tags.
+
+    The list is not filtered by the year tag: posts from the newer publishing path have none (388 of the
+    2,694 posts of 2025). It is walked once per page size and the walks are merged.
+    """
+    found: dict[str, dict] = {}
+    for page_size in page_sizes:
+        _walk(client, year, start, end, page_size, max_pages or RESULT_LIMIT // page_size, found)
 
     items = sorted(found.values(), key=lambda item: (item["postedAt"], item["id"]), reverse=True)
     return {
