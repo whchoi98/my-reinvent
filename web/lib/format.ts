@@ -95,11 +95,15 @@ export function eventPhase(today: string, event: { start: string; end: string })
   return { phase: "during", day: now - start + 1 };
 }
 
+/** A date, a time and an offset: what the refresh job writes. `new Date` also reads "42" or a date alone. */
+const FULL_TIMESTAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})$/;
+
 /**
  * When the data was last refreshed, as "11월 19일 09:05" or "Nov 19, 09:05" in the given time zone (the
- * visitor's own when none is given). Null when `iso` is not a date.
+ * visitor's own when none is given). Null when `iso` is not a full timestamp with an offset.
  */
 export function formatUpdated(iso: string, lang: Lang, timeZone?: string): string | null {
+  if (!FULL_TIMESTAMP.test(iso)) return null;
   const time = new Date(iso);
   if (Number.isNaN(time.getTime())) return null;
   const parts = new Intl.DateTimeFormat("en-US", {

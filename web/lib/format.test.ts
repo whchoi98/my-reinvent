@@ -67,4 +67,16 @@ describe("format", () => {
     expect(formatUpdated("", "ko", "UTC")).toBeNull();
     expect(formatUpdated("not a date", "en", "UTC")).toBeNull();
   });
+
+  it("gives nothing for text that a Date would read but that is not a full timestamp", () => {
+    for (const text of ["42", "2026", "2026-11-19", "2026-11-19T10:00", "2026-11-19 10:00:00Z", " 2026-11-19T10:00Z"]) {
+      expect(formatUpdated(text, "ko", "UTC"), text).toBeNull();
+    }
+  });
+
+  it("takes every full timestamp shape: seconds and fractions optional, Z or an offset with or without a colon", () => {
+    expect(formatUpdated("2026-11-19T10:00Z", "en", "UTC")).toBe("Nov 19, 10:00");
+    expect(formatUpdated("2026-11-19T10:00:00.123+09:00", "en", "UTC")).toBe("Nov 19, 01:00");
+    expect(formatUpdated("2026-11-19T10:00:00+0900", "en", "UTC")).toBe("Nov 19, 01:00");
+  });
 });
