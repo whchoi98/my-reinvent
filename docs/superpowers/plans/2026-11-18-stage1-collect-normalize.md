@@ -25,7 +25,7 @@
 
 ## 현재 상태
 
-- 커밋 `46b6d10`: 설계 문서. 커밋 `d60ee64`: PC용 자막 수집 도구(`tools/pc-captions/`)와 `.gitignore`.
+- 커밋 `3eb0543`: 설계 문서. 커밋 `83521e7`: PC용 자막 수집 도구(`tools/pc-captions/`)와 `.gitignore`.
 - `~/.config/my-reinvent/youtube_api_key`와 `~/.config/my-reinvent/catalog.json`(2026 접근 값)이 이 서버에 있다.
 - 이 서버에서는 YouTube가 자막 요청을 막는다. 자막은 사용자가 PC에서 받아 `data/inbox/`에 올린다.
 
