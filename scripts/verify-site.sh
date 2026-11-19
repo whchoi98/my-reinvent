@@ -118,6 +118,26 @@ for path in /data/2026/index.ko.json /data/2026/index.en.json /data/2025/index.k
   check "type of $path" "$(curl -s -o /dev/null -w '%{content_type}' "$BASE$path")" "application/json"
 done
 
+# What's New: for each year the index, the first month file, the detail file of the first latest item and its page.
+for year in 2025 2026; do
+  index_news="$(curl -s --compressed "$BASE/data/whatsnew/$year/index.json")"
+  check "status of /data/whatsnew/$year/index.json" "$(curl -s -o /dev/null -w '%{http_code}' "$BASE/data/whatsnew/$year/index.json")" "200"
+  read -r month news_id <<<"$(printf '%s' "$index_news" | python3 -c '
+import json, sys
+index = json.load(sys.stdin)
+print((index["months"] or [{"id": ""}])[0]["id"] or "-", (index["latest"] or [{"id": ""}])[0]["id"] or "-")' 2>/dev/null || echo "- -")"
+  if [ "$month" = "-" ] || [ "$news_id" = "-" ]; then
+    echo "FAIL  /data/whatsnew/$year/index.json has no months or no latest items"
+    exit 1
+  fi
+  echo "ok    /data/whatsnew/$year/index.json has months"
+  check "status of /data/whatsnew/$year/months/$month.json" "$(curl -s -o /dev/null -w '%{http_code}' "$BASE/data/whatsnew/$year/months/$month.json")" "200"
+  item_path="/data/whatsnew/$year/items/$news_id.json"
+  check "status of $item_path" "$(curl -s -o /dev/null -w '%{http_code}' "$BASE$item_path")" "200"
+  check "id in $item_path" "$(curl -s --compressed "$BASE$item_path" | python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])' 2>/dev/null || true)" "$news_id"
+  check "page /ko/$year/whats-new/$news_id" "$(curl -s -o /dev/null -w '%{http_code}' "$BASE/ko/$year/whats-new/$news_id")" "200"
+done
+
 first_key="$(printf '%s' "$index_2026" | python3 -c 'import json,sys; print(json.load(sys.stdin)["sessions"][0]["key"])')"
 detail="/data/2026/sessions/$first_key.json"
 check "status of $detail" "$(curl -s -o /dev/null -w '%{http_code}' "$BASE$detail")" "200"

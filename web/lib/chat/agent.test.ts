@@ -215,6 +215,9 @@ describe("systemPrompt", () => {
     const prompt = systemPrompt("en", new Date("2026-11-18T16:30:00Z"));
     expect(prompt).toContain("2026-11-18 16:30 UTC (2026-11-19 in Seoul, 2026-11-18 in Las Vegas)");
     expect(prompt).toContain("November 30 to December 4, 2026");
+    expect(prompt).toContain(
+      '- For an announcement, link its title to the "page" path from the tool result (this site\'s write-up). Give the AWS address ("url") only when the visitor asks for the original.',
+    );
     expect(prompt).not.toContain("saved preferences follow");
   });
 
