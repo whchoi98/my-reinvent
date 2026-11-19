@@ -405,6 +405,35 @@ def test_generate_insights_passes_its_options(tmp_path, monkeypatch, capsys):
     assert (seen["keys"], seen["limit"], seen["concurrency"], seen["stop_after_failures"]) == (None, None, 6, 10)
 
 
+def test_generate_insights_fails_when_the_run_stopped(tmp_path, monkeypatch, capsys):
+    from reinvent import cli
+    from reinvent.generate.batch import GenerateResult
+
+    LocalStore(tmp_path).write_json("raw/whatsnew/2025.json", WHATSNEW)
+    monkeypatch.setattr(cli, "sonnet", lambda: "the-model")
+    monkeypatch.setattr(cli, "generate_insights",
+                        lambda *args, **options: GenerateResult(written=3, failed=["a", "b", "c", "d"], stopped=True))
+    assert run(tmp_path, "generate-insights", "--year", "2025", "--stop-after-failures", "4") == 1
+    captured = capsys.readouterr()
+    assert "written: 3  skipped: 0  failed: 4" in captured.out
+    assert "failed keys: a, b, c, d" in captured.out
+    assert captured.err.strip() == "error: stopped after 4 failures in a row; fix the cause and run again"
+
+
+def test_build_whatsnew_reports_announcements_with_an_unusable_id(tmp_path, capsys):
+    store = LocalStore(tmp_path)
+    fine = WHATSNEW["items"][0]
+    bad = ["Upper", "../escape", "x" * 161, "a/b"]
+    raw = {**WHATSNEW, "items": [fine, *({**fine, "id": f"whats-new-v2#{name}"} for name in bad)]}
+    store.write_json("raw/whatsnew/2025.json", raw)
+    assert run(tmp_path, "build-whatsnew", "--year", "2025") == 0
+    output = capsys.readouterr().out
+    assert "what's new items: 1 in 1 categories, 1 months, 0 insights" in output
+    assert "skipped 4 announcements with an unusable id: 'Upper', '../escape', '" + "x" * 40 + "'\n" in output
+    assert "a/b" not in output
+    assert [item["id"] for item in store.read_json("public/data/whatsnew/2025.json")["items"]] == ["launch-a"]
+
+
 def test_generate_insights_needs_the_collected_announcements(tmp_path, monkeypatch, capsys):
     from reinvent import cli
 

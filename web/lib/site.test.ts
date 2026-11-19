@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { KEY_PATTERN, YEARS, indexUrl, isLang, labelsUrl, sessionUrl, toYear, whatsNewUrl } from "./site";
+import { KEY_PATTERN, YEARS, indexUrl, isLang, labelsUrl, sessionUrl, newsIndexUrl, newsItemUrl, newsMonthUrl, NEWS_ID, toYear } from "./site";
 
 describe("site", () => {
   it("accepts only the two site languages", () => {
@@ -29,7 +29,13 @@ describe("site", () => {
     expect(toYear("2027")).toBeNull();
     expect(toYear("")).toBeNull();
     expect(sessionUrl(2025, "2025-CMP307")).toBe("/data/2025/sessions/2025-CMP307.json");
-    expect(whatsNewUrl(2026)).toBe("/data/whatsnew/2026.json");
+    expect(newsIndexUrl(2026)).toBe("/data/whatsnew/2026/index.json");
+    expect(newsMonthUrl(2025, "2025-11")).toBe("/data/whatsnew/2025/months/2025-11.json");
+    expect(newsItemUrl(2025, "launch-abc-1")).toBe("/data/whatsnew/2025/items/launch-abc-1.json");
+    expect(NEWS_ID.test("launch-8wozd2h5egjsqvsvn9vomx")).toBe(true);
+    expect(NEWS_ID.test("../x")).toBe(false);
+    expect(NEWS_ID.test("A")).toBe(false);
+    expect(NEWS_ID.test("a".repeat(161))).toBe(false);
     expect(KEY_PATTERN.test("2025-yt-Sh0Ro00_rpA")).toBe(true);
     expect(KEY_PATTERN.test("../etc")).toBe(false);
   });

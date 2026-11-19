@@ -24,7 +24,7 @@ from reinvent.mirror import AwsCliMirror
 from reinvent.normalize.catalog import normalize_catalog
 from reinvent.normalize.model import Normalized
 from reinvent.normalize.publish import publish_sessions
-from reinvent.normalize.whatsnew import publish_whatsnew
+from reinvent.normalize.whatsnew import publish_whatsnew, unusable_ids
 from reinvent.normalize.youtube import normalize_videos
 from reinvent.store import LocalStore
 
@@ -149,7 +149,7 @@ def sonnet() -> BedrockJson:
     return BedrockJson(config.SONNET_MODEL, config.bedrock_region())
 
 
-def report(result) -> None:
+def report(result, stop_after_failures: int | None = None) -> None:
     print(
         f"written: {result.written}  skipped: {result.skipped}  failed: {len(result.failed)}  "
         f"tokens in: {result.usage.input_tokens}  out: {result.usage.output_tokens}"
@@ -157,6 +157,8 @@ def report(result) -> None:
     if result.failed:
         shown = ", ".join(result.failed[:20]) + (" ..." if len(result.failed) > 20 else "")
         print(f"failed keys: {shown}")
+    if result.stopped:
+        raise ReinventError(f"stopped after {stop_after_failures} failures in a row; fix the cause and run again")
     if result.failed and not result.written:
         raise ReinventError(f"nothing was written; first failures: {', '.join(result.failed[:5])}")
 
@@ -242,18 +244,22 @@ def generate_whats_new_insights(store: LocalStore, args: argparse.Namespace) -> 
         store, store.read_json(key), sonnet(),
         keys=keys, limit=args.limit, concurrency=args.concurrency, stop_after_failures=args.stop_after_failures,
     )
-    report(result)
+    report(result, stop_after_failures=args.stop_after_failures)
 
 
 def build_whats_new(store: LocalStore, args: argparse.Namespace) -> None:
     key = whatsnew_key(args.year)
     if not store.exists(key):
         raise ReinventError(f"{key} is missing: run collect-whatsnew --year {args.year} first")
-    counts = publish_whatsnew(store, store.read_json(key))
+    raw = store.read_json(key)
+    counts = publish_whatsnew(store, raw)
     print(
         f"what's new items: {counts['items']} in {counts['categories']} categories, "
         f"{counts['months']} months, {counts['insights']} insights"
     )
+    if counts["skipped"]:
+        shown = ", ".join(repr(public[:40]) for public in unusable_ids(raw)[:3])
+        print(f"skipped {counts['skipped']} announcements with an unusable id: {shown}")
 
 
 def collect_thumbs(store: LocalStore, args: argparse.Namespace) -> None:

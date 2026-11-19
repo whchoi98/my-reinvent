@@ -5,19 +5,19 @@ import { useMemo } from "react";
 import { DataState } from "@/components/data-state";
 import { type Loaded, useLoad } from "@/lib/data";
 import { makeLabels } from "@/lib/labels";
-import { EVENTS, type Lang, type Year, indexUrl, whatsNewUrl } from "@/lib/site";
+import { EVENTS, type Lang, type Year, indexUrl, newsIndexUrl } from "@/lib/site";
 import { text } from "@/lib/text";
-import type { IndexFile, WhatsNewFile } from "@/lib/types";
+import type { IndexFile, NewsIndexFile } from "@/lib/types";
 
 import { Hero } from "./hero";
 import { Keynotes } from "./keynotes";
 import { PickPanel } from "./pick-panel";
 import { TopicsNews } from "./topics-news";
 
-/** The home screen of one year. Both files come from /data on the same origin after the page loads. */
+/** The home screen of one year. Both files (the session list and the What's New index) come from /data on the same origin after the page loads. */
 export function Home({ lang, year }: { lang: Lang; year: Year }) {
   const list = useLoad<IndexFile>(indexUrl(year, lang));
-  const news = useLoad<WhatsNewFile>(whatsNewUrl(year));
+  const news = useLoad<NewsIndexFile>(newsIndexUrl(year));
   return (
     // The hero holds the page's h1, so it is part of <main>; "flush" drops the top padding the hero does not want.
     <main id="main" className="flush">
@@ -31,7 +31,7 @@ export function Home({ lang, year }: { lang: Lang; year: Year }) {
   );
 }
 
-function Body({ index, news, lang, year }: { index: IndexFile; news: Loaded<WhatsNewFile>; lang: Lang; year: Year }) {
+function Body({ index, news, lang, year }: { index: IndexFile; news: Loaded<NewsIndexFile>; lang: Lang; year: Year }) {
   const t = text(lang);
   const label = useMemo(() => makeLabels(index.facets), [index.facets]);
   return (

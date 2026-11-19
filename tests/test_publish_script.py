@@ -112,16 +112,31 @@ def test_a_failed_lookup_is_not_taken_for_a_missing_file(env):
     assert result.returncode == 1
     assert "조회가 실패했다" in result.stderr and "test-bucket" not in result.stderr
     assert uploads(log) == []
-    assert run("publish-data.sh", FAKE_LOOKUP_FAILS="1", ALLOW_STALE="1").returncode == 0
+    # ALLOW_STALE skips this guard only: the comparison of What's New still needs the bucket and stops the script.
+    forced = run("publish-data.sh", FAKE_LOOKUP_FAILS="1", ALLOW_STALE="1")
+    assert forced.returncode == 1
+    assert "조회가 실패했다" not in forced.stderr and "could not read the published What's New list" in forced.stderr
+    assert "test-bucket" not in forced.stderr and uploads(log) == []
 
 
 def test_the_files_the_cluster_owns_are_never_uploaded_or_deleted(env):
     data, bucket, log, run = env
     assert run("publish-data.sh").returncode == 0
     public = [line for line in uploads(log) if "s3://test-bucket/public/ " in line + " " and "public/img" not in line]
-    assert len(public) == 1
-    assert '--exclude data/status.json' in public[0] and "--exclude data/2026/captions-needed.txt" in public[0]
-    assert "--delete" in public[0]
+    # Two uploads of public/: the files lists point to, then everything with --delete. Neither touches the cluster's files.
+    assert len(public) == 2
+    for line in public:
+        assert "--exclude data/status.json" in line and "--exclude data/2026/captions-needed.txt" in line
+    assert "--delete" not in public[0] and "--delete" in public[1]
+
+
+def test_both_guards_look_at_the_bucket_before_anything_is_uploaded(env):
+    data, bucket, log, run = env
+    assert run("publish-data.sh").returncode == 0
+    calls = log.read_text().splitlines()
+    first_upload = next(index for index, line in enumerate(calls) if line.startswith("aws s3 sync"))
+    lookups = [line.split()[3].split("/public/data/")[1] for line in calls[:first_upload] if line.startswith("aws s3 cp")]
+    assert lookups == ["status.json", "whatsnew/2025.json", "whatsnew/2026.json"]
 
 
 def test_publishes_when_the_mirror_is_as_new_or_newer(env):

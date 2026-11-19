@@ -1,4 +1,4 @@
-import { DEFAULT_YEAR, type Lang, type Year, isLang, toYear } from "./site";
+import { DEFAULT_YEAR, type Lang, NEWS_ID, type Year, isLang, toYear } from "./site";
 
 export type Section = "home" | "sessions" | "agenda" | "whats-new";
 export type Place = { lang: Lang; year: Year; section: Section; sessionKey: string | null };
@@ -21,6 +21,12 @@ export function sectionHref(lang: Lang, year: Year, section: Section): string {
 
 export function sessionHref(lang: Lang, year: Year, key: string): string {
   return `/${lang}/${year}/sessions/${key}`;
+}
+
+/** The page of one announcement. An id that does not match NEWS_ID leads to the list instead. */
+export function newsHref(lang: Lang, year: Year, id: string): string {
+  if (!NEWS_ID.test(id)) return sectionHref(lang, year, "whats-new");
+  return `/${lang}/${year}/whats-new/${id}`;
 }
 
 /** The same screen in another language. */

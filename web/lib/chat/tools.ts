@@ -3,7 +3,7 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 
 import { emptyFilters, applyFilters, firstSlot, sortSessions } from "@/lib/filters";
 import { filterNews } from "@/lib/news";
-import { sessionHref } from "@/lib/nav";
+import { newsHref, sessionHref } from "@/lib/nav";
 import { MAX_QUERY, cutText } from "@/lib/search";
 import { DEFAULT_YEAR, EVENTS, KEY_PATTERN, YEARS, type Lang, type Year } from "@/lib/site";
 
@@ -60,7 +60,8 @@ export const TOOLS: ToolDefinition[] = [
     name: "search_whats_new",
     description:
       "Searches the What's New list of AWS announcements around re:Invent. Use it when the user asks about launches or announcements. " +
-      "`category` is a category id from the What's New file. Returns the total and up to `limit` items with date, title, summary and the announcement URL.",
+      "`category` is a category id from the What's New file. Returns the total and up to `limit` items with date, title, summary, `page` and `url`. " +
+      "`page` is this site's write-up of the announcement and `url` is the AWS original.",
     input_schema: {
       type: "object",
       properties: {
@@ -257,6 +258,7 @@ async function searchWhatsNew(input: Record<string, unknown>, ctx: ToolContext):
     title: item.title[ctx.lang],
     summary: item.summary[ctx.lang],
     url: item.url,
+    page: newsHref(ctx.lang, year, item.id),
     categories: item.categories,
   })));
 }

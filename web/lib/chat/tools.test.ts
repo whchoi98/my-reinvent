@@ -132,7 +132,20 @@ describe("search_whats_new", () => {
     const out = await run("search_whats_new", {}, "ko");
     expect(out.total).toBe(3);
     expect(out.items.map((i: { date: string }) => i.date)).toEqual(["2026-11-20", "2026-11-10", "2026-11-01"]);
-    expect(out.items[0]).toEqual({ date: "2026-11-20", title: "한글 b", summary: "요약 b", url: "https://example.com/b", categories: ["ai"] });
+    expect(out.items[0]).toEqual({ date: "2026-11-20", title: "한글 b", summary: "요약 b", url: "https://example.com/b", page: "/ko/2026/whats-new/b", categories: ["ai"] });
+  });
+
+  it("gives the site's page in the request language and year next to the AWS address", async () => {
+    const en = await run("search_whats_new", { year: 2025 }, "en");
+    for (const entry of en.items) {
+      expect(entry.page).toBe(`/en/2025/whats-new/${entry.url.split("/").pop()}`);
+      expect(entry.url).toMatch(/^https:\/\/example\.com\//);
+    }
+  });
+
+  it("describes page as the site's write-up and url as the AWS original", () => {
+    const tool = TOOLS.find((entry) => entry.name === "search_whats_new");
+    expect(tool?.description).toContain("`page` is this site's write-up of the announcement and `url` is the AWS original");
   });
 
   it("filters by words and category and applies limit", async () => {

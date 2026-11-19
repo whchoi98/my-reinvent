@@ -16,7 +16,8 @@ describe("text", () => {
     expect(en.qNew("12")).toBe("12 new launches");
     expect(en.pickCount("1")).toBe("Top matches out of 1 session that fits.");
     expect(en.pickCount("1,200")).toBe("Top matches out of 1,200 sessions that fit.");
-    expect(en.newsSub("1")).toBe("1 announcement since Nov 1");
+    expect(en.newsSub("Nov 1", "1")).toBe("1 announcement since Nov 1");
+    expect(en.newsSub("Jan 1", "2,306")).toBe("2,306 announcements since Jan 1");
     expect(en.newsLead("Nov 1, 2026", "1")).toBe("1 announcement since Nov 1, 2026");
     expect(en.newsLead("Nov 1, 2026", "512")).toBe("512 announcements since Nov 1, 2026");
     expect(en.listCount("1", "1")).toBe("1 of 1 session");
