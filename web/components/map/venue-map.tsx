@@ -1,0 +1,311 @@
+"use client";
+
+import Link from "next/link";
+import { type Dispatch, type RefObject, type SetStateAction, useEffect, useMemo, useRef } from "react";
+
+import { DataState } from "@/components/data-state";
+import { useLoad } from "@/lib/data";
+import { addDays, count, dayList, longMonthDay, weekday } from "@/lib/format";
+import { listHref } from "@/lib/links";
+import { sectionHref } from "@/lib/nav";
+import { AWS_HOSTS, MAP_HOSTS, outsideHref } from "@/lib/safe-url";
+import { EVENTS, type Lang, type Year, indexUrl } from "@/lib/site";
+import { type Text, text } from "@/lib/text";
+import type { IndexFile, IndexSession } from "@/lib/types";
+import { useQueryState } from "@/lib/use-query-state";
+import { type Mode, VENUES, type Venue, mapSearchHref, travelBetween, venueById } from "@/lib/venues";
+
+import { StripMap } from "./strip-map";
+
+/** The one year whose venues the map knows. */
+const MAP_YEAR: Year = 2026;
+/** Sunday, the day before the event, to Friday. */
+export const MAP_DAYS = dayList(addDays(EVENTS[MAP_YEAR].start, -1), EVENTS[MAP_YEAR].end);
+const OFFICIAL = "https://aws.amazon.com/events/reinvent/know-before-you-go/";
+const CREDIT = "© OpenStreetMap contributors";
+
+export type MapView = "venues" | "route";
+export type MapQuery = { view: MapView; day: string; venue: string };
+const DEFAULTS: MapQuery = { view: "venues", day: "", venue: "" };
+
+/** A day of the event week, a venue of the map and the view; anything else is left at its default. */
+export function parseMapQuery(search: string): MapQuery {
+  const params = new URLSearchParams(search);
+  const day = params.get("day") ?? "";
+  const venue = params.get("venue") ?? "";
+  return {
+    view: params.get("view") === "route" ? "route" : "venues",
+    day: MAP_DAYS.includes(day) ? day : "",
+    venue: venueById(venue) ? venue : "",
+  };
+}
+
+/** "?day=…&venue=…&view=route", or "" for the defaults. Venue ids and dates need no encoding. */
+export function toMapSearch(query: MapQuery): string {
+  const parts: string[] = [];
+  if (MAP_DAYS.includes(query.day)) parts.push(`day=${query.day}`);
+  if (venueById(query.venue)) parts.push(`venue=${query.venue}`);
+  if (query.view === "route") parts.push("view=route");
+  return parts.length ? `?${parts.join("&")}` : "";
+}
+
+/** Sessions per venue of the map, on one day or ("") the whole week. A session counts once per venue. */
+export function venueCounts(sessions: IndexSession[], day: string): Map<string, number> {
+  const counts = new Map<string, number>();
+  for (const session of sessions) {
+    const venues = new Set(session.times.filter((slot) => !day || slot.date === day).map((slot) => slot.venue));
+    for (const venue of VENUES) if (venues.has(venue.id)) counts.set(venue.id, (counts.get(venue.id) ?? 0) + 1);
+  }
+  return counts;
+}
+
+export function modeName(mode: Mode, t: Text): string {
+  switch (mode) {
+    case "walk": return t.modeWalk;
+    case "walk-or-shuttle": return t.modeWalkOrShuttle;
+    case "shuttle": return t.modeShuttle;
+    case "monorail": return t.modeMonorail;
+    case "monorail-walk-or-shuttle": return t.modeMonorailWalkOrShuttle;
+  }
+}
+
+/** The order of the ways to travel under the matrix: on foot first. */
+const MODES: Mode[] = ["walk", "walk-or-shuttle", "monorail", "monorail-walk-or-shuttle", "shuttle"];
+
+/** Every pair of venues once, north before south, with its minutes and way to travel. */
+const PAIRS = VENUES.flatMap((a, i) => VENUES.slice(i + 1).flatMap((b) => {
+  const travel = travelBetween(a.id, b.id);
+  return travel ? [{ a, b, ...travel }] : [];
+}));
+
+/** The name the session list gives a day (publish.py writes it into the index), or the same kind of name. */
+function dayName(iso: string, lang: Lang, index: IndexFile): string {
+  const named = index.facets.day.find((option) => option.id === iso)?.label;
+  if (named) return named;
+  if (lang === "ko") return `${longMonthDay(iso, "ko")} (${weekday(iso, "ko")})`;
+  const day = weekday(iso, "en");
+  return `${day[0]}${day.slice(1).toLowerCase()}, ${longMonthDay(iso, "en")}`;
+}
+
+/**
+ * The map of the venues. It exists for 2026 only; the venue, the day and the view live in the address
+ * (see useQueryState). The session counts come from the index of the year.
+ */
+export function VenueMapView({ lang, year }: { lang: Lang; year: Year }) {
+  return year === MAP_YEAR ? <MapPage lang={lang} /> : <NoMap lang={lang} />;
+}
+
+function NoMap({ lang }: { lang: Lang }) {
+  const t = text(lang);
+  return (
+    <main id="main">
+      <div className="wrap">
+        <div className="phead"><div><h1>{t.mapTitle}</h1></div></div>
+        <div className="panel state">
+          <p>{t.mapOnline2025}</p>
+          <Link className="btn" href={sectionHref(lang, MAP_YEAR, "map")}>{t.mapTo2026}</Link>
+        </div>
+      </div>
+    </main>
+  );
+}
+
+function MapPage({ lang }: { lang: Lang }) {
+  const t = text(lang);
+  const { state, retry } = useLoad<IndexFile>(indexUrl(MAP_YEAR, lang));
+  const [query, setQuery] = useQueryState<MapQuery>(parseMapQuery, toMapSearch, DEFAULTS);
+  const official = outsideHref(OFFICIAL, AWS_HOSTS);
+  const setView = (view: MapView) => setQuery((current) => ({ ...current, view }));
+  return (
+    <main id="main">
+      <div className="wrap">
+        <div className="phead">
+          <div>
+            <h1>{t.mapTitle}</h1>
+            <p>
+              {t.mapLead}
+              {official && <> <a href={official} target="_blank" rel="noopener noreferrer">{t.mapOfficial}</a></>}
+            </p>
+          </div>
+          <div className="phead-actions">
+            <div className="seg-page" role="group" aria-label={t.viewLabel}>
+              <button type="button" aria-pressed={query.view === "venues"} onClick={() => setView("venues")}>{t.mapViewVenues}</button>
+              <button type="button" aria-pressed={query.view === "route"} onClick={() => setView("route")}>{t.mapViewRoute}</button>
+            </div>
+          </div>
+        </div>
+        <DataState state={state} retry={retry} lang={lang}>
+          {(index) => <MapBody index={index} query={query} onChange={setQuery} lang={lang} />}
+        </DataState>
+      </div>
+    </main>
+  );
+}
+
+type BodyProps = { index: IndexFile; query: MapQuery; onChange: Dispatch<SetStateAction<MapQuery>>; lang: Lang };
+
+/** Where the keyboard focus goes after a choice in the side column, whose control goes away with it. */
+const TO_PANEL = "panel";
+
+/** The day chips, the map beside the venue list or the chosen venue, and the matrix of travel times. */
+export function MapBody({ index, query, onChange, lang }: BodyProps) {
+  const t = text(lang);
+  const counts = useMemo(() => venueCounts(index.sessions, query.day), [index.sessions, query.day]);
+  const venue = venueById(query.venue);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const list = useRef<HTMLUListElement>(null);
+  const focusNext = useRef<string | null>(null);
+  useEffect(() => {
+    const target = focusNext.current;
+    focusNext.current = null;
+    if (target === TO_PANEL) heading.current?.focus();
+    else if (target) list.current?.querySelector<HTMLButtonElement>(`[data-venue="${target}"]`)?.focus();
+  }, [query.venue]);
+
+  const setDay = (day: string) => onChange((current) => ({ ...current, day }));
+  // On the map a venue is a toggle: pressing the chosen one again clears the choice.
+  const toggle = (id: string) => onChange((current) => ({ ...current, venue: current.venue === id ? "" : id }));
+  const pick = (id: string) => {
+    focusNext.current = TO_PANEL;
+    onChange((current) => ({ ...current, venue: id }));
+  };
+  const clear = () => {
+    focusNext.current = query.venue;
+    onChange((current) => ({ ...current, venue: "" }));
+  };
+
+  return (
+    <>
+      <div className="chips mdays" role="group" aria-label={t.facetDay}>
+        <button type="button" className="chip" aria-pressed={query.day === ""} onClick={() => setDay("")}>{t.mapAllDays}</button>
+        {MAP_DAYS.map((day) => (
+          <button key={day} type="button" className="chip" aria-pressed={query.day === day} onClick={() => setDay(day)}>{dayName(day, lang, index)}</button>
+        ))}
+      </div>
+      <div className="mgrid">
+        <figure className="mfig">
+          <div className="panel mbox">
+            <StripMap lang={lang} selected={venue?.id ?? null} counts={counts} onSelect={toggle} />
+          </div>
+          <figcaption>{t.mapNote} <span lang="en">{CREDIT}</span></figcaption>
+        </figure>
+        <div className="mside">
+          {venue
+            ? <VenuePanel venue={venue} n={counts.get(venue.id) ?? 0} day={query.day} dayLabel={query.day ? dayName(query.day, lang, index) : null}
+              lang={lang} t={t} heading={heading} onClear={clear} />
+            : <VenueList counts={counts} t={t} list={list} onPick={pick} />}
+        </div>
+      </div>
+      <Matrix t={t} />
+    </>
+  );
+}
+
+/** "–" on the screen and a word for assistive technology. */
+function None({ word }: { word: string }) {
+  return <><span aria-hidden="true">–</span><span className="sr">{word}</span></>;
+}
+
+function VenueList({ counts, t, list, onPick }: { counts: Map<string, number>; t: Text; list: RefObject<HTMLUListElement | null>; onPick: (id: string) => void }) {
+  return (
+    <section className="panel mlist" aria-labelledby="mlist-h">
+      <h2 id="mlist-h">{t.mapListTitle}</h2>
+      <p className="meta">{t.mapListHint}</p>
+      <ul ref={list} className="vlist">
+        {VENUES.map((venue) => (
+          <li key={venue.id}>
+            <button type="button" className="vrow" data-venue={venue.id} onClick={() => onPick(venue.id)}>
+              <span className="vname">{venue.name}</span>
+              <span className="vcount">{t.mapSessions(count(counts.get(venue.id) ?? 0))}</span>
+              <span className="vstation">{t.mapNearStation} {venue.station ?? <None word={t.mapNoStation} />}</span>
+            </button>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+type PanelProps = {
+  venue: Venue; n: number; day: string; dayLabel: string | null; lang: Lang; t: Text;
+  heading: RefObject<HTMLHeadingElement | null>; onClear: () => void;
+};
+
+function VenuePanel({ venue, n, day, dayLabel, lang, t, heading, onClear }: PanelProps) {
+  const google = outsideHref(mapSearchHref(venue), MAP_HOSTS);
+  const sessions = listHref(lang, MAP_YEAR, { facets: day ? { venue: [venue.id], day: [day] } : { venue: [venue.id] } });
+  // Shortest first; equal times keep the north-to-south order of the venues.
+  const rows = VENUES.flatMap((other, order) => {
+    const travel = travelBetween(venue.id, other.id);
+    return travel ? [{ other, order, ...travel }] : [];
+  }).sort((a, b) => a.minutes - b.minutes || a.order - b.order);
+  return (
+    <section className="panel mvenue" aria-labelledby="mvenue-h">
+      <button type="button" className="mback" onClick={onClear}>{t.mapShowAll}</button>
+      <h2 id="mvenue-h" ref={heading} tabIndex={-1}>{venue.name}</h2>
+      <p className="meta">{t.mapVenueCount(count(n), dayLabel)}</p>
+      <p className="meta">{t.mapNearStation} {venue.station ?? <None word={t.mapNoStation} />}</p>
+      <div className="mlinks">
+        <Link className="btn" href={sessions}>{t.mapVenueSessions}</Link>
+        {google && <a className="btn" href={google} target="_blank" rel="noopener noreferrer">{t.mapOpenGoogle}</a>}
+      </div>
+      <table className="mtable">
+        <caption>{t.mapTravelFrom(venue.name)}</caption>
+        <thead>
+          <tr><th scope="col">{t.mapColTo}</th><th scope="col">{t.mapColTime}</th><th scope="col">{t.mapColMode}</th></tr>
+        </thead>
+        <tbody>
+          {rows.map((row) => (
+            <tr key={row.other.id}><th scope="row">{row.other.name}</th><td>{t.mapMinutes(row.minutes)}</td><td>{modeName(row.mode, t)}</td></tr>
+          ))}
+        </tbody>
+      </table>
+    </section>
+  );
+}
+
+/** Every pair of venues in minutes, then the way to travel for each pair (with the stations of the monorail). */
+function Matrix({ t }: { t: Text }) {
+  const stations = (mode: Mode, a: Venue, b: Venue) =>
+    (mode === "monorail" || mode === "monorail-walk-or-shuttle") && a.station && b.station ? ` (${t.mapStations(a.station, b.station)})` : "";
+  return (
+    <section className="mmatrix" aria-labelledby="mmatrix-h">
+      <h2 id="mmatrix-h">{t.mapMatrixTitle}</h2>
+      <p className="meta">{t.mapMatrixNote}</p>
+      {/* It scrolls sideways on a narrow screen; the focus stop lets the keyboard scroll it too. */}
+      <div className="panel mwrap" role="region" aria-labelledby="mmatrix-h" tabIndex={0}>
+        <table className="mtable matrix" aria-labelledby="mmatrix-h">
+          <thead>
+            <tr><td />{VENUES.map((venue) => <th key={venue.id} scope="col">{venue.name}</th>)}</tr>
+          </thead>
+          <tbody>
+            {VENUES.map((row) => (
+              <tr key={row.id}>
+                <th scope="row">{row.name}</th>
+                {VENUES.map((column) => {
+                  const travel = travelBetween(row.id, column.id);
+                  return <td key={column.id}>{travel ? t.mapMinutes(travel.minutes) : <None word={t.mapSame} />}</td>;
+                })}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <h3>{t.mapModesTitle}</h3>
+      <dl className="mmodes">
+        {MODES.map((mode) => (
+          <div key={mode}>
+            <dt>{modeName(mode, t)}</dt>
+            <dd>
+              <ul>
+                {PAIRS.filter((pair) => pair.mode === mode).map((pair) => (
+                  <li key={`${pair.a.id}|${pair.b.id}`}>{`${pair.a.name} – ${pair.b.name}${stations(mode, pair.a, pair.b)}`}</li>
+                ))}
+              </ul>
+            </dd>
+          </div>
+        ))}
+      </dl>
+    </section>
+  );
+}

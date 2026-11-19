@@ -544,3 +544,74 @@ details.filters[open] > summary::after, .filters details[open] > summary::after 
   .ndetail .nfacts { grid-template-columns: minmax(0, 1fr); gap: 2px; }
   .ndetail .nfacts dd { margin-bottom: 10px; }
 }
+
+/* Venue map: the drawn map beside the venue list or the chosen venue, then the travel times of every pair */
+.mdays { margin: 0 0 16px; }
+.mgrid { display: grid; grid-template-columns: minmax(0, 420px) minmax(0, 1fr); gap: 24px; align-items: start; }
+.mfig { margin: 0; min-width: 0; }
+.mfig figcaption { margin: 8px 0 0; font-size: 13px; line-height: 1.5; color: var(--text-2); }
+.mbox { overflow: hidden; }
+.vmap { display: block; width: 100%; height: auto; }
+/* Every text has a halo of the panel colour, so it stays readable where it crosses a line. */
+.vmap text { font-family: inherit; fill: var(--text); paint-order: stroke; stroke: var(--surface); stroke-width: 3px; stroke-linejoin: round; }
+.vmap .vm-small { font-size: 12px; fill: var(--text-2); }
+.vmap .vm-name { font-size: 13px; font-weight: 600; }
+.vmap .vm-n { font-weight: 700; }
+.vm-strip { fill: none; stroke: var(--line); stroke-width: 7; stroke-linecap: round; stroke-linejoin: round; }
+.vm-rail { fill: none; stroke: var(--text-2); stroke-width: 2; stroke-dasharray: 5 4; }
+.vm-stop { fill: var(--surface); stroke: var(--text-2); stroke-width: 1.5; }
+.vm-venue { cursor: pointer; }
+/* The ring below is the focus mark of a venue; the outline of an SVG group is not drawn reliably. */
+.vm-venue:focus { outline: none; }
+.vm-hit { fill: transparent; }
+.vm-ring { fill: none; stroke: none; }
+.vm-venue:focus-visible .vm-ring { stroke: var(--link); stroke-width: 2; }
+.vm-mark { fill: var(--surface); stroke: var(--text); stroke-width: 2; }
+.vm-venue[aria-pressed="true"] .vm-mark { stroke: var(--accent); stroke-width: 3; }
+.vm-dot { fill: var(--text); }
+.vmap .vm-venue[aria-pressed="true"] .vm-name { font-weight: 700; }
+.vm-north path, .vm-scale path { fill: none; stroke: var(--text-2); stroke-width: 1.5; }
+.vm-north .vm-head { fill: var(--text-2); stroke: none; }
+@media (hover: hover) {
+  .vm-venue:hover .vm-mark { fill: var(--line-soft); }
+}
+.mside { min-width: 0; }
+.mlist, .mvenue { padding: 18px 20px; }
+.mside h2 { margin: 0; font-size: 20px; line-height: 1.3; font-weight: 700; }
+.vlist { margin: 10px 0 0; padding: 0; list-style: none; }
+.vlist li + li { border-top: 1px solid var(--line-soft); }
+.vrow { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 12px; width: 100%; padding: 12px 0; border: 0; background: none; color: var(--text); text-align: left; cursor: pointer; }
+.vrow:hover .vname { text-decoration: underline; }
+.vname { font-size: 16px; font-weight: 600; }
+.vcount { font-size: 14px; color: var(--text-2); white-space: nowrap; }
+.vstation { grid-column: 1 / -1; font-size: 13px; color: var(--text-2); }
+.mback { padding: 0; border: 0; background: none; color: var(--link); font-size: 14px; cursor: pointer; }
+.mback:hover { text-decoration: underline; }
+.mvenue h2 { margin-top: 10px; }
+.mlinks { display: flex; flex-wrap: wrap; gap: 8px; margin: 14px 0 20px; }
+.mtable { width: 100%; border-collapse: collapse; font-size: 14px; }
+.mtable caption { margin: 0 0 6px; text-align: left; font-size: 14px; font-weight: 700; }
+/* Venue names break between words only, never inside one. */
+.mtable th, .mtable td { padding: 8px 10px; border-bottom: 1px solid var(--line-soft); text-align: left; vertical-align: top; overflow-wrap: normal; }
+.mtable thead th { font-size: 13px; font-weight: 700; color: var(--text-2); border-bottom-color: var(--line); }
+.mtable tbody th { font-weight: 600; }
+.mtable tbody tr:last-child > * { border-bottom: 0; }
+.mtable td { white-space: nowrap; }
+/* The way to travel wraps in the narrow column beside the map. */
+.mvenue .mtable td:last-child { white-space: normal; }
+.mmatrix { margin-top: 32px; }
+.mmatrix h2 { margin: 0; font-size: 20px; line-height: 1.3; font-weight: 700; }
+.mmatrix > .meta { margin: 4px 0 12px; }
+/* On a narrow screen the matrix scrolls sideways inside its own box; the page does not. */
+.mwrap { position: relative; overflow-x: auto; padding: 4px 8px; }
+.matrix { min-width: 640px; }
+.matrix thead th { vertical-align: bottom; }
+.mmatrix h3 { margin: 24px 0 8px; font-size: 16px; font-weight: 700; }
+.mmodes { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr)); gap: 12px 24px; margin: 0; }
+.mmodes dt { font-size: 14px; font-weight: 700; }
+.mmodes dd { margin: 4px 0 0; }
+.mmodes ul { margin: 0; padding-left: 18px; font-size: 14px; line-height: 1.6; }
+@media (max-width: 700px) {
+  .mgrid { grid-template-columns: minmax(0, 1fr); }
+  .mlist, .mvenue { padding: 14px 16px; }
+}
