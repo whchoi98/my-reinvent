@@ -2,7 +2,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { NotFoundError, REQUEST_TIMEOUT_MS, load, useLoad } from "./data";
+import { NotFoundError, REQUEST_TIMEOUT_MS, load, settleAll, useLoad, useLoadAll } from "./data";
 
 const answer = (status: number, body: unknown = {}) => Promise.resolve(new Response(JSON.stringify(body), { status }));
 
@@ -75,5 +75,41 @@ describe("useLoad", () => {
     vi.stubGlobal("fetch", vi.fn(() => answer(500)));
     await expect(load("/data/f.json")).rejects.toThrow();
     expect(renderToStaticMarkup(createElement(Status, { url: "/data/f.json" }))).toBe("<p>loading</p>");
+  });
+});
+
+function StatusAll({ urls }: { urls: string[] }) {
+  const { state } = useLoadAll<{ n: number }>(urls);
+  return createElement("p", null, state.status === "ready" ? `ready ${state.data.map((item) => item.n).join(",")}` : state.status);
+}
+
+describe("useLoadAll", () => {
+  it("is ready in the order of the addresses once all of them were loaded before", async () => {
+    vi.stubGlobal("fetch", vi.fn((url: string) => answer(200, { n: url.endsWith("g1.json") ? 1 : 2 })));
+    const urls = ["/data/g2.json", "/data/g1.json"];
+    expect(renderToStaticMarkup(createElement(StatusAll, { urls }))).toBe("<p>loading</p>");
+    await load("/data/g1.json");
+    expect(renderToStaticMarkup(createElement(StatusAll, { urls }))).toBe("<p>loading</p>");
+    await load("/data/g2.json");
+    expect(renderToStaticMarkup(createElement(StatusAll, { urls }))).toBe("<p>ready 2,1</p>");
+    // Another list does not show this list's data.
+    expect(renderToStaticMarkup(createElement(StatusAll, { urls: ["/data/g1.json", "/data/g3.json"] }))).toBe("<p>loading</p>");
+  });
+
+  it("is ready with no data for an empty list, and fetches nothing", () => {
+    const fetch = vi.fn();
+    vi.stubGlobal("fetch", fetch);
+    expect(renderToStaticMarkup(createElement(StatusAll, { urls: [] }))).toBe("<p>ready </p>");
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it("settles to ready, missing or failed", () => {
+    const ok = (n: number): PromiseSettledResult<number> => ({ status: "fulfilled", value: n });
+    const no = (reason: unknown): PromiseSettledResult<number> => ({ status: "rejected", reason });
+    expect(settleAll([ok(1), ok(2)])).toEqual({ status: "ready", data: [1, 2] });
+    expect(settleAll([])).toEqual({ status: "ready", data: [] });
+    expect(settleAll([ok(1), no(new NotFoundError("x"))])).toEqual({ status: "missing" });
+    expect(settleAll([no(new Error("500")), ok(1)])).toEqual({ status: "failed" });
+    expect(settleAll([no(new Error("500")), no(new NotFoundError("x"))])).toEqual({ status: "missing" });
   });
 });

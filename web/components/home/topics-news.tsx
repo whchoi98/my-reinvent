@@ -3,17 +3,15 @@
 import Link from "next/link";
 
 import { type Loaded, byCount } from "@/lib/data";
-import { compareText } from "@/lib/filters";
-import { count, monthDay } from "@/lib/format";
+import { count, longDate, monthDay } from "@/lib/format";
 import { listHref } from "@/lib/links";
-import { sectionHref } from "@/lib/nav";
-import { AWS_HOSTS, outsideHref } from "@/lib/safe-url";
+import { newsHref, sectionHref } from "@/lib/nav";
 import type { Lang, Year } from "@/lib/site";
 import { type Text, text } from "@/lib/text";
-import type { IndexFile, WhatsNewFile } from "@/lib/types";
+import type { IndexFile, NewsIndexFile } from "@/lib/types";
 
-/** The busiest topics beside the latest What's New items. The news column is left out only when its file failed or is missing. */
-export function TopicsNews({ index, news, lang, year }: { index: IndexFile; news: Loaded<WhatsNewFile>; lang: Lang; year: Year }) {
+/** The busiest topics beside the latest What's New items. The news column is left out only when its index failed or is missing. */
+export function TopicsNews({ index, news, lang, year }: { index: IndexFile; news: Loaded<NewsIndexFile>; lang: Lang; year: Year }) {
   const t = text(lang);
   const topics = byCount(index.sessions, index.facets.topic, "topic").slice(0, 8);
   const max = topics[0]?.count || 1;
@@ -47,24 +45,23 @@ export function TopicsNews({ index, news, lang, year }: { index: IndexFile; news
   );
 }
 
-function News({ news, lang, year, t }: { news: WhatsNewFile; lang: Lang; year: Year; t: Text }) {
-  const latest = [...news.items].sort((a, b) => compareText(b.date, a.date)).slice(0, 6);
+function News({ news, lang, year, t }: { news: NewsIndexFile; lang: Lang; year: Year; t: Text }) {
+  const latest = news.latest.slice(0, 6);
   const category = (id: string | undefined) => news.categories.find((item) => item.id === id)?.label[lang] ?? "";
   return (
     <section aria-labelledby="nw-h">
       <div className="section-head">
         <h2 id="nw-h">{t.newsTitle}</h2>
-        <p>{t.newsSub(count(news.items.length))}</p>
+        <p>{t.newsSub(longDate(news.range.from, lang), count(news.total))}</p>
       </div>
       <ul className="panel news">
         {latest.map((item) => {
           const name = category(item.categories[0]);
-          const href = outsideHref(item.url, AWS_HOSTS);
           return (
             <li key={item.id}>
               <time dateTime={item.date}>{monthDay(item.date)}</time>
               <div>
-                {href ? <a href={href} target="_blank" rel="noopener noreferrer">{item.title[lang]}</a> : <span className="title">{item.title[lang]}</span>}
+                <Link prefetch={false} href={newsHref(lang, year, item.id)}>{item.title[lang]}</Link>
                 {name && <small>{name}</small>}
               </div>
             </li>

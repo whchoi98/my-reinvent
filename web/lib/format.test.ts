@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  addDays, clock, count, dateParts, dayList, eventPhase, eventToday, longDate, longMonthDay, monthDay, shortDate, toMinutes,
+  addDays, clock, count, dateParts, dayList, eventPhase, eventToday, longDate, longMonthDay, monthDay, monthLabel, shortDate, toMinutes,
 } from "./format";
 
 describe("format", () => {
@@ -46,5 +46,11 @@ describe("format", () => {
     expect(eventPhase("2026-11-30", event)).toEqual({ phase: "during", day: 1 });
     expect(eventPhase("2026-12-04", event)).toEqual({ phase: "during", day: 5 });
     expect(eventPhase("2026-12-05", event)).toEqual({ phase: "after" });
+  });
+
+  it("labels a month chip", () => {
+    expect(monthLabel("2025-12", "ko")).toBe("12월");
+    expect(monthLabel("2025-12", "en")).toBe("Dec");
+    expect(monthLabel("2026-01", "en")).toBe("Jan");
   });
 });

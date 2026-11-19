@@ -10,7 +10,7 @@ describe("warmUrls", () => {
     expect(urls).toContain("/ko");
     expect(urls).toContain("/ko/2026/sessions");
     expect(urls).toContain("/data/2026/index.ko.json");
-    expect(urls).toContain("/data/whatsnew/2025.json");
+    expect(urls).toContain("/data/whatsnew/2025/index.json");
   });
 
   it("uses the language of the page for the data files", () => {

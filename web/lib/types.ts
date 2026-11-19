@@ -48,10 +48,38 @@ export type NewsItem = {
   id: string; date: string; url: string; title: Both; summary: Both;
   categories: string[]; products: string[];
   sessions: { key: string; relation: "covered" | "related"; reason: Both }[];
+  /** True when the announcement has a write-up on its page. */
+  insight?: boolean;
 };
 
 export type WhatsNewFile = {
   year: number; range: { from: string; to: string };
   categories: { id: string; label: Both; count: number }[];
   items: NewsItem[];
+};
+
+/** The write-up of one announcement in one language. */
+export type Insight = {
+  headline: string; benefit: string; lead: string[];
+  features: { title: string; points: string[] }[];
+  regions: string; pricing: string; oneLine: string; takeaway: string[];
+};
+
+/** public/data/whatsnew/<year>/index.json */
+export type NewsIndexFile = {
+  year: number; range: { from: string; to: string }; updatedAt: string; total: number;
+  categories: WhatsNewFile["categories"];
+  months: { id: string; count: number }[];
+  latest: NewsItem[];
+};
+
+/** public/data/whatsnew/<year>/months/<YYYY-MM>.json */
+export type NewsMonthFile = { year: number; month: string; items: NewsItem[] };
+
+/** public/data/whatsnew/<year>/items/<id>.json */
+export type NewsDetailFile = {
+  id: string; year: number; date: string; url: string; title: Both; summary: Both;
+  categories: string[]; products: string[];
+  insight: Both<Insight> | null;
+  sessions: NewsItem["sessions"];
 };

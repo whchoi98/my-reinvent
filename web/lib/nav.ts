@@ -23,6 +23,10 @@ export function sessionHref(lang: Lang, year: Year, key: string): string {
   return `/${lang}/${year}/sessions/${key}`;
 }
 
+export function newsHref(lang: Lang, year: Year, id: string): string {
+  return `/${lang}/${year}/whats-new/${id}`;
+}
+
 /** The same screen in another language. */
 export function langHref(pathname: string, lang: Lang): string {
   const parts = pathname.split("/").filter(Boolean);

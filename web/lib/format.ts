@@ -29,6 +29,12 @@ export function monthName(month: number, lang: Lang): string {
   return lang === "ko" ? `${month}월` : MONTHS_UPPER[month - 1];
 }
 
+/** A month id such as "2025-12" as a chip label: "12월" or "Dec". */
+export function monthLabel(id: string, lang: Lang): string {
+  const month = Number(id.slice(5, 7));
+  return lang === "ko" ? `${month}월` : MONTHS[month - 1];
+}
+
 export function monthDay(iso: string): string {
   const { m, d } = dateParts(iso);
   return `${pad(m)}.${pad(d)}`;

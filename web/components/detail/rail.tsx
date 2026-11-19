@@ -2,16 +2,15 @@
 
 import Link from "next/link";
 
-import { useLoad } from "@/lib/data";
+import { useLoadAll } from "@/lib/data";
 import type { FacetName } from "@/lib/filters";
 import { clock, longDate, shortDate } from "@/lib/format";
 import type { Labels } from "@/lib/labels";
 import { listHref } from "@/lib/links";
-import { sessionHref } from "@/lib/nav";
-import { AWS_HOSTS, outsideHref } from "@/lib/safe-url";
-import { type Lang, type Year, whatsNewUrl } from "@/lib/site";
+import { newsHref, sessionHref } from "@/lib/nav";
+import { type Lang, NEWS_ID, type Year, newsItemUrl } from "@/lib/site";
 import type { Text } from "@/lib/text";
-import type { IndexFile, SessionDetail, WhatsNewFile } from "@/lib/types";
+import type { IndexFile, NewsDetailFile, SessionDetail } from "@/lib/types";
 
 type Props = {
   session: SessionDetail; index: IndexFile | null; lang: Lang; year: Year; label: Labels; named: boolean; t: Text;
@@ -100,27 +99,20 @@ function Facts({ session, lang, label, named, t }: Pick<Props, "session" | "lang
 }
 
 function RelatedNews({ session, lang, year, t }: Pick<Props, "session" | "lang" | "year" | "t">) {
-  const { state } = useLoad<WhatsNewFile>(whatsNewUrl(year));
-  if (state.status !== "ready") return null;
-  const items = new Map(state.data.items.map((item) => [item.id, item]));
-  const found = session.whatsNew.flatMap((link) => {
-    const item = items.get(link.id);
-    return item ? [{ item, relation: link.relation }] : [];
-  });
-  if (found.length === 0) return null;
+  const links = session.whatsNew.filter((link) => NEWS_ID.test(link.id));
+  // An empty list fetches nothing. The details of the announcements come one file each.
+  const { state } = useLoadAll<NewsDetailFile>(links.map((link) => newsItemUrl(year, link.id)));
+  if (state.status !== "ready" || links.length === 0) return null;
   return (
     <section className="panel">
       <h2>{t.relNews}</h2>
       <ul className="links">
-        {found.map(({ item, relation }) => {
-          const href = outsideHref(item.url, AWS_HOSTS);
-          return (
-            <li key={item.id}>
-              {href ? <a href={href} target="_blank" rel="noopener noreferrer">{item.title[lang]}</a> : item.title[lang]}
-              <small><time className="mono" dateTime={item.date}>{shortDate(item.date, lang)}</time> · {relation === "covered" ? t.covered : t.related}</small>
-            </li>
-          );
-        })}
+        {state.data.map((item, position) => (
+          <li key={item.id}>
+            <Link prefetch={false} href={newsHref(lang, year, item.id)}>{item.title[lang]}</Link>
+            <small><time className="mono" dateTime={item.date}>{shortDate(item.date, lang)}</time> · {links[position].relation === "covered" ? t.covered : t.related}</small>
+          </li>
+        ))}
       </ul>
     </section>
   );

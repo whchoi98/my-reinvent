@@ -24,7 +24,7 @@ export const ko = {
   pickCount: (n: string) => `조건에 맞는 세션 ${n}개 가운데 점수가 높은 순서입니다.`, pickEmpty: "항목을 고르면 맞는 세션을 보여 줍니다.",
   pickAll: "추천 세션 모두 보기", makeAgenda: "추천 일정 만들기", slots: (n: number) => `${n}회 진행`, newLaunch: "신규 출시",
   topicsTitle: "주제별 세션", topicsAll: (n: string) => `주제 ${n}개 모두 보기`,
-  newsTitle: "What's New", newsSub: (n: string) => `11월 1일부터 ${n}건`, newsAll: "전체 공지 보기",
+  newsTitle: "What's New", newsSub: (from: string, n: string) => `${from}부터 ${n}건`, newsAll: "전체 공지 보기",
   keynotesTitle: "키노트 다시 보기", keynotesSub: "영상과 정리로 봅니다.",
   crumbSessions: (y: string) => `${y} 세션`, play: "영상 재생", playNote: "재생하면 YouTube에서 영상을 불러옵니다.",
   tabSummary: "간단한 요약", tabDetail: "상세 정리", points: "핵심 내용",
@@ -109,6 +109,8 @@ export const ko = {
   linkedSessions: "연결된 세션",
   newsEmptyTitle: "조건에 맞는 공지가 없습니다", newsEmptyBody: "검색어나 분류를 바꿔 보세요.",
   openOriginal: "AWS 원문 보기",
+  periodLabel: "기간", periodDefault: "최근 3개월", period7d: "최근 7일", periodAll: "전체 기간",
+  periodFrom: "시작일", periodTo: "종료일", fresh: "신규", periodWiden: "전체 기간에서 찾기",
   // AI assistant
   chatOpen: "AI 도우미 열기", chatName: "AI 도우미", chatSub: "re:Invent와 AWS 질문에 답합니다",
   chatClose: "닫기", chatEnlarge: "확대", chatRestore: "원래 크기", chatNew: "새 대화",

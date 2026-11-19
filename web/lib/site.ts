@@ -38,6 +38,19 @@ export function sessionUrl(year: Year, key: string): string {
   return `/data/${year}/sessions/${key}.json`;
 }
 
-export function whatsNewUrl(year: Year): string {
-  return `/data/whatsnew/${year}.json`;
+/** The id of a What's New announcement, as in its file name. */
+export const NEWS_ID = /^[a-z0-9-]{1,160}$/;
+
+/** The small file of one year: counts per month and category, and the latest announcements. */
+export function newsIndexUrl(year: Year): string {
+  return `/data/whatsnew/${year}/index.json`;
+}
+
+/** One month of announcements, `month` as "2026-11". */
+export function newsMonthUrl(year: Year, month: string): string {
+  return `/data/whatsnew/${year}/months/${month}.json`;
+}
+
+export function newsItemUrl(year: Year, id: string): string {
+  return `/data/whatsnew/${year}/items/${id}.json`;
 }

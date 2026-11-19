@@ -1,4 +1,4 @@
-import { YEARS, indexUrl, labelsUrl, whatsNewUrl, type Lang } from "./site";
+import { YEARS, indexUrl, labelsUrl, newsIndexUrl, type Lang } from "./site";
 
 /** Background of the header band (light theme); used for the manifest and the browser bar. */
 export const THEME_COLOR = "#232f3e";
@@ -15,7 +15,7 @@ export function warmUrls(lang: Lang): string[] {
       `/${lang}/${year}/whats-new`,
       indexUrl(year, lang),
       labelsUrl(year, lang),
-      whatsNewUrl(year),
+      newsIndexUrl(year),
     );
   }
   return [...new Set(urls)];

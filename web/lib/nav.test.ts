@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { homeHref, langHref, parsePath, sectionHref, sessionHref, yearHref } from "./nav";
+import { homeHref, langHref, newsHref, parsePath, sectionHref, sessionHref, yearHref } from "./nav";
 
 describe("nav", () => {
   it("reads the language, year and section from a path", () => {
@@ -31,5 +31,9 @@ describe("nav", () => {
     expect(yearHref("/ko/2025", 2026)).toBe("/ko");
     expect(yearHref("/en/2026/agenda", 2025)).toBe("/en/2025/agenda");
     expect(yearHref("/ko/2026/sessions/2026-ANT319", 2025)).toBe("/ko/2025/sessions");
+  });
+
+  it("builds the address of a What's New page", () => {
+    expect(newsHref("ko", 2025, "launch-abc")).toBe("/ko/2025/whats-new/launch-abc");
   });
 });

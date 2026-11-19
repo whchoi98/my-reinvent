@@ -81,6 +81,51 @@ export function useLoad<T>(url: string | null): { state: Loaded<T>; retry: () =>
   return { state, retry };
 }
 
+type AllEntry<T> = { key: string; state: Loaded<T[]> };
+
+function arrivedAll<T>(urls: string[]): Loaded<T[]> | null {
+  return urls.every((url) => resolved.has(url)) ? { status: "ready", data: urls.map((url) => resolved.get(url) as T) } : null;
+}
+
+/** The state of the answers of several addresses: ready in order, else "missing" if one is not there, else "failed". */
+export function settleAll<T>(results: PromiseSettledResult<T>[]): Loaded<T[]> {
+  const failed = results.filter((result): result is PromiseRejectedResult => result.status === "rejected");
+  if (failed.length === 0) return { status: "ready", data: results.map((result) => (result as PromiseFulfilledResult<T>).value) };
+  return { status: failed.some((result) => result.reason instanceof NotFoundError) ? "missing" : "failed" };
+}
+
+/**
+ * The state of several addresses at once, in the order given. It is ready when every address is here,
+ * "missing" when one is not there, "failed" when one failed. Like useLoad, a new list of addresses reports
+ * "loading" at once, and an empty list is ready with no data.
+ */
+export function useLoadAll<T>(urls: string[]): { state: Loaded<T[]>; retry: () => void } {
+  const key = urls.join("\n");
+  const [entry, setEntry] = useState<AllEntry<T> | null>(() => {
+    const done = arrivedAll<T>(urls);
+    return done ? { key, state: done } : null;
+  });
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    const list = key ? key.split("\n") : [];
+    const done = arrivedAll<T>(list);
+    if (done) {
+      setEntry({ key, state: done });
+      return;
+    }
+    let cancelled = false;
+    setEntry({ key, state: LOADING });
+    Promise.allSettled(list.map((url) => load<T>(url))).then((results) => {
+      if (cancelled) return;
+      setEntry({ key, state: settleAll(results) });
+    });
+    return () => { cancelled = true; };
+  }, [key, attempt]);
+  const retry = useCallback(() => setAttempt((value) => value + 1), []);
+  const state = entry?.key === key ? entry.state : (arrivedAll<T>(urls) ?? LOADING);
+  return { state, retry };
+}
+
 export type Counted = Option & { count: number };
 
 /** The options of one facet with the number of sessions that carry each, most first; ties keep the facet order. */

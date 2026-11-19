@@ -359,7 +359,7 @@ details.filters[open] > summary::after, .filters details[open] > summary::after 
 .prefs-box .pick-form { border-right: 0; border-top: 1px solid var(--line); }
 
 /* What's New */
-.phead + .input + .chips { margin-top: 12px; }
+.input + .chips { margin-top: 12px; }
 .wgroup { margin-top: 24px; }
 .wgroup h2 { margin: 0 0 10px; font-size: 16px; font-weight: 700; }
 .wgroup h2 .mono { font-weight: 400; }
@@ -512,3 +512,12 @@ details.filters[open] > summary::after, .filters details[open] > summary::after 
   .chat-win { animation: chat-in 0.14s ease-out; }
   @keyframes chat-in { from { opacity: 0; transform: translateY(8px); } }
 }
+
+/* What's New period and fresh mark */
+.period { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 12px 24px; margin-bottom: 12px; }
+.pchips { flex: 1 1 280px; min-width: 0; }
+.dates { display: flex; flex-wrap: wrap; gap: 8px 12px; }
+.dates label { display: flex; flex-direction: column; gap: 2px; font-size: 12px; color: var(--text-2); }
+.dates input { height: 36px; padding: 0 8px; border: 1px solid var(--text-2); border-radius: var(--r-control); background: var(--surface); color: var(--text); font-size: 14px; }
+.witem h3 .fresh { margin-right: 8px; padding: 1px 6px; border-radius: 4px; background: var(--accent); color: var(--on-accent); font-size: 11px; font-weight: 700; vertical-align: 1px; }
+.empty .btn { margin-top: 12px; }
