@@ -124,6 +124,21 @@ def test_marks_that_are_not_allowed(mark):
         assert any(problem.startswith(f"{lang}.{field}:") for problem in problems(changed((lang, field), text)))
 
 
+@pytest.mark.parametrize("lang, text", [
+    ("ko", "HTTP 및 gRPC 라우팅 지원"),
+    ("ko", "HTTPRoute 리소스로 구성"),
+    ("en", "HTTPS listeners and HTTP APIs supported"),
+    ("en", "Works with the httpd agent"),
+])
+def test_a_protocol_name_is_not_a_link(lang, text):
+    assert problems(changed((lang, "features", 0, "points", 1), text)) == []
+
+
+@pytest.mark.parametrize("text", ["See https://aws.amazon.com/ec2/ for details", "Listed at HTTP://Example.com", "Read www.example.com first"])
+def test_a_web_address_is_refused(text):
+    assert "en.pricing: has a web address" in problems(changed(("en", "pricing"), text))
+
+
 def test_marks_are_found_inside_nested_text():
     assert problems(changed(("en", "features", 0, "points", 1), "Automatic setup!"))
     assert problems(changed(("ko", "takeaway", 0), "의미가 있는 변경입니다 → 확인하세요."))
@@ -142,6 +157,30 @@ def test_numbers_that_are_fine():
     assert any("number 2026" in p for p in problems(changed(("en", "oneLine"), "The 2026 edition adds support")))
 
 
+def test_the_whole_part_of_a_decimal_in_the_source_counts():
+    source = SOURCE + " Supports minor versions 17.4, 16.8 and 13.20."
+    assert insight_problems(changed(("ko", "oneLine"), "PostgreSQL 13부터 17까지의 버전에 해당합니다"), source) == []
+    assert insight_problems(changed(("en", "oneLine"), "For major versions 13 through 17 of the engine"), source) == []
+    assert any("number 18" in p for p in insight_problems(changed(("en", "oneLine"), "For major versions 13 through 18"), source))
+
+
+def test_a_number_the_source_spells_out_counts():
+    source = SOURCE + " Now in eleven additional Regions, thirty in total, and twenty-five zones."
+    assert insight_problems(changed(("ko", "oneLine"), "추가 리전 11곳을 더해 모두 30곳에서 쓸 수 있습니다"), source) == []
+    assert insight_problems(changed(("en", "oneLine"), "Available in 25 zones after this change"), source) == []
+    # "twenty-five" is 25, not 20 and 5
+    assert any("number 20" in p for p in insight_problems(changed(("en", "oneLine"), "Available in 20 zones after this change"), source))
+    assert any("number 40" in p for p in insight_problems(changed(("en", "oneLine"), "Available in 40 zones after this change"), source))
+
+
+def test_a_month_or_a_decade_the_source_names_counts():
+    source = SOURCE + " Supported until October 2032. Algorithms will be phased out over the next decade."
+    assert insight_problems(changed(("ko", "oneLine"), "2032년 10월까지 지원되고 향후 10년 안에 폐지됩니다"), source) == []
+    assert any("number 12" in p for p in insight_problems(changed(("ko", "oneLine"), "2032년 12월까지 지원됩니다 정말로"), source))
+    # Without the month in the source the number is still refused.
+    assert any("number 10" in p for p in problems(changed(("ko", "oneLine"), "올해 10월까지 지원됩니다 정말로")))
+
+
 def test_a_trailing_period_and_commas_are_ignored_when_comparing():
     source = SOURCE + " It supports 2,500. Another 1,500.5 limit."
     answer = changed(("en", "oneLine"), "Supports 2500. And 1500.5 items")
@@ -149,13 +188,14 @@ def test_a_trailing_period_and_commas_are_ignored_when_comparing():
 
 
 @pytest.mark.parametrize("path, short, long", [
-    (("ko", "headline"), "가나다", "가" * 91),
+    (("ko", "headline"), "가나다", "가" * 141),
     (("en", "headline"), "Abc", "A" * 141),
     (("ko", "benefit"), "가", "가" * 51),
     (("en", "benefit"), "A", "A" * 91),
     (("ko", "features", 0, "points", 0), "가", "가" * 141),
     (("en", "features", 0, "points", 0), "A", "A" * 141),
-    (("ko", "regions"), "가", "가" * 401),
+    (("ko", "regions"), "가", "가" * 601),
+    (("en", "regions"), "A", "A" * 601),
     (("en", "pricing"), "A", "A" * 401),
     (("ko", "oneLine"), "가나다라마바사아자", "가" * 301),
     (("en", "lead", 0), "Too short", "A" * 601),
@@ -167,8 +207,12 @@ def test_lengths(path, short, long):
 
 
 def test_length_limits_are_inclusive():
-    assert problems(changed(("ko", "headline"), "가" * 90)) == []
+    # Product names stay in English, so a Korean headline can be as long as the English one.
+    assert problems(changed(("ko", "headline"), "가" * 140)) == []
     assert problems(changed(("en", "headline"), "A" * 140)) == []
+    # A line that lists thirty Regions by name is longer than a pricing line ever is.
+    assert problems(changed(("ko", "regions"), "가" * 600)) == []
+    assert problems(changed(("en", "pricing"), "A" * 400)) == []
     assert problems(changed(("ko", "benefit"), "가나")) == []
 
 

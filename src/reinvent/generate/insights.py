@@ -133,13 +133,17 @@ def load_insights(store: LocalStore, year: int) -> dict[str, dict]:
 # --- checks -------------------------------------------------------------------------------------
 
 _NUMBER = re.compile(r"\d[\d,.]*\d")
-_MARKS = ("!", "—", "→", "->", "·", "ㆍ", "•", "∙", "http")
+_MARKS = ("!", "—", "→", "->", "·", "ㆍ", "•", "∙")
+# A link, not the word: "HTTP routing", "HTTPS listeners" and "HTTPRoute" are what announcements are about.
+_ADDRESS = re.compile(r"https?://|www\.", re.IGNORECASE)
 LENGTHS = {  # field: (shortest, longest) per language
-    "headline": {"ko": (4, 90), "en": (4, 140)},
+    # Product names stay in English in the Korean text, so its headline can be as long as the English one.
+    "headline": {"ko": (4, 140), "en": (4, 140)},
     "benefit": {"ko": (2, 50), "en": (2, 90)},
 }
 POINT_LENGTH = (2, 140)
-LINE_LENGTH = (2, 400)  # regions, pricing
+PRICING_LENGTH = (2, 400)
+REGIONS_LENGTH = (2, 600)  # an announcement may name thirty Regions
 ONE_LINE_LENGTH = (10, 300)
 PARAGRAPH_LENGTH = (10, 600)  # lead, takeaway
 TITLE_LENGTH = (2, 100)
@@ -164,6 +168,37 @@ def _numbers(text: str, lang: str = "en") -> set[str]:
     return {found.replace(",", "") for found in _NUMBER.findall(text)}
 
 
+# What an announcement writes in words and Korean writes in digits: "eleven Regions" is "리전 11곳",
+# "until October" is "10월까지", "the next decade" is "향후 10년". Only values of two digits matter here.
+_TEENS = ("ten", "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen")
+_TENS = ("twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety")
+_ONES = ("one", "two", "three", "four", "five", "six", "seven", "eight", "nine")
+_NAMED = {"october": 10, "november": 11, "december": 12, "decade": 10}
+_SPELLED = re.compile(
+    r"\b(?:(" + "|".join(_TENS) + r")(?:[- ](" + "|".join(_ONES) + r"))?|(" + "|".join(_TEENS + tuple(_NAMED)) + r"))\b",
+    re.IGNORECASE,
+)
+
+
+def _spelled(text: str) -> set[str]:
+    found: set[str] = set()
+    for tens, ones, single in _SPELLED.findall(text):
+        if tens:
+            found.add(str((_TENS.index(tens.lower()) + 2) * 10 + (_ONES.index(ones.lower()) + 1 if ones else 0)))
+        elif single.lower() in _NAMED:
+            found.add(str(_NAMED[single.lower()]))
+        else:
+            found.add(str(_TEENS.index(single.lower()) + 10))
+    return found
+
+
+def _source_numbers(source: str) -> set[str]:
+    """The numbers an answer may use: the source's own, the whole part of its decimals ("17.4" allows
+    "17", the major version), and the ones it spells out."""
+    numbers = _numbers(source)
+    return numbers | {number.split(".")[0] for number in numbers if "." in number} | _spelled(source)
+
+
 def _text_problems(path: str, lang: str, value: object, bounds: tuple[int, int], known: set[str], hangul: bool) -> list[str]:
     if not isinstance(value, str):
         return [f"{path}: not a string"]
@@ -176,8 +211,10 @@ def _text_problems(path: str, lang: str, value: object, bounds: tuple[int, int],
     if lang == "en" and has_hangul(value):
         problems.append(f"{path}: has Korean")
     for mark in _MARKS:
-        if mark in value.lower():
+        if mark in value:
             problems.append(f"{path}: uses {mark}")
+    if _ADDRESS.search(value):
+        problems.append(f"{path}: has a web address")
     if any(_emoji(char) for char in value):
         problems.append(f"{path}: has an emoji")
     for number in sorted(_numbers(value, lang) - known):
@@ -203,8 +240,8 @@ def _language_problems(lang: str, insight: object, known: set[str]) -> list[str]
 
     for field in ("headline", "benefit"):
         text(field, insight.get(field), LENGTHS[field][lang])
-    text("regions", insight.get("regions"), LINE_LENGTH)
-    text("pricing", insight.get("pricing"), LINE_LENGTH)
+    text("regions", insight.get("regions"), REGIONS_LENGTH)
+    text("pricing", insight.get("pricing"), PRICING_LENGTH)
     text("oneLine", insight.get("oneLine"), ONE_LINE_LENGTH, hangul=True)
     for field in ("lead", "takeaway"):
         value = insight.get(field)
@@ -233,11 +270,11 @@ def insight_problems(answer: object, source: str) -> list[str]:
     """Why an answer cannot be used, as "<lang>.<field>: <reason>" lines. Empty when it can.
 
     `source` is the announcement text the answer must stay within: its numbers of two or more digits
-    have to appear there (commas and a trailing period do not matter).
+    have to appear there (commas and a trailing period do not matter; see `_source_numbers`).
     """
     if not isinstance(answer, dict):
         return ["answer: not an object"]
-    known = _numbers(source)
+    known = _source_numbers(source)
     problems: list[str] = []
     for lang in ("ko", "en"):
         problems.extend(_language_problems(lang, answer.get(lang), known))
