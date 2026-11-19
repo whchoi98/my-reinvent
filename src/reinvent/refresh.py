@@ -25,6 +25,7 @@ from reinvent.collectors.youtube import collect_videos
 from reinvent.errors import NothingYet, ReinventError
 from reinvent.generate.abstracts import generate_abstracts
 from reinvent.generate.insights import generate_insights
+from reinvent.generate.style import has_hangul
 from reinvent.generate.whatsnew import generate_whatsnew
 from reinvent.mirror import Mirror
 from reinvent.normalize.catalog import normalize_catalog
@@ -37,6 +38,7 @@ STATUS_KEY = "public/data/status.json"
 DEFAULT_LIMITS = {"titles": 300, "insights": 150, "abstracts": 400}
 LIMIT_VARIABLES = {"titles": "REFRESH_MAX_TITLES", "insights": "REFRESH_MAX_INSIGHTS", "abstracts": "REFRESH_MAX_ABSTRACTS"}
 COUNT_FIELD = {"whatsnew": "total", "catalog": "sessions", "videos": "videos"}
+KOREAN_SHARE = (3, 4)  # the same bar as scripts/publish-data.sh
 MIN_SHARE = (9, 10)  # a source with fewer items than this share of the last run counts as broken
 ERROR_LENGTH = 200
 
@@ -81,7 +83,8 @@ class Context:
     limits: dict[str, int]
     now: datetime
     log: Callable[[str], None]
-    last_good: dict = field(default_factory=dict)
+    last_good: dict = field(default_factory=dict)  # counts the guard compares with
+    secrets: list[str] = field(default_factory=list)  # values read from the configuration, hidden from status and log
 
     def check_count(self, count: int) -> None:
         """Fail the step when the source holds clearly fewer items than at the last good run."""
@@ -94,14 +97,18 @@ class Context:
 
 
 def finish(result, label: str, log: Callable[[str], None]) -> int:
-    """Log a generation result. Failures next to successes are counted; failures alone fail the step."""
+    """Log a generation result and return how many items failed. Failures never fail the step by themselves."""
     log(
         f"{label}: written {result.written}, skipped {result.skipped}, failed {len(result.failed)}, "
         f"tokens in {result.usage.input_tokens}, out {result.usage.output_tokens}"
     )
-    if result.failed and not result.written:
-        raise ReinventError(f"nothing was written; first failures: {', '.join(result.failed[:5])}")
     return len(result.failed)
+
+
+def require_korean(label: str, korean: int, total: int) -> None:
+    """The generated Korean text must be in what is about to be published, as scripts/publish-data.sh demands."""
+    if total == 0 or korean * KOREAN_SHARE[1] < total * KOREAN_SHARE[0]:
+        raise ReinventError(f"only {korean} of {total} {label} have Korean text; nothing was uploaded")
 
 
 def with_failed(fields: dict, failed: int) -> dict:
@@ -122,6 +129,8 @@ def whatsnew_step(ctx: Context) -> dict:
     failed = finish(generate_whatsnew(store, raw, ctx.model, limit=ctx.limits["titles"], log=ctx.log), "titles", ctx.log)
     failed += finish(generate_insights(store, raw, ctx.model, limit=ctx.limits["insights"], log=ctx.log), "insights", ctx.log)
     counts = publish_whatsnew(store, raw)
+    items = store.read_json(f"public/data/whatsnew/{year}.json")["items"]
+    require_korean("announcements", sum(1 for item in items if has_hangul(item["title"].get("ko") or "")), len(items))
     return with_failed({"total": total, "added": added, "insights": counts["insights"]}, failed)
 
 
@@ -135,6 +144,7 @@ def _index_entries(store: LocalStore, year: int) -> dict[str, tuple]:
 def catalog_step(ctx: Context) -> dict:
     store, year = ctx.store, ctx.year
     profile, widget = config.catalog_ids(year)
+    ctx.secrets += [profile, widget]
     with httpx.Client(timeout=40) as client:
         raw = collect_sessions(client, profile, widget)
     sessions = len(raw["items"])
@@ -144,6 +154,8 @@ def catalog_step(ctx: Context) -> dict:
     before = _index_entries(store, year)
     failed = finish(generate_abstracts(store, normalized, ctx.model, limit=ctx.limits["abstracts"], log=ctx.log), "abstracts", ctx.log)
     publish_sessions(store, normalized, vocabulary=tag_vocabulary(store))
+    shown = store.read_json(f"public/data/{year}/index.ko.json")["sessions"]
+    require_korean("sessions", sum(1 for entry in shown if has_hangul(entry.get("oneLine") or "")), len(shown))
     after = _index_entries(store, year)
     return with_failed({
         "sessions": sessions,
@@ -155,9 +167,11 @@ def catalog_step(ctx: Context) -> dict:
 
 def videos_step(ctx: Context) -> dict:
     store, year = ctx.store, ctx.year
+    key = config.youtube_api_key()
+    ctx.secrets.append(key)
     try:
         with httpx.Client(timeout=30) as client:
-            raw = collect_videos(client, config.youtube_api_key(), config.YOUTUBE_CHANNEL_ID, year)
+            raw = collect_videos(client, key, config.YOUTUBE_CHANNEL_ID, year)
     except NothingYet:
         write_captions_needed(store, year, [])
         return {"videos": 0, "captions": 0, "pending": 0, "note": "no playlist yet"}
@@ -180,19 +194,23 @@ STEPS: dict[str, Callable[[Context], dict]] = {
 
 
 def pushes(name: str, year: int) -> list[tuple[str, dict]]:
-    """What a successful step uploads, in order: details before the index that points at them."""
+    """What a successful step uploads, in order: the files a list points to go up before the list."""
     if name == "whatsnew":
+        base = f"public/data/whatsnew/{year}"
         return [
             (f"raw/whatsnew/{year}.json", {}),
             (f"work/whatsnew/{year}.json", {}),
             (f"work/insights/{year}/", {}),
-            (f"public/data/whatsnew/{year}/", {"delete": True}),
-            (f"public/data/whatsnew/{year}.json", {}),
+            (f"{base}/items/", {}),
+            (f"{base}/months/", {}),
+            (f"{base}/", {"delete": True}),
+            (f"{base}.json", {}),
         ]
     if name == "catalog":
         return [
             (f"raw/catalog/{year}/", {}),
             (f"work/abstract/{year}/", {}),
+            (f"public/data/{year}/sessions/", {}),
             (f"public/data/{year}/", {"delete": True, "exclude": ["captions-needed.txt"]}),
         ]
     return [(f"raw/youtube/{year}/", {}), (captions_needed_key(year), {})]
@@ -212,21 +230,26 @@ def pull_plan(name: str, year: int, mirror: Mirror) -> list[tuple[str, list[str]
     # A rebuild of public/data/<year>/ must keep what earlier stages merged into it.
     plan += [
         (f"work/abstract/{year}/", None), (f"work/detail/{year}/", None), (f"work/facts/{year}/", None),
-        (f"raw/youtube/{year}/", None), (f"public/img/{year}/", None),
+        (f"raw/youtube/{year}/", None),
     ]
     return plan
 
 
-def scrub(text: str) -> str:
-    """Hide the YouTube key, which an HTTP error message carries in the request URL."""
-    secret = os.environ.get("YOUTUBE_API_KEY", "").strip()
-    if secret:
-        text = text.replace(secret, "***")
-    return re.sub(r"(key=)[^&\s'\"]+", r"\1***", text)
+def scrub(text: str, secrets: list[str] | None = None) -> str:
+    """Hide what must not reach the public status file or a log line: keys, access values, ARNs, account numbers, the bucket."""
+    for secret in [os.environ.get("YOUTUBE_API_KEY", "").strip(), *(secrets or [])]:
+        if secret:
+            text = text.replace(secret, "***")
+    bucket = os.environ.get("CONTENT_BUCKET", "").strip()
+    if bucket:
+        text = text.replace(bucket, "the content bucket")
+    text = re.sub(r"(key=)[^&\s'\"]+", r"\1***", text)
+    text = re.sub(r"arn:[^\s'\"]+", "arn:***", text)
+    return re.sub(r"(?<!\d)\d{12}(?!\d)", "***", text)
 
 
-def error_text(error: BaseException) -> str:
-    return f"{type(error).__name__}: {scrub(str(error))[:ERROR_LENGTH]}"
+def error_text(error: BaseException, secrets: list[str] | None = None) -> str:
+    return f"{type(error).__name__}: {scrub(str(error), secrets)[:ERROR_LENGTH]}"
 
 
 def last_good_counts(entry: dict | None) -> dict:
@@ -238,8 +261,19 @@ def last_good_counts(entry: dict | None) -> dict:
     return dict(entry.get("previous") or {})
 
 
-def failure(at: str, error: BaseException, previous: dict) -> dict:
-    return {"ok": False, "at": at, "error": error_text(error), "previous": previous}
+def failure(at: str, error: BaseException, previous: dict, secrets: list[str]) -> dict:
+    return {"ok": False, "at": at, "error": error_text(error, secrets), "previous": previous}
+
+
+def pulled_count(name: str, store: LocalStore, year: int) -> int | None:
+    """What the bucket already held, for the guard of a first run that has no status entry."""
+    if name == "catalog":
+        key = f"public/data/{year}/index.en.json"
+        return len(store.read_json(key)["sessions"]) if store.exists(key) else None
+    if name == "whatsnew":
+        key = whatsnew_key(year)
+        return len(store.read_json(key)["items"]) if store.exists(key) else None
+    return None
 
 
 def exit_code(status: dict, steps: list[str]) -> int:
@@ -259,6 +293,8 @@ def run_refresh(
     push: bool = True,
 ) -> dict:
     """Pull what the steps need, run them independently, push what worked and the status file last."""
+    if year not in config.REFRESH_YEARS:
+        raise ReinventError(f"only {', '.join(map(str, config.REFRESH_YEARS))} can be refreshed (asked for {year})")
     unknown = [name for name in steps if name not in STEPS]
     if unknown:
         raise ReinventError(f"unknown step: {', '.join(unknown)} (choose from {', '.join(ORDER)})")
@@ -270,30 +306,37 @@ def run_refresh(
     def stamp() -> str:
         return clock().isoformat(timespec="seconds")
 
-    mirror.pull(STATUS_KEY)
+    secrets: list[str] = []
+
+    def say(text: str) -> None:
+        log(scrub(text, secrets))
+
+    mirror.pull(STATUS_KEY)  # without it the guards are blind, so a failure here stops the whole run
     previous = store.read_json(STATUS_KEY).get("steps", {}) if store.exists(STATUS_KEY) else {}
     pulled: set[str] = set()
-    for name in chosen:
-        for prefix, only in pull_plan(name, year, mirror):
-            if prefix not in pulled:
-                pulled.add(prefix)
-                mirror.pull(prefix, only=only)
-
     entries = dict(previous)
     model = LazyModel(model_factory)
     for name in chosen:
         good = last_good_counts(previous.get(name))
-        ctx = Context(name, store, year, model, limits, clock(), log, good)
+        ctx = Context(name, store, year, model, limits, clock(), say, dict(good), secrets)
         try:
+            for prefix, only in pull_plan(name, year, mirror):
+                if prefix not in pulled:
+                    mirror.pull(prefix, only=only)
+                    pulled.add(prefix)
+            if COUNT_FIELD[name] not in ctx.last_good:
+                known = pulled_count(name, store, year)
+                if known is not None:
+                    ctx.last_good[COUNT_FIELD[name]] = known
             fields = STEPS[name](ctx)
             count = fields.get(COUNT_FIELD[name])
             if count is not None:
                 ctx.check_count(count)
             entries[name] = {"ok": True, "at": stamp(), **fields}
-            log(f"{name}: ok")
+            say(f"{name}: ok")
         except Exception as error:  # a step must not stop the others
-            entries[name] = failure(stamp(), error, good)
-            log(f"{name}: failed: {error_text(error)}")
+            entries[name] = failure(stamp(), error, good, secrets)
+            say(f"{name}: failed: {error_text(error, secrets)}")
 
     def write_status() -> dict:
         status = {"updatedAt": stamp(), "steps": {name: entries[name] for name in ORDER if name in entries}}
@@ -313,8 +356,8 @@ def run_refresh(
                     continue  # a step that had nothing to make leaves nothing to upload
                 mirror.push(prefix, **options)
         except ReinventError as error:
-            entries[name] = failure(stamp(), error, last_good_counts(previous.get(name)))
-            log(f"{name}: upload failed: {error_text(error)}")
+            entries[name] = failure(stamp(), error, last_good_counts(previous.get(name)), secrets)
+            say(f"{name}: upload failed: {error_text(error, secrets)}")
     status = write_status()
     mirror.push(STATUS_KEY)
     return status

@@ -546,5 +546,25 @@ def test_refresh_passes_its_options_on_and_returns_the_exit_code_of_the_steps(tm
 
 def test_refresh_refuses_an_unknown_step_without_touching_the_bucket(tmp_path, capsys, monkeypatch):
     monkeypatch.setenv("CONTENT_BUCKET", "some-bucket")
+    from reinvent import cli
+    from reinvent.mirror import AwsCliMirror
+
+    def no_aws(command, **kwargs):
+        raise AssertionError("aws was called")
+
+    monkeypatch.setattr(cli, "AwsCliMirror", lambda bucket, root: AwsCliMirror(bucket, root, run=no_aws))
     assert run(tmp_path, "refresh", "--year", "2026", "--steps", "nope") == 1
     assert "unknown step" in capsys.readouterr().err
+
+
+def test_refresh_refuses_a_year_other_than_the_event_year(tmp_path, capsys, monkeypatch):
+    from reinvent import cli
+    from reinvent.mirror import AwsCliMirror
+
+    def no_aws(command, **kwargs):
+        raise AssertionError("aws was called")
+
+    monkeypatch.setenv("CONTENT_BUCKET", "some-bucket")
+    monkeypatch.setattr(cli, "AwsCliMirror", lambda bucket, root: AwsCliMirror(bucket, root, run=no_aws))
+    assert run(tmp_path, "refresh", "--year", "2025") == 1
+    assert "2026" in capsys.readouterr().err

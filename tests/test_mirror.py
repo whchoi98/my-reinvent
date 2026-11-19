@@ -121,3 +121,26 @@ def test_a_missing_aws_executable_is_a_reinvent_error(tmp_path):
 
     with pytest.raises(ReinventError, match="aws"):
         mirror(tmp_path, run).list("raw/")
+
+
+def test_a_timeout_is_a_reinvent_error_and_the_call_has_a_limit(tmp_path):
+    import subprocess
+
+    seen = {}
+
+    def run(command, **kwargs):
+        seen.update(kwargs)
+        raise subprocess.TimeoutExpired(command, 900)
+
+    with pytest.raises(ReinventError, match="timed out") as caught:
+        mirror(tmp_path, run).list("raw/")
+    assert seen["timeout"] == 900 and BUCKET not in str(caught.value)
+
+
+def test_any_other_os_error_is_a_reinvent_error_without_the_bucket_name(tmp_path):
+    def run(command, **kwargs):
+        raise PermissionError(f"cannot run for {BUCKET}")
+
+    with pytest.raises(ReinventError, match="could not run") as caught:
+        mirror(tmp_path, run).list("raw/")
+    assert BUCKET not in str(caught.value)

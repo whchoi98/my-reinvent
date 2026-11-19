@@ -7,6 +7,8 @@ import pytest
 from reinvent import refresh
 from reinvent.errors import CollectError, NothingYet, ReinventError
 from reinvent.generate.batch import GenerateResult
+from reinvent.generate.whatsnew import generate_whatsnew as real_generate_whatsnew
+from reinvent.generate.abstracts import generate_abstracts as real_generate_abstracts
 from reinvent.store import LocalStore
 
 NOW = datetime(2026, 11, 19, 0, 5, 41, tzinfo=timezone.utc)
@@ -39,6 +41,26 @@ class FakeMirror:
     def push(self, prefix, *, delete=False, exclude=None):
         self.events.append(("push", prefix))
         self.pushes.append((prefix, delete, exclude))
+
+
+class KoModel:
+    """Answers every batch with valid Korean text, so a real generator and the Korean guard can run offline."""
+
+    model = "fake-ko"
+
+    def complete(self, prompt, schema, max_tokens, system=None):
+        rows = json.loads(prompt.rsplit("\n", 1)[1])
+        items = []
+        for row in rows:
+            if "id" in row:
+                items.append({"id": row["id"], "title": "새로운 기능이 출시되었습니다", "category": "other",
+                              "summary": "이 기능은 고객이 서비스를 더 쉽게 사용하도록 돕는 새로운 기능입니다. 자세한 내용은 공지에서 확인합니다."})
+            else:
+                items.append({"key": row["key"], "oneLine": "데이터 분석 쿼리를 빠르게 만드는 방법 소개",
+                              "text": "이 세션은 데이터 분석 쿼리를 빠르게 만드는 실전 방법을 다룹니다. 예제를 함께 살펴봅니다.",
+                              "points": ["쿼리 설계 원칙", "성능 측정 방법"]})
+        from reinvent.generate.bedrock import Usage
+        return {"items": items}, Usage()
 
 
 @pytest.fixture
@@ -98,11 +120,13 @@ def test_all_steps_succeed_then_everything_is_pushed_and_the_status_goes_last(st
     assert list(status["steps"]["whatsnew"]) == ["ok", "at", "total", "added", "insights"]
     assert [event[1] for event in events] == [
         "raw/whatsnew/2026.json", "work/whatsnew/2026.json", "work/insights/2026/",
+        "public/data/whatsnew/2026/items/", "public/data/whatsnew/2026/months/",
         "public/data/whatsnew/2026/", "public/data/whatsnew/2026.json",
-        "raw/catalog/2026/", "work/abstract/2026/", "public/data/2026/",
+        "raw/catalog/2026/", "work/abstract/2026/", "public/data/2026/sessions/", "public/data/2026/",
         "raw/youtube/2026/", "public/data/2026/captions-needed.txt",
         "public/data/status.json",
     ]
+    assert [prefix for prefix, delete, _ in mirror.pushes if delete] == ["public/data/whatsnew/2026/", "public/data/2026/"]
     assert store.read_json("public/data/status.json") == status
     pushes = {prefix: (delete, exclude) for prefix, delete, exclude in mirror.pushes}
     assert pushes["public/data/whatsnew/2026/"] == (True, None)
@@ -205,6 +229,7 @@ def test_a_partial_run_keeps_the_status_of_the_other_steps(store, no_real_steps)
     assert status["updatedAt"] == STAMP
     assert [prefix for prefix, _, _ in mirror.pushes] == [
         "raw/whatsnew/2026.json", "work/whatsnew/2026.json", "work/insights/2026/",
+        "public/data/whatsnew/2026/items/", "public/data/whatsnew/2026/months/",
         "public/data/whatsnew/2026/", "public/data/whatsnew/2026.json", "public/data/status.json",
     ]
 
@@ -313,7 +338,9 @@ def real_whatsnew(monkeypatch):
 
     def titles(store, raw, model, *, limit=None, **kwargs):
         seen["limits"]["titles"] = limit
-        return seen.get("titles_result", GenerateResult())
+        if "titles_result" in seen:
+            return seen["titles_result"]
+        return real_generate_whatsnew(store, raw, KoModel(), limit=limit, **kwargs)
 
     def insights(store, raw, model, *, limit=None, **kwargs):
         seen["limits"]["insights"] = limit
@@ -355,6 +382,7 @@ def test_whatsnew_with_a_collapsed_feed_fails_before_any_generation(store, real_
 
 
 def test_whatsnew_failures_among_successes_are_counted_not_fatal(store, real_whatsnew):
+    run(store, FakeMirror(store), steps=["whatsnew"])  # Korean text exists from here on
     real_whatsnew["titles_result"] = GenerateResult(written=3, failed=["a", "b"])
     real_whatsnew["insights_result"] = GenerateResult(written=1, failed=["c"])
     status = run(store, FakeMirror(store), steps=["whatsnew"])
@@ -363,16 +391,21 @@ def test_whatsnew_failures_among_successes_are_counted_not_fatal(store, real_wha
     assert list(entry) == ["ok", "at", "total", "added", "insights", "failed"]
 
 
-def test_whatsnew_that_writes_nothing_and_fails_everywhere_fails_the_step(store, real_whatsnew):
+def test_whatsnew_where_every_generation_fails_still_builds_and_pushes(store, real_whatsnew):
+    run(store, FakeMirror(store), steps=["whatsnew"])
+    store.write_bytes("work/insights/2026/seed.json", b"{}")
     real_whatsnew["titles_result"] = GenerateResult(written=0, failed=["a", "b"])
+    real_whatsnew["insights_result"] = GenerateResult(written=0, failed=["x"])
     mirror = FakeMirror(store)
     status = run(store, mirror, steps=["whatsnew"])
-    assert status["steps"]["whatsnew"]["ok"] is False
-    assert "nothing was written" in status["steps"]["whatsnew"]["error"]
-    assert "raw/whatsnew/2026.json" not in [prefix for prefix, _, _ in mirror.pushes]
+    assert status["steps"]["whatsnew"]["ok"] is True and status["steps"]["whatsnew"]["failed"] == 3
+    pushed = [prefix for prefix, _, _ in mirror.pushes]
+    assert "work/insights/2026/" in pushed and "public/data/whatsnew/2026.json" in pushed and "raw/whatsnew/2026.json" in pushed
+    assert refresh.exit_code(status, ["whatsnew"]) == 0
 
 
 def test_whatsnew_with_nothing_to_generate_is_a_success_and_needs_no_model(store, real_whatsnew):
+    run(store, FakeMirror(store), steps=["whatsnew"])
     real_whatsnew["titles_result"] = GenerateResult(written=0, skipped=0, failed=[])
     status = run(store, FakeMirror(store), steps=["whatsnew"])
     assert status["steps"]["whatsnew"]["ok"] is True  # the model_factory in run() fails the test if it is called
@@ -380,7 +413,7 @@ def test_whatsnew_with_nothing_to_generate_is_a_success_and_needs_no_model(store
 
 def catalog_item(code, title="A talk", start="16:00", room="MGM Grand | Level 3"):
     return {
-        "code": code, "title": title, "abstract": "Learn practical strategies.", "type": "Chalk talk",
+        "code": code, "title": title, "abstract": "Learn practical strategies for querying large Apache Iceberg tables on AWS.", "type": "Chalk talk",
         "times": [{"date": "2026-11-30", "startTime": start, "endTime": "17:00", "room": room}],
         "attributevalues": [{"attribute_id": "Topic", "value": "Analytics"}],
         "participants": [],
@@ -399,7 +432,9 @@ def real_catalog(monkeypatch):
 
     def abstracts(store, normalized, model, *, limit=None, **kwargs):
         seen["limits"].append(limit)
-        return GenerateResult()
+        if "abstracts_result" in seen:
+            return seen["abstracts_result"]
+        return real_generate_abstracts(store, normalized, KoModel(), limit=limit, **kwargs)
 
     monkeypatch.setattr(refresh, "collect_sessions", fake_collect)
     monkeypatch.setattr(refresh, "generate_abstracts", abstracts)
@@ -438,10 +473,21 @@ def test_catalog_uses_the_newest_snapshot_for_the_build_not_an_older_file(store,
     assert len(store.read_json("public/data/2026/index.en.json")["sessions"]) == 3
 
 
-def test_catalog_failures_among_successes_are_counted(store, real_catalog, monkeypatch):
-    monkeypatch.setattr(refresh, "generate_abstracts", lambda *a, **k: GenerateResult(written=2, failed=["x"]))
+def test_catalog_failures_among_successes_are_counted(store, real_catalog):
+    run(store, FakeMirror(store), steps=["catalog"])
+    real_catalog["abstracts_result"] = GenerateResult(written=2, failed=["x"])
     status = run(store, FakeMirror(store), steps=["catalog"])
     assert status["steps"]["catalog"]["failed"] == 1 and status["steps"]["catalog"]["ok"] is True
+
+
+def test_catalog_where_a_whole_batch_fails_still_builds_and_pushes(store, real_catalog):
+    run(store, FakeMirror(store), steps=["catalog"])
+    real_catalog["abstracts_result"] = GenerateResult(written=0, failed=["a", "b", "c"])
+    mirror = FakeMirror(store)
+    status = run(store, mirror, steps=["catalog"])
+    assert status["steps"]["catalog"]["ok"] is True and status["steps"]["catalog"]["failed"] == 3
+    pushed = [prefix for prefix, _, _ in mirror.pushes]
+    assert "public/data/2026/" in pushed and "work/abstract/2026/" in pushed
 
 
 def test_catalog_pulls_the_newest_snapshot_only(store, real_catalog):
@@ -526,3 +572,174 @@ def test_a_failed_upload_turns_the_step_into_a_failure_and_the_status_says_so(st
     assert status["steps"]["whatsnew"]["ok"] and status["steps"]["videos"]["ok"]
     assert store.read_json("public/data/status.json") == status
     assert mirror.pushes[-1][0] == "public/data/status.json"
+
+
+# ---- fix round 1 ----------------------------------------------------------------------------
+
+
+class FailingPullMirror(FakeMirror):
+    def __init__(self, store, failing, message="aws s3 sync failed (exit 1): denied", **kwargs):
+        super().__init__(store, **kwargs)
+        self.failing, self.message = failing, message
+
+    def pull(self, prefix, *, only=None):
+        if prefix == self.failing:
+            raise ReinventError(self.message)
+        super().pull(prefix, only=only)
+
+
+def test_a_failed_download_fails_only_the_step_that_needs_it(store, no_real_steps):
+    no_real_steps()
+    store.write_json("public/data/status.json", {
+        "updatedAt": "x", "steps": {"catalog": {"ok": True, "at": "x", "sessions": 1900, "added": 0, "removed": 0, "changed": 0}},
+    })
+    mirror = FailingPullMirror(store, "work/abstract/2026/")
+    status = run(store, mirror)
+    assert status["steps"]["catalog"]["ok"] is False
+    assert status["steps"]["catalog"]["previous"]["sessions"] == 1900
+    assert status["steps"]["whatsnew"]["ok"] and status["steps"]["videos"]["ok"]
+    pushed = [prefix for prefix, _, _ in mirror.pushes]
+    assert "raw/catalog/2026/" not in pushed and "raw/whatsnew/2026.json" in pushed and "raw/youtube/2026/" in pushed
+    assert pushed[-1] == "public/data/status.json"
+
+
+def test_a_failed_download_of_the_status_file_stops_the_whole_run(store, no_real_steps):
+    calls = no_real_steps()
+    mirror = FailingPullMirror(store, "public/data/status.json")
+    with pytest.raises(ReinventError):
+        run(store, mirror)
+    assert mirror.pushes == [] and calls == []
+
+
+def test_the_thumbnail_folder_is_not_downloaded(store, no_real_steps):
+    no_real_steps()
+    mirror = FakeMirror(store)
+    run(store, mirror)
+    assert not any(prefix.startswith("public/img") for prefix, _ in mirror.pulls)
+    for wanted in ("work/detail/2026/", "work/facts/2026/", "raw/youtube/2026/"):
+        assert wanted in [prefix for prefix, _ in mirror.pulls]
+
+
+def test_a_mirror_error_with_a_role_and_an_account_number_does_not_reach_status_or_log(store, no_real_steps):
+    no_real_steps()
+    message = ("aws s3 sync failed (exit 1): AccessDenied User: arn:aws:sts::123456789012:assumed-role/pipeline-role/session-1 "
+               "is not authorized, account 123456789012")
+    logged = []
+    status = refresh.run_refresh(
+        store, FailingPullMirror(store, "work/abstract/2026/", message), 2026, steps=["catalog"],
+        model_factory=lambda: None, limits=LIMITS, now=NOW, log=logged.append,
+    )
+    text = json.dumps(status) + "\n".join(logged)
+    assert "123456789012" not in text and "assumed-role" not in text and "pipeline-role" not in text
+    assert "arn:***" in status["steps"]["catalog"]["error"]
+    assert "123456789012" not in json.dumps(store.read_json("public/data/status.json"))
+
+
+def test_the_bucket_name_is_hidden_when_it_appears_in_an_error(store, no_real_steps, monkeypatch):
+    monkeypatch.setenv("CONTENT_BUCKET", "very-private-bucket")
+    no_real_steps(raises={"videos": RuntimeError("cannot reach s3://very-private-bucket/raw")})
+    status = run(store, FakeMirror(store), steps=["videos"])
+    assert "very-private-bucket" not in json.dumps(status)
+
+
+def test_catalog_access_values_in_an_error_are_hidden(store, real_catalog, monkeypatch):
+    monkeypatch.setenv("CATALOG_API_PROFILE_ID", "PROFILE-SECRET-77")
+    monkeypatch.setenv("CATALOG_WIDGET_ID", "WIDGET-SECRET-88")
+
+    def broken(client, profile, widget):
+        raise CollectError(f"the catalog refused {profile} and {widget}")
+
+    monkeypatch.setattr(refresh, "collect_sessions", broken)
+    logged = []
+    status = refresh.run_refresh(
+        store, FakeMirror(store), 2026, steps=["catalog"], model_factory=lambda: None, limits=LIMITS, now=NOW, log=logged.append,
+    )
+    text = json.dumps(status) + "\n".join(logged)
+    assert "PROFILE-SECRET-77" not in text and "WIDGET-SECRET-88" not in text
+    assert "the catalog refused" in status["steps"]["catalog"]["error"]
+
+
+def test_the_youtube_key_from_the_config_file_is_hidden_too(store, monkeypatch, tmp_path):
+    monkeypatch.delenv("YOUTUBE_API_KEY", raising=False)
+    monkeypatch.setenv("REINVENT_CONFIG_DIR", str(tmp_path / "cfg"))
+    (tmp_path / "cfg").mkdir()
+    (tmp_path / "cfg/youtube_api_key").write_text("FILEKEY-12345")
+
+    def broken(client, key, channel, year):
+        raise CollectError(f"quota exceeded for FILEKEY-12345")
+
+    monkeypatch.setattr(refresh, "collect_videos", broken)
+    status = run(store, FakeMirror(store), steps=["videos"])
+    assert "FILEKEY-12345" not in json.dumps(status)
+
+
+def test_only_the_event_year_can_be_refreshed(store, no_real_steps):
+    no_real_steps()
+    mirror = FakeMirror(store)
+    with pytest.raises(ReinventError, match="2026"):
+        refresh.run_refresh(store, mirror, 2025, steps=["whatsnew"], model_factory=lambda: None, limits=LIMITS, now=NOW, log=print)
+    assert mirror.pulls == [] and mirror.pushes == []
+
+
+def test_a_first_run_uses_the_published_list_as_the_baseline_for_the_catalog(store, real_catalog):
+    published = {"sessions": [{"key": f"k{n}", "title": "t", "times": []} for n in range(1000)]}
+    real_catalog["items"] = [catalog_item(f"ANT{n:03d}") for n in range(800)]
+    mirror = FakeMirror(store, remote={"public/data/2026/index.en.json": json.dumps(published).encode()})
+    status = run(store, mirror, steps=["catalog"])
+    assert status["steps"]["catalog"]["ok"] is False
+    assert "fewer than 90%" in status["steps"]["catalog"]["error"]
+    assert "public/data/2026/" not in [prefix for prefix, _, _ in mirror.pushes]
+
+
+def test_a_first_run_uses_the_stored_raw_list_as_the_baseline_for_whatsnew(store, real_whatsnew):
+    big = {**RAW_WHATSNEW, "items": [{**RAW_WHATSNEW["items"][0], "id": f"whats-new-v2#launch-{n}"} for n in range(100)]}
+    mirror = FakeMirror(store, remote={"raw/whatsnew/2026.json": json.dumps(big).encode()})
+    status = run(store, mirror, steps=["whatsnew"])
+    assert status["steps"]["whatsnew"]["ok"] is False and real_whatsnew["limits"] == {}
+
+
+def test_a_catalog_without_korean_text_is_not_pushed(store, real_catalog):
+    real_catalog["abstracts_result"] = GenerateResult()
+    mirror = FakeMirror(store)
+    status = run(store, mirror, steps=["catalog"])
+    assert status["steps"]["catalog"]["ok"] is False and "Korean" in status["steps"]["catalog"]["error"]
+    assert "public/data/2026/" not in [prefix for prefix, _, _ in mirror.pushes]
+
+
+def test_announcements_without_korean_titles_are_not_pushed(store, real_whatsnew):
+    real_whatsnew["titles_result"] = GenerateResult()
+    mirror = FakeMirror(store)
+    status = run(store, mirror, steps=["whatsnew"])
+    assert status["steps"]["whatsnew"]["ok"] is False and "Korean" in status["steps"]["whatsnew"]["error"]
+    assert "public/data/whatsnew/2026.json" not in [prefix for prefix, _, _ in mirror.pushes]
+
+
+def test_the_korean_share_is_three_quarters():
+    refresh.require_korean("x", 3, 4)
+    with pytest.raises(ReinventError):
+        refresh.require_korean("x", 2, 4)
+    with pytest.raises(ReinventError):
+        refresh.require_korean("x", 0, 0)
+
+
+def test_abstract_records_in_the_bucket_keep_the_korean_one_liners_in_the_build(store, real_catalog, tmp_path):
+    maker = LocalStore(tmp_path / "maker")
+    run(maker, FakeMirror(maker), steps=["catalog"])  # writes real abstract records
+    remote = {key: maker.read_bytes(key) for key in maker.list("work/abstract/2026")}
+    assert remote
+    real_catalog["abstracts_result"] = GenerateResult(written=0, failed=["nothing new"])
+    mirror = FakeMirror(store, remote=remote)
+    status = run(store, mirror, steps=["catalog"])
+    assert status["steps"]["catalog"]["ok"] is True
+    sessions = store.read_json("public/data/2026/index.ko.json")["sessions"]
+    assert sessions and all("데이터 분석" in entry["oneLine"] for entry in sessions)
+
+
+def test_files_go_up_before_the_lists_that_point_at_them(store, no_real_steps):
+    no_real_steps()
+    mirror = FakeMirror(store)
+    run(store, mirror)
+    order = [prefix for prefix, _, _ in mirror.pushes]
+    assert order.index("public/data/whatsnew/2026/items/") < order.index("public/data/whatsnew/2026/") < order.index("public/data/whatsnew/2026.json")
+    assert order.index("public/data/2026/sessions/") < order.index("public/data/2026/")
+    assert {prefix: delete for prefix, delete, _ in mirror.pushes if delete} == {"public/data/whatsnew/2026/": True, "public/data/2026/": True}

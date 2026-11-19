@@ -10,6 +10,7 @@ from reinvent.errors import ReinventError
 
 TEMP_EXCLUDES = ["--exclude", "*.tmp-*", "--exclude", ".tmp-*"]
 PUBLIC_CACHE = "public, max-age=300"
+TIMEOUT_SECONDS = 900
 
 
 class Mirror(Protocol):
@@ -35,9 +36,13 @@ class AwsCliMirror:
 
     def _aws(self, *args: str) -> str:
         try:
-            done = self._run(["aws", *args], capture_output=True, text=True)
+            done = self._run(["aws", *args], capture_output=True, text=True, timeout=TIMEOUT_SECONDS)
         except FileNotFoundError:
             raise ReinventError("the aws command is not installed") from None
+        except subprocess.TimeoutExpired:
+            raise ReinventError(f"aws {args[0]} {args[1]} timed out after {TIMEOUT_SECONDS} seconds") from None
+        except OSError as error:
+            raise ReinventError(f"aws {args[0]} {args[1]} could not run: {type(error).__name__}") from None
         if done.returncode != 0:
             detail = (done.stderr or "").strip().splitlines()
             reason = detail[0].replace(self._bucket, "the content bucket")[:200] if detail else "no message"
