@@ -2,7 +2,10 @@ import { describe, expect, it } from "vitest";
 
 import { travelMinutes } from "./travel";
 import { MAP_HOSTS, outsideHref } from "./safe-url";
-import { MAP_SIZE, MONORAIL, STATIONS, STRIP, VENUES, mapSearchHref, mapWalkHref, project, travelMode, venueById } from "./venues";
+import { text } from "./text";
+import {
+  MAP_SIZE, MONORAIL, STATIONS, STRIP, TRAVEL, UNKNOWN_TRAVEL, VENUES, mapSearchHref, mapWalkHref, modeName, project, travelMode, venueById,
+} from "./venues";
 
 const PAD = 20;
 const byId = (id: string) => venueById(id)!;
@@ -107,13 +110,25 @@ describe("travelMode", () => {
     expect(travelMode(b, a)).toBe(mode);
   });
 
-  it("needs no mode without a move and falls back to the shuttle for other pairs", () => {
+  it("needs no mode without a move and claims no way for a pair the table does not list", () => {
     expect(travelMode("venetian", "venetian")).toBeNull();
     expect(travelMode("various-locations", "venetian")).toBeNull();
     expect(travelMode("venetian", "various-locations")).toBeNull();
     expect(travelMode(null, "venetian")).toBeNull();
     expect(travelMode("venetian", null)).toBeNull();
-    expect(travelMode("allegiant-stadium", "wynn-encore")).toBe("shuttle");
+    expect(UNKNOWN_TRAVEL).toEqual({ minutes: 45, mode: "unknown" });
+    for (const other of ["wynn-encore", "venetian", "caesars-forum", "caesars-palace"]) {
+      expect(travelMode("allegiant-stadium", other)).toBe("unknown");
+      expect(travelMode(other, "allegiant-stadium")).toBe("unknown");
+    }
+    // Only the fallback changed: every row of the table keeps its own way.
+    for (const row of TRAVEL) expect(travelMode(row.a, row.b)).toBe(row.mode);
+    expect(TRAVEL.some((row) => row.mode === "unknown")).toBe(false);
+  });
+
+  it("names the unknown way as a pointer to the official app in both languages", () => {
+    expect(modeName("unknown", text("ko"))).toBe("공식 앱에서 확인");
+    expect(modeName("unknown", text("en"))).toBe("Check the official app");
   });
 
   it("shares one table with travelMinutes", () => {

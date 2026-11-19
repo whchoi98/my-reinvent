@@ -75,13 +75,15 @@ describe("RoutePanel", () => {
 
   it("states under the summary when a leg counts as tight, with the numbers of route.ts", () => {
     expect(panel(TUESDAY)).toContain(
-      '빠듯한 이동 1번</p><p class="meta">이동에 쓸 수 있는 시간이 30분보다 짧거나 추정 이동 시간에 10분을 더한 것보다 짧으면 빠듯함으로 표시합니다.</p>',
+      '빠듯한 이동 1번</p><p class="meta">이동에 쓸 수 있는 시간이 30분(AWS 안내의 아래쪽 값)보다 짧거나 추정 이동 시간에 10분을 더한 것보다 짧으면 빠듯함으로 표시합니다.</p>',
     );
     expect(panel(TUESDAY, "en")).toContain(
-      "1 tight</p><p class=\"meta\">A leg is marked tight when the time between sessions is under 30 minutes or under the estimated travel time plus 10 minutes.</p>",
+      "1 tight</p><p class=\"meta\">A leg is marked tight when the time between sessions is under 30 minutes (the low end of the AWS advice) or under the estimated travel time plus 10 minutes.</p>",
     );
-    expect(text("ko").routeRule(45, 5)).toBe("이동에 쓸 수 있는 시간이 45분보다 짧거나 추정 이동 시간에 5분을 더한 것보다 짧으면 빠듯함으로 표시합니다.");
-    expect(text("en").routeRule(45, 5)).toBe("A leg is marked tight when the time between sessions is under 45 minutes or under the estimated travel time plus 5 minutes.");
+    expect(text("ko").routeRule(45, 5)).toBe("이동에 쓸 수 있는 시간이 45분(AWS 안내의 아래쪽 값)보다 짧거나 추정 이동 시간에 5분을 더한 것보다 짧으면 빠듯함으로 표시합니다.");
+    expect(text("en").routeRule(45, 5)).toBe(
+      "A leg is marked tight when the time between sessions is under 45 minutes (the low end of the AWS advice) or under the estimated travel time plus 5 minutes.",
+    );
   });
 
   it("writes the Korean particle after each venue name by its last sound", () => {
@@ -105,10 +107,10 @@ describe("RoutePanel", () => {
     expect(stops[0]).toContain('<p class="rplace">Venetian | Level 2 | Lando 4201</p>');
     expect(stops[1]).toContain('<p class="rplace">MGM Grand<small>TAP Sports Bar (located in MGM Grand)</small></p>');
     expect(stops[2]).toContain('<p class="rplace">Venetian</p>');
-    expect(stops[3]).toContain('<p class="rplace">장소 미정</p>');
+    expect(stops[3]).toContain('<p class="rplace">장소 정보 없음</p>');
     // A venue the map does not know keeps the name the session list gives it.
     expect(stops[4]).toContain('<p class="rplace">여러 장소</p>');
-    expect(panel(TUESDAY, "en")).toContain('<p class="rplace">Venue to be announced</p>');
+    expect(panel(TUESDAY, "en")).toContain('<p class="rplace">Venue not listed</p>');
     expect(panel(TUESDAY, "en")).toContain('<a href="/en/2026/sessions/2026-A2">');
   });
 
@@ -127,6 +129,16 @@ describe("RoutePanel", () => {
       '<span class="rtag">Tight</span> Venetian to MGM Grand · 25 min free, about 35 min needed · Monorail and a walk, or shuttle · [See the way in Google Maps]',
       "MGM Grand to Venetian · 95 min free, about 35 min needed · Monorail and a walk, or shuttle · [See the way in Google Maps]",
     ]);
+  });
+
+  it("points to the official app, not to a shuttle, for a leg the table does not list", () => {
+    const stadium: AgendaDay = {
+      date: "2026-12-01",
+      items: [item("D1", at("2026-12-01", "09:00", "10:00", "venetian")), item("D2", at("2026-12-01", "12:00", "13:00", "allegiant-stadium"))],
+    };
+    expect(panel(stadium)).toContain("Venetian에서 Allegiant Stadium으로 · 여유 120분, 필요 약 45분 · 공식 앱에서 확인 · ");
+    expect(panel(stadium, "en")).toContain("Venetian to Allegiant Stadium · 120 min free, about 45 min needed · Check the official app · ");
+    expect(panel(stadium)).not.toContain("셔틀");
   });
 
   it("marks a tight leg with a visible word, not with colour alone", () => {
@@ -159,14 +171,16 @@ describe("RoutePanel", () => {
 });
 
 describe("RouteEmpty", () => {
-  it("asks for pins and links to the session list", () => {
+  it("asks for saved sessions or preferences in the site's own words and links to the session list", () => {
     const ko = renderToStaticMarkup(<RouteEmpty lang="ko" t={text("ko")} />);
-    expect(ko).toContain("담은 세션이 없습니다. 세션 목록에서 세션을 담으면 동선이 그려집니다.");
+    expect(ko).toContain("담은 세션이 없습니다. 세션 목록에서 세션을 담거나 맞춤 설정을 하면 동선이 그려집니다.");
     expect(ko).toContain(`href="${listHref("ko", 2026)}"`);
     expect(ko).toContain(">세션 찾기</a>");
     const en = renderToStaticMarkup(<RouteEmpty lang="en" t={text("en")} />);
-    expect(en).toContain("No pinned sessions yet. Pin sessions in the list to see your route.");
+    expect(en).toContain("No saved sessions yet. Save sessions in the list, or set your preferences, to see your route.");
     expect(en).toContain(`href="${listHref("en", 2026)}"`);
+    // The buttons of the English site say Save and Saved.
+    expect(en.toLowerCase()).not.toContain("pin");
   });
 });
 
@@ -353,7 +367,7 @@ describe("MapBody in the route view", () => {
   it("asks for pins when the agenda is empty", () => {
     stored.pins = new Set();
     const html = body({ view: "route" });
-    expect(html).toContain("담은 세션이 없습니다. 세션 목록에서 세션을 담으면 동선이 그려집니다.");
+    expect(html).toContain("담은 세션이 없습니다. 세션 목록에서 세션을 담거나 맞춤 설정을 하면 동선이 그려집니다.");
     expect(html).toContain(`href="${listHref("ko", 2026)}"`);
     expect(chips(html)).toHaveLength(6);
   });

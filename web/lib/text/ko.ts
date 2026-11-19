@@ -1,4 +1,8 @@
 // Screen text. Session titles stay in the original language; What's New titles are shown in Korean with the original below.
+
+/** Whose numbers the travel times and ways of the map are, under the map and under the matrix. */
+const MAP_ESTIMATES = "이동 시간과 이동 방법은 이 사이트의 추정이며 AWS의 자료가 아닙니다. 셔틀 노선과 시각은 공식 앱에서 확인하세요.";
+
 export const ko = {
   brandSub: "세션 안내", unofficial: "비공식",
   navSessions: "세션", navAgenda: "내 일정", navNews: "What's New", navMap: "지도",
@@ -121,24 +125,26 @@ export const ko = {
   mapViewVenues: "행사장", mapViewRoute: "내 동선", mapAllDays: "전체",
   mapAria: "행사장 약도",
   mapSessions: (n: string) => `${n} 세션`,
-  mapNote: "약도입니다. 이동 시간은 추정값입니다.",
+  mapNote: `약도입니다. ${MAP_ESTIMATES}`,
+  mapMonorail: (stations: string[]) => `모노레일은 ${stations.join(", ")} 역을 지납니다.`,
   mapListTitle: "행사장 목록",
   mapListHint: "행사장을 고르면 다른 행사장까지 걸리는 시간을 보여 줍니다.",
-  mapNearStation: "가까운 모노레일 역", mapNoStation: "없음",
+  mapNearStation: "가까운 모노레일 역", mapNoStation: "가까운 역 없음",
   mapVenueCount: (n: string, day: string | null) => `${day ?? "행사 기간"} 세션 ${n}개`,
   mapVenueSessions: "이 행사장의 세션 보기",
   mapOpenGoogle: "Google 지도에서 열기",
   mapShowAll: "모든 행사장 보기",
   mapTravelFrom: (name: string) => `${name}에서 다른 행사장까지`,
-  mapColTo: "행사장", mapColTime: "시간", mapColMode: "이동 수단",
+  mapColTo: "행사장", mapColTime: "시간", mapColMode: "권하는 이동 방법",
   mapMinutes: (n: number) => `${n}분`,
   mapSame: "같은 행사장",
   mapMatrixTitle: "행사장 사이 이동 시간",
-  mapMatrixNote: "문에서 문까지 걸리는 시간의 추정값입니다.",
-  mapModesTitle: "구간별 이동 수단",
+  mapMatrixNote: MAP_ESTIMATES,
+  mapModesTitle: "권하는 이동 방법",
   mapStations: (a: string, b: string) => `${a} 역, ${b} 역`,
   modeWalk: "걷기", modeWalkOrShuttle: "걷기 또는 셔틀", modeShuttle: "셔틀", modeMonorail: "모노레일",
   modeMonorailWalkOrShuttle: "모노레일과 걷기, 또는 셔틀",
+  modeUnknown: "공식 앱에서 확인",
   mapOnline2025: "2025년은 온라인 영상으로 제공됩니다.",
   mapTo2026: "2026 지도 보기",
   // My route on the map
@@ -150,10 +156,10 @@ export const ko = {
   routeNeed: (n: number) => `필요 약 ${n}분`,
   routeTight: "빠듯함",
   routeRule: (advised: number, margin: number) =>
-    `이동에 쓸 수 있는 시간이 ${advised}분보다 짧거나 추정 이동 시간에 ${margin}분을 더한 것보다 짧으면 빠듯함으로 표시합니다.`,
+    `이동에 쓸 수 있는 시간이 ${advised}분(AWS 안내의 아래쪽 값)보다 짧거나 추정 이동 시간에 ${margin}분을 더한 것보다 짧으면 빠듯함으로 표시합니다.`,
   routeWay: "Google 지도에서 길 보기",
-  routeNoVenue: "장소 미정",
-  routeEmpty: "담은 세션이 없습니다. 세션 목록에서 세션을 담으면 동선이 그려집니다.",
+  routeNoVenue: "장소 정보 없음",
+  routeEmpty: "담은 세션이 없습니다. 세션 목록에서 세션을 담거나 맞춤 설정을 하면 동선이 그려집니다.",
   routeNoDay: "이 날짜에는 담은 일정이 없습니다.",
   routeOnMap: "지도에서 동선 보기",
   // AI assistant

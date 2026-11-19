@@ -16,7 +16,7 @@ import { type Text, text } from "@/lib/text";
 import type { IndexFile, IndexSession } from "@/lib/types";
 import { useAgenda } from "@/lib/use-agenda";
 import { useQueryState } from "@/lib/use-query-state";
-import { type Mode, VENUES, type Venue, mapSearchHref, modeName, travelBetween, venueById } from "@/lib/venues";
+import { type Mode, STATIONS, VENUES, type Venue, mapSearchHref, modeName, travelBetween, venueById } from "@/lib/venues";
 
 import { RouteBadges, RouteEmpty, RouteLegs, RoutePanel } from "./day-route";
 import { StripMap } from "./strip-map";
@@ -71,8 +71,10 @@ export function venueCounts(sessions: IndexSession[], day: string): Map<string, 
   return counts;
 }
 
-/** The order of the ways to travel under the matrix: on foot first. */
-const MODES: Mode[] = ["walk", "walk-or-shuttle", "monorail", "monorail-walk-or-shuttle", "shuttle"];
+/** The order of the ways to travel under the matrix: on foot first, the pairs the table does not list last. */
+const MODES: Mode[] = ["walk", "walk-or-shuttle", "monorail", "monorail-walk-or-shuttle", "shuttle", "unknown"];
+/** The stations of the monorail, south to north, in words: the drawing alone shows where the line runs. */
+const STATION_NAMES = STATIONS.map((station) => station.name);
 
 /** Every pair of venues once, north before south, with its minutes and way to travel. */
 const PAIRS = VENUES.flatMap((a, i) => VENUES.slice(i + 1).flatMap((b) => {
@@ -214,7 +216,7 @@ export function MapBody({ index, query, onChange, lang }: BodyProps) {
               )
               : <StripMap lang={lang} selected={venue?.id ?? null} counts={counts} onSelect={toggle} />}
           </div>
-          <figcaption>{t.mapNote} <span lang="en">{CREDIT}</span></figcaption>
+          <figcaption>{t.mapNote} {t.mapMonorail(STATION_NAMES)} <span lang="en">{CREDIT}</span></figcaption>
         </figure>
         <div className="mside">
           {routeView

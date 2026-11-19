@@ -6,7 +6,8 @@
 
 import type { Text } from "./text";
 
-export type Mode = "walk" | "walk-or-shuttle" | "shuttle" | "monorail" | "monorail-walk-or-shuttle";
+/** A suggested way to travel; "unknown" for a pair the table does not list, for which no way is claimed. */
+export type Mode = "walk" | "walk-or-shuttle" | "shuttle" | "monorail" | "monorail-walk-or-shuttle" | "unknown";
 export type Venue = { id: string; name: string; lat: number; lon: number; station: string | null };
 export type Point = { x: number; y: number };
 
@@ -70,7 +71,7 @@ export function venueById(id: string | null): Venue | null {
   return id ? (VENUES.find((venue) => venue.id === id) ?? null) : null;
 }
 
-/** Door-to-door minutes (estimates) and the suggested way to travel between two venues. */
+/** Door-to-door minutes and the suggested way to travel between two venues: this site's estimates, not AWS data. */
 export const TRAVEL: { a: string; b: string; minutes: number; mode: Mode }[] = [
   { a: "venetian", b: "caesars-forum", minutes: 15, mode: "walk" },
   { a: "venetian", b: "wynn-encore", minutes: 15, mode: "walk" },
@@ -84,8 +85,11 @@ export const TRAVEL: { a: string; b: string; minutes: number; mode: Mode }[] = [
   { a: "mgm-grand", b: "wynn-encore", minutes: 40, mode: "shuttle" },
   { a: "allegiant-stadium", b: "mgm-grand", minutes: 30, mode: "shuttle" },
 ];
-/** Minutes and mode for a pair of different venues that is not in the table. */
-export const UNKNOWN_TRAVEL: { minutes: number; mode: Mode } = { minutes: 45, mode: "shuttle" };
+/**
+ * Minutes and mode for a pair of different venues that is not in the table: an estimate of the minutes, and no
+ * way to travel, since the shuttle routes were not verified (the screen sends the visitor to the official app).
+ */
+export const UNKNOWN_TRAVEL: { minutes: number; mode: Mode } = { minutes: 45, mode: "unknown" };
 /** Ids that are not a place to travel to. */
 const NOWHERE = new Set(["various-locations"]);
 
@@ -113,6 +117,7 @@ export function modeName(mode: Mode, t: Text): string {
     case "shuttle": return t.modeShuttle;
     case "monorail": return t.modeMonorail;
     case "monorail-walk-or-shuttle": return t.modeMonorailWalkOrShuttle;
+    case "unknown": return t.modeUnknown;
   }
 }
 

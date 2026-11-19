@@ -1,8 +1,24 @@
+import { readFileSync } from "node:fs";
+import vm from "node:vm";
+
 import { describe, expect, it } from "vitest";
 
 import manifest from "@/app/manifest";
 
 import { warmMonthUrls, warmUrls } from "./pwa";
+
+const ORIGIN = "https://site.test";
+
+/**
+ * The worker's own `warmable`, run from the file the browser loads, so the rule and the list cannot drift
+ * apart. The worker only registers listeners when it starts; nothing else of it runs here.
+ */
+function workerRule(): (path: unknown) => string | null {
+  const source = readFileSync(new URL("../public/sw.js", import.meta.url), "utf8");
+  const context = vm.createContext({ URL, self: { location: { origin: ORIGIN }, addEventListener: () => {} } });
+  vm.runInContext(source, context);
+  return context.warmable;
+}
 
 describe("warmMonthUrls", () => {
   const months = (...ids: unknown[]) => ids.map((id) => ({ id, count: 1 }));
@@ -50,10 +66,15 @@ describe("warmUrls", () => {
     expect(urls.some((url) => url.includes(".ko."))).toBe(false);
   });
 
-  it("warms the venue map, which exists for 2026 only", () => {
-    expect(warmUrls("ko")).toContain("/ko/2026/map");
-    expect(warmUrls("en")).toContain("/en/2026/map");
-    expect(warmUrls("ko")).not.toContain("/ko/2025/map");
+  it("warms the venue map, which exists for 2026 only, and the worker keeps it", () => {
+    const warmable = workerRule();
+    for (const lang of ["ko", "en"] as const) {
+      expect(warmUrls(lang)).toContain(`/${lang}/2026/map`);
+      expect(warmUrls(lang)).not.toContain(`/${lang}/2025/map`);
+      expect(warmable(`/${lang}/2026/map`)).toBe(`/${lang}/2026/map`);
+      // A stored copy is looked up by its full address when the cache is trimmed: a warmed page is not trimmed first.
+      expect(warmable(`${ORIGIN}/${lang}/2026/map`)).toBe(`/${lang}/2026/map`);
+    }
   });
 
   it("stays within the 40 addresses the worker takes from one message", () => {
@@ -67,6 +88,33 @@ describe("warmUrls", () => {
       expect(url.startsWith("//")).toBe(false);
     }
     expect(new Set(urls).size).toBe(urls.length);
+  });
+});
+
+describe("the worker's rule for addresses stored ahead of time", () => {
+  const warmable = workerRule();
+
+  it("accepts every page that warmUrls names, in both languages", () => {
+    for (const lang of ["ko", "en"] as const) {
+      const pages = warmUrls(lang).filter((url) => !url.startsWith("/data/"));
+      expect(pages.length).toBeGreaterThan(0);
+      for (const url of pages) expect(warmable(url), url).toBe(url);
+    }
+  });
+
+  it("accepts every data file that warmUrls and warmMonthUrls name, in both languages", () => {
+    const months = warmMonthUrls({ year: 2026, months: [{ id: "2026-12" }, { id: "2026-11" }, { id: "2026-10" }] });
+    for (const lang of ["ko", "en"] as const) {
+      const data = [...warmUrls(lang).filter((url) => url.startsWith("/data/")), ...months];
+      expect(data.length).toBeGreaterThan(months.length);
+      for (const url of data) expect(warmable(url), url).toBe(url);
+    }
+  });
+
+  it("still refuses other pages, other origins, queries and paths that climb out", () => {
+    for (const url of ["/ko/2026/other", "/ja/2026/map", "/ko/2026/map?day=2026-12-01", "https://elsewhere.test/ko", "/data/../x.json", 7]) {
+      expect(warmable(url), String(url)).toBeNull();
+    }
   });
 });
 

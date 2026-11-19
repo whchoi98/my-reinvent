@@ -7,7 +7,7 @@ import { listHref } from "@/lib/links";
 import { AWS_HOSTS, MAP_HOSTS, outsideHref } from "@/lib/safe-url";
 import { text } from "@/lib/text";
 import type { IndexFile } from "@/lib/types";
-import { MAP_SIZE, STATIONS, VENUES, mapSearchHref, project, venueById } from "@/lib/venues";
+import { MAP_SIZE, STATIONS, TRAVEL, VENUES, mapSearchHref, project, venueById } from "@/lib/venues";
 
 import {
   type Box, STATION_LABELS, StripMap, VENUE_LABELS, labelBoxes, markerBoxes, pressKey, scaleBarLength, textWidth, venueLabelBox,
@@ -281,8 +281,9 @@ describe("MapBody", () => {
     expect(rows.map((row) => row.match(/<span class="vname">([^<]*)<\/span>/)?.[1])).toEqual(VENUES.map((venue) => venue.name));
     expect(rows[1]).toContain("2 세션");
     expect(rows[1]).toContain("Harrah's/The LINQ");
-    expect(rows[0]).toContain('<span aria-hidden="true">–</span><span class="sr">없음</span>');
+    expect(rows[0]).toContain('<span aria-hidden="true">–</span><span class="sr">가까운 역 없음</span>');
     expect(html).toContain("가까운 모노레일 역");
+    expect(body({}, "en")).toContain('<span aria-hidden="true">–</span><span class="sr">No station nearby</span>');
   });
 
   it("shows the chosen venue with its sessions, links and travel times to the other venues", () => {
@@ -319,6 +320,22 @@ describe("MapBody", () => {
     expect(en).toContain("<td>35 min</td>");
   });
 
+  it("heads the way column as a suggestion and claims no way for a pair the table does not list", () => {
+    const ko = body({ venue: "allegiant-stadium" });
+    expect(ko).toContain('<th scope="col">권하는 이동 방법</th>');
+    const rows = [...unescape(ko).matchAll(/<tr><th scope="row">([^<]*)<\/th><td>([^<]*)<\/td><td>([^<]*)<\/td><\/tr>/g)].map((match) => match.slice(1));
+    expect(rows).toEqual([
+      ["MGM Grand", "30분", "셔틀"],
+      ["Wynn/Encore", "45분", "공식 앱에서 확인"],
+      ["Venetian", "45분", "공식 앱에서 확인"],
+      ["Caesars Forum", "45분", "공식 앱에서 확인"],
+      ["Caesars Palace", "45분", "공식 앱에서 확인"],
+    ]);
+    const en = body({ venue: "allegiant-stadium" }, "en");
+    expect(en).toContain('<th scope="col">Suggested way</th>');
+    expect(en).toContain("<td>Check the official app</td>");
+  });
+
   it("links to Google Maps only through the allow list", () => {
     const html = body({ venue: "venetian" });
     const href = unescape(html.match(/href="([^"]*google[^"]*)"/)?.[1] ?? "");
@@ -338,7 +355,7 @@ describe("MapBody", () => {
     expect(table.match(/<th scope="row">/g)).toHaveLength(6);
     expect(unescape(body({}, "en"))).toContain('<thead><tr><th scope="col"><span class="sr">Venue</span></th>');
     expect(table.match(/<span aria-hidden="true">–<\/span>/g)).toHaveLength(6);
-    // Wynn/Encore to Allegiant Stadium is not in the table of pairs: the default shuttle, 45 minutes.
+    // Wynn/Encore to Allegiant Stadium is not in the table of pairs: the default 45 minutes.
     const wynn = table.match(/<tr><th scope="row">Wynn\/Encore<\/th>(.*?)<\/tr>/)?.[1] ?? "";
     expect([...wynn.matchAll(/<td>(.*?)<\/td>/g)].map((match) => match[1].replace(/<[^>]+>/g, ""))).toEqual(["–같은 행사장", "15분", "25분", "30분", "40분", "45분"]);
     expect(html).toContain("행사장 사이 이동 시간");
@@ -347,19 +364,58 @@ describe("MapBody", () => {
   it("explains the way to travel for every pair, with the stations of the monorail", () => {
     const html = unescape(body());
     const modes = html.slice(html.indexOf('<dl class="mmodes">'), html.indexOf("</dl>"));
-    expect(modes.match(/<dt>/g)).toHaveLength(5);
+    expect(modes.match(/<dt>/g)).toHaveLength(6);
     expect(modes.match(/<li>/g)).toHaveLength(15);
     expect(modes).toContain("<li>Caesars Forum – MGM Grand (Harrah's/The LINQ 역, MGM Grand 역)</li>");
     expect(modes).toContain("<li>Wynn/Encore – Allegiant Stadium</li>");
+    expect(html).toContain("<h3>권하는 이동 방법</h3>");
+    expect(unescape(body({}, "en"))).toContain("<h3>Suggested way</h3>");
   });
 
-  it("carries the note and the source under the map", () => {
-    const html = body();
-    expect(html).toContain("약도입니다. 이동 시간은 추정값입니다.");
-    expect(html).toContain("© OpenStreetMap contributors");
-    const en = body({}, "en");
-    expect(en).toContain("A schematic map. Travel times are estimates.");
-    expect(en).toContain("© OpenStreetMap contributors");
+  it("lists under Shuttle only the pairs of the table, and the unlisted pairs under their own heading", () => {
+    const groups = (lang: "ko" | "en") => {
+      const html = unescape(body({}, lang));
+      const modes = html.slice(html.indexOf('<dl class="mmodes">'), html.indexOf("</dl>"));
+      return new Map([...modes.matchAll(/<dt>([^<]*)<\/dt><dd><ul>(.*?)<\/ul><\/dd>/g)].map((match) =>
+        [match[1], [...match[2].matchAll(/<li>([^<]*)<\/li>/g)].map((li) => li[1])]));
+    };
+    const name = (id: string) => venueById(id)!.name;
+    // Both orders: the legend writes a pair north first.
+    const listed = (mode: string) => TRAVEL.filter((row) => row.mode === mode).flatMap((row) => [`${name(row.a)} – ${name(row.b)}`, `${name(row.b)} – ${name(row.a)}`]);
+    for (const [lang, shuttle, unknown] of [["ko", "셔틀", "공식 앱에서 확인"], ["en", "Shuttle", "Check the official app"]] as const) {
+      const legend = groups(lang);
+      const shuttles = legend.get(shuttle) ?? [];
+      expect(shuttles).toHaveLength(TRAVEL.filter((row) => row.mode === "shuttle").length);
+      for (const pair of shuttles) expect(listed("shuttle"), pair).toContain(pair);
+      expect(legend.get(unknown)).toEqual([
+        "Wynn/Encore – Allegiant Stadium", "Venetian – Allegiant Stadium", "Caesars Forum – Allegiant Stadium", "Caesars Palace – Allegiant Stadium",
+      ]);
+      // The last heading of the legend.
+      expect([...legend.keys()].at(-1)).toBe(unknown);
+    }
+  });
+
+  it("carries the note, the monorail stations and the source under the map, and the note under the matrix", () => {
+    const html = unescape(body());
+    const caption = html.slice(html.indexOf("<figcaption>"), html.indexOf("</figcaption>"));
+    expect(caption).toContain("약도입니다. 이동 시간과 이동 방법은 이 사이트의 추정이며 AWS의 자료가 아닙니다. 셔틀 노선과 시각은 공식 앱에서 확인하세요.");
+    expect(caption).toContain("모노레일은 MGM Grand, Horseshoe/Paris, Flamingo/Caesars Palace, Harrah's/The LINQ, Convention Center 역을 지납니다.");
+    expect(caption).toContain("© OpenStreetMap contributors");
+    expect(html).toContain('<p class="meta">이동 시간과 이동 방법은 이 사이트의 추정이며 AWS의 자료가 아닙니다. 셔틀 노선과 시각은 공식 앱에서 확인하세요.</p>');
+    const en = unescape(body({}, "en"));
+    const enCaption = en.slice(en.indexOf("<figcaption>"), en.indexOf("</figcaption>"));
+    expect(enCaption).toContain("A schematic map. Travel times and suggested ways are this site's estimates, not AWS data. Check shuttle routes and times in the official app.");
+    expect(enCaption).toContain("The monorail stops at MGM Grand, Horseshoe/Paris, Flamingo/Caesars Palace, Harrah's/The LINQ and Convention Center.");
+    expect(enCaption).toContain("© OpenStreetMap contributors");
+    expect(en).toContain('<p class="meta">Travel times and suggested ways are this site\'s estimates, not AWS data. Check shuttle routes and times in the official app.</p>');
+  });
+
+  it("builds the sentence of the monorail stations from the list of stations", () => {
+    expect(text("ko").mapMonorail(["A", "B"])).toBe("모노레일은 A, B 역을 지납니다.");
+    expect(text("en").mapMonorail(["A", "B", "C"])).toBe("The monorail stops at A, B and C.");
+    expect(text("en").mapMonorail(STATIONS.map((station) => station.name))).toBe(
+      "The monorail stops at MGM Grand, Horseshoe/Paris, Flamingo/Caesars Palace, Harrah's/The LINQ and Convention Center.",
+    );
   });
 
   it("draws the route view in place of the venue list", () => {

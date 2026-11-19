@@ -1,5 +1,8 @@
 import type { Text } from "./ko";
 
+/** Whose numbers the travel times and ways of the map are, under the map and under the matrix. */
+const MAP_ESTIMATES = "Travel times and suggested ways are this site's estimates, not AWS data. Check shuttle routes and times in the official app.";
+
 export const en: Text = {
   brandSub: "Session Guide", unofficial: "Unofficial",
   navSessions: "Sessions", navAgenda: "My agenda", navNews: "What's New", navMap: "Map",
@@ -124,24 +127,27 @@ export const en: Text = {
   mapViewVenues: "Venues", mapViewRoute: "My route", mapAllDays: "All",
   mapAria: "Venue map",
   mapSessions: (n: string) => (n === "1" ? "1 session" : `${n} sessions`),
-  mapNote: "A schematic map. Travel times are estimates.",
+  mapNote: `A schematic map. ${MAP_ESTIMATES}`,
+  mapMonorail: (stations: string[]) =>
+    `The monorail stops at ${stations.length > 1 ? `${stations.slice(0, -1).join(", ")} and ${stations[stations.length - 1]}` : stations.join("")}.`,
   mapListTitle: "Venues",
   mapListHint: "Choose a venue to see how long it takes to reach the others.",
-  mapNearStation: "Nearest monorail station", mapNoStation: "none",
+  mapNearStation: "Nearest monorail station", mapNoStation: "No station nearby",
   mapVenueCount: (n: string, day: string | null) => `${n} ${n === "1" ? "session" : "sessions"} ${day ? `on ${day}` : "during the event"}`,
   mapVenueSessions: "See sessions at this venue",
   mapOpenGoogle: "Open in Google Maps",
   mapShowAll: "Show all venues",
   mapTravelFrom: (name: string) => `From ${name} to the other venues`,
-  mapColTo: "Venue", mapColTime: "Time", mapColMode: "How to get there",
+  mapColTo: "Venue", mapColTime: "Time", mapColMode: "Suggested way",
   mapMinutes: (n: number) => `${n} min`,
   mapSame: "Same venue",
   mapMatrixTitle: "Travel times between venues",
-  mapMatrixNote: "Estimated door-to-door times.",
-  mapModesTitle: "How to travel between each pair",
+  mapMatrixNote: MAP_ESTIMATES,
+  mapModesTitle: "Suggested way",
   mapStations: (a: string, b: string) => `${a} and ${b} stations`,
   modeWalk: "Walk", modeWalkOrShuttle: "Walk or shuttle", modeShuttle: "Shuttle", modeMonorail: "Monorail",
   modeMonorailWalkOrShuttle: "Monorail and a walk, or shuttle",
+  modeUnknown: "Check the official app",
   mapOnline2025: "The 2025 sessions are online videos.",
   mapTo2026: "See the 2026 map",
   // My route on the map
@@ -153,10 +159,10 @@ export const en: Text = {
   routeNeed: (n: number) => `about ${n} min needed`,
   routeTight: "Tight",
   routeRule: (advised: number, margin: number) =>
-    `A leg is marked tight when the time between sessions is under ${advised} minutes or under the estimated travel time plus ${margin} minutes.`,
+    `A leg is marked tight when the time between sessions is under ${advised} minutes (the low end of the AWS advice) or under the estimated travel time plus ${margin} minutes.`,
   routeWay: "See the way in Google Maps",
-  routeNoVenue: "Venue to be announced",
-  routeEmpty: "No pinned sessions yet. Pin sessions in the list to see your route.",
+  routeNoVenue: "Venue not listed",
+  routeEmpty: "No saved sessions yet. Save sessions in the list, or set your preferences, to see your route.",
   routeNoDay: "Nothing in your agenda on this day.",
   routeOnMap: "See the route on the map",
   // AI assistant

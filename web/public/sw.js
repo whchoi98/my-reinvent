@@ -187,7 +187,7 @@ function warmable(path) {
   if (url.origin !== self.location.origin || url.search || url.hash) return null;
   const name = url.pathname;
   if (/^\/data\/[\w./-]+\.json$/.test(name) && !name.includes("..")) return name;
-  if (/^\/(ko|en)(\/\d{4}(\/(sessions|agenda|whats-new))?)?$/.test(name)) return name;
+  if (/^\/(ko|en)(\/\d{4}(\/(sessions|agenda|whats-new|map))?)?$/.test(name)) return name;
   return null;
 }
 

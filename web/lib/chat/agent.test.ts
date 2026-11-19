@@ -323,10 +323,11 @@ describe("systemPrompt venues and travel", () => {
       expect(prompt).toContain("Venetian to Caesars Forum 15 min (walk)");
       expect(prompt).toContain("Venetian to MGM Grand 35 min (monorail and a walk, or shuttle)");
       expect(prompt).toContain("Caesars Forum to MGM Grand 30 min (monorail)");
-      // A pair the table does not name gets the default.
-      expect(prompt).toContain("Wynn/Encore to Allegiant Stadium 45 min (shuttle)");
-      // Fifteen pairs of six venues.
-      expect(travelBlock(lang).match(/ min \(/g)).toHaveLength(15);
+      // The pairs the table does not name share one phrase with the default minutes, and claim no shuttle.
+      expect(prompt).toContain("Allegiant Stadium to any venue other than MGM Grand 45 min (check the official app)");
+      expect(prompt).not.toContain("Allegiant Stadium 45 min (shuttle)");
+      // The eleven pairs of the table, then the phrase for the other four of the fifteen pairs.
+      expect(travelBlock(lang).match(/ min \(/g)).toHaveLength(12);
       expect(prompt).toContain("Venetian (Harrah's/The LINQ); ");
       expect(prompt).toContain("Allegiant Stadium (none).");
       expect(prompt).toContain("estimates");

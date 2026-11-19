@@ -2,7 +2,7 @@ import { sectionHref } from "@/lib/nav";
 import type { Prefs } from "@/lib/recommend";
 import type { Lang } from "@/lib/site";
 import { text } from "@/lib/text";
-import { VENUES, modeName, travelBetween } from "@/lib/venues";
+import { type Mode, UNKNOWN_TRAVEL, VENUES, type Venue, modeName, travelBetween } from "@/lib/venues";
 
 import { TOOLS, type ToolDefinition } from "./tools";
 import type { ChatEvent, ChatRequest, ToolName } from "./types";
@@ -63,6 +63,23 @@ function clock(now: Date): string {
   return `The current time is ${now.toISOString().slice(0, 16).replace("T", " ")} UTC (${day("Asia/Seoul")} in Seoul, ${day("America/Los_Angeles")} in Las Vegas).`;
 }
 
+type Pair = { a: Venue; b: Venue; minutes: number; mode: Mode };
+
+/** "A", "A and B", "A, B and C". */
+const andList = (names: string[]): string => (names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}` : names.join(""));
+
+/**
+ * Pairs in one phrase: when they all share one venue X, "X to any venue other than Y", Y being the venues
+ * that X does have a row of the table with; otherwise the pairs one by one.
+ */
+function pairsPhrase(pairs: Pair[]): string {
+  const hub = pairs.length > 1 ? VENUES.find((venue) => pairs.every((pair) => pair.a === venue || pair.b === venue)) : undefined;
+  if (!hub) return pairs.map((pair) => `${pair.a.name} to ${pair.b.name}`).join(", ");
+  const reached = new Set(pairs.map((pair) => (pair.a === hub ? pair.b : pair.a)));
+  const listed = VENUES.filter((venue) => venue !== hub && !reached.has(venue)).map((venue) => venue.name);
+  return listed.length > 0 ? `${hub.name} to any venue other than ${andList(listed)}` : `${hub.name} to any other venue`;
+}
+
 /**
  * The venues of 2026 and the estimated travel between every pair, written from venues.ts, so the assistant
  * answers travel questions with the numbers of the map and sends the visitor there.
@@ -70,10 +87,17 @@ function clock(now: Date): string {
 export function travelBlock(lang: Lang): string {
   const en = text("en");
   const venues = VENUES.map((venue) => `${venue.name} (${venue.station ?? "none"})`);
-  const pairs = VENUES.flatMap((a, i) => VENUES.slice(i + 1).flatMap((b) => {
+  const all: Pair[] = VENUES.flatMap((a, i) => VENUES.slice(i + 1).flatMap((b) => {
     const travel = travelBetween(a.id, b.id);
-    return travel ? [`${a.name} to ${b.name} ${travel.minutes} min (${modeName(travel.mode, en).toLowerCase()})`] : [];
+    return travel ? [{ a, b, ...travel }] : [];
   }));
+  const way = (mode: Mode) => modeName(mode, en).toLowerCase();
+  const unlisted = all.filter((pair) => pair.mode === "unknown");
+  const pairs = [
+    ...all.filter((pair) => pair.mode !== "unknown").map((pair) => `${pair.a.name} to ${pair.b.name} ${pair.minutes} min (${way(pair.mode)})`),
+    // The table does not list these: one phrase, without a claimed way.
+    ...(unlisted.length > 0 ? [`${pairsPhrase(unlisted)} ${UNKNOWN_TRAVEL.minutes} min (${way("unknown")})`] : []),
+  ];
   return [
     // The rules above take facts and links only from tool results; this block is the exception.
     "Venues and travel at re:Invent 2026 (no tool needed: use these facts and the map link as they are):",
