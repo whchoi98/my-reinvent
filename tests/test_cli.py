@@ -517,3 +517,34 @@ def test_pending_videos_returns_ids_and_the_total(tmp_path):
     store = stored_videos(tmp_path, ["a", "b"], ["b"])
     assert pending_videos(store, 2026) == (["a"], 2)
     assert pending_videos(LocalStore(tmp_path / "empty"), 2026) == ([], 0)
+
+
+def test_refresh_needs_the_bucket_name(tmp_path, capsys, monkeypatch):
+    monkeypatch.delenv("CONTENT_BUCKET", raising=False)
+    assert run(tmp_path, "refresh", "--year", "2026") == 1
+    assert "CONTENT_BUCKET" in capsys.readouterr().err
+
+
+def test_refresh_passes_its_options_on_and_returns_the_exit_code_of_the_steps(tmp_path, monkeypatch):
+    from reinvent import refresh
+
+    monkeypatch.setenv("CONTENT_BUCKET", "some-bucket")
+    monkeypatch.setenv("REFRESH_MAX_TITLES", "12")
+    seen = {}
+
+    def fake(store, mirror, year, **kwargs):
+        seen.update(year=year, mirror=mirror, **kwargs)
+        return {"updatedAt": "x", "steps": {"whatsnew": {"ok": True}, "catalog": {"ok": False}}}
+
+    monkeypatch.setattr(refresh, "run_refresh", fake)
+    assert run(tmp_path, "refresh", "--year", "2026", "--steps", "whatsnew, catalog", "--no-push") == 1
+    assert seen["year"] == 2026 and seen["steps"] == ["whatsnew", "catalog"] and seen["push"] is False
+    assert seen["limits"] == {"titles": 12, "insights": 150, "abstracts": 400}
+    assert run(tmp_path, "refresh", "--year", "2026", "--steps", "whatsnew") == 0
+    assert seen["steps"] == ["whatsnew"] and seen["push"] is True
+
+
+def test_refresh_refuses_an_unknown_step_without_touching_the_bucket(tmp_path, capsys, monkeypatch):
+    monkeypatch.setenv("CONTENT_BUCKET", "some-bucket")
+    assert run(tmp_path, "refresh", "--year", "2026", "--steps", "nope") == 1
+    assert "unknown step" in capsys.readouterr().err

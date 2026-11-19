@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -19,6 +20,7 @@ from reinvent.generate.bedrock import BedrockJson
 from reinvent.generate.insights import generate_insights
 from reinvent.generate.sessions import generate_sessions
 from reinvent.generate.whatsnew import generate_whatsnew
+from reinvent.mirror import AwsCliMirror
 from reinvent.normalize.catalog import normalize_catalog
 from reinvent.normalize.model import Normalized
 from reinvent.normalize.publish import publish_sessions
@@ -73,10 +75,14 @@ def pending_videos(store: LocalStore, year: int) -> tuple[list[str], int]:
     return [video_id for video_id in ids if not store.exists(f"{prefix}/{video_id}.json3")], len(ids)
 
 
+def write_captions_needed(store: LocalStore, year: int, pending: list[str]) -> None:
+    text = "".join(f"https://www.youtube.com/watch?v={video_id}\n" for video_id in pending)
+    store.write_bytes(captions_needed_key(year), text.encode("utf-8"))
+
+
 def pending_captions(store: LocalStore, args: argparse.Namespace) -> None:
     pending, total = pending_videos(store, args.year)
-    text = "".join(f"https://www.youtube.com/watch?v={video_id}\n" for video_id in pending)
-    store.write_bytes(captions_needed_key(args.year), text.encode("utf-8"))
+    write_captions_needed(store, args.year, pending)
     print(f"pending captions: {len(pending)} of {total} videos")
 
 
@@ -257,6 +263,22 @@ def collect_thumbs(store: LocalStore, args: argparse.Namespace) -> None:
     print(f"thumbnails saved: {result.saved}  kept: {result.kept}  missing: {len(result.missing)}")
 
 
+def refresh_data(store: LocalStore, args: argparse.Namespace) -> int:
+    from reinvent import refresh  # imported here: refresh uses the helpers above
+
+    bucket = os.environ.get("CONTENT_BUCKET", "").strip()
+    if not bucket:
+        raise ReinventError("CONTENT_BUCKET is not set: name the content bucket in that environment variable")
+    steps = [name.strip() for name in args.steps.split(",") if name.strip()] if args.steps else list(refresh.ORDER)
+    if not steps:
+        raise ReinventError("--steps was given but names no step")
+    status = refresh.run_refresh(
+        store, AwsCliMirror(bucket, store.root), args.year,
+        steps=steps, model_factory=sonnet, limits=refresh.limits_from_env(), push=not args.no_push,
+    )
+    return refresh.exit_code(status, steps)
+
+
 COMMANDS = {
     "collect-youtube": collect_youtube,
     "collect-catalog": collect_catalog,
@@ -270,6 +292,7 @@ COMMANDS = {
     "generate-sessions": generate_session_writeups,
     "generate-insights": generate_whats_new_insights,
     "collect-thumbnails": collect_thumbs,
+    "refresh": refresh_data,
 }
 
 
@@ -292,19 +315,22 @@ def main(argv: list[str] | None = None) -> int:
             command.add_argument("--keys", default=None, help="comma-separated keys (default: every session with a caption, every announcement)")
         if name == "collect-catalog":
             command.add_argument("--refresh", action="store_true", help="collect again even if today's file exists")
+        if name == "refresh":
+            command.add_argument("--steps", default=None, help="comma-separated: whatsnew, catalog, videos (default: all)")
+            command.add_argument("--no-push", action="store_true", help="download and build, upload nothing")
         if name == "import-captions":
             command.add_argument("source", help="a folder, .zip or .tar.gz of caption files")
         command.set_defaults(handler=handler)
     args = parser.parse_args(argv)
     try:
-        args.handler(LocalStore(args.data_dir), args)
+        code = args.handler(LocalStore(args.data_dir), args)
     except ReinventError as error:
         print(f"error: {error}", file=sys.stderr)
         return 1
     except httpx.HTTPError as error:
         print(f"error: {type(error).__name__}: {error}", file=sys.stderr)
         return 1
-    return 0
+    return code if isinstance(code, int) else 0
 
 
 if __name__ == "__main__":

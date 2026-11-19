@@ -57,6 +57,35 @@ fi
 BUCKET="$(terraform -chdir="$ROOT/infra/terraform/base" output -raw content_bucket)"
 TEMP_EXCLUDES=(--exclude "*.tmp-*" --exclude ".tmp-*")
 
+# The cluster refreshes the 2026 data and writes public/data/status.json last. A newer bucket copy means this
+# mirror is behind, and publishing it would roll the cluster's work back. A missing file on either side skips the check.
+if [ "${ALLOW_STALE:-}" != "1" ] && [ -s "$DATA/public/data/status.json" ]; then
+  REMOTE_STATUS="$(mktemp)"
+  trap 'rm -f "$REMOTE_STATUS"' EXIT
+  if aws s3 cp "s3://$BUCKET/public/data/status.json" "$REMOTE_STATUS" --only-show-errors 2>/dev/null; then
+    python3 - "$DATA/public/data/status.json" "$REMOTE_STATUS" <<'PY' || {
+import json, sys
+from datetime import datetime
+
+
+def stamp(path):
+    try:
+        with open(path, encoding="utf-8") as handle:
+            return datetime.fromisoformat(json.load(handle)["updatedAt"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+local, remote = stamp(sys.argv[1]), stamp(sys.argv[2])
+sys.exit(1 if local and remote and remote > local else 0)
+PY
+      echo "클러스터가 더 새 자료를 올렸다: 버킷의 public/data/status.json이 이 PC의 것보다 새롭다." >&2
+      echo "scripts/pull-data.sh를 먼저 돌려 받은 뒤 올려라. 그래도 올리려면 ALLOW_STALE=1을 붙인다." >&2
+      exit 1
+    }
+  fi
+fi
+
 # Images first: a detail file must never point at an image that is not there yet.
 if [ -d "$DATA/public/img" ]; then
   aws s3 sync "$DATA/public/img/" "s3://$BUCKET/public/img/" "${TEMP_EXCLUDES[@]}" \
