@@ -361,6 +361,17 @@ describe("MapBody", () => {
     expect(html).toContain("행사장 사이 이동 시간");
   });
 
+  it("names the matrix once, on the table, while the box around it still scrolls with the keyboard", () => {
+    const html = body();
+    expect(html.match(/aria-labelledby="mmatrix-h"/g)).toHaveLength(1);
+    expect(html).toContain('<table class="mtable matrix" aria-labelledby="mmatrix-h">');
+    expect(html).toContain('<section class="mmatrix">');
+    const box = html.match(/<div class="panel mwrap"[^>]*>/)?.[0] ?? "";
+    expect(box).toContain('tabindex="0"');
+    expect(box).not.toContain("aria-labelledby");
+    expect(box).not.toContain('role="region"');
+  });
+
   it("explains the way to travel for every pair, with the stations of the monorail", () => {
     const html = unescape(body());
     const modes = html.slice(html.indexOf('<dl class="mmodes">'), html.indexOf("</dl>"));

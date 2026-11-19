@@ -4,7 +4,7 @@ import Link from "next/link";
 
 import type { Labels } from "@/lib/labels";
 import { listHref } from "@/lib/links";
-import { sessionHref } from "@/lib/nav";
+import { sectionHref, sessionHref } from "@/lib/nav";
 import { ADVISED_MIN, type DayRoute, type Leg, MARGIN_MIN, type Stop } from "@/lib/route";
 import { MAP_HOSTS, outsideHref } from "@/lib/safe-url";
 import type { Lang, Year } from "@/lib/site";
@@ -93,11 +93,16 @@ export function badgeText(numbers: number[]): string {
   return `${numbers[0]}…${numbers[numbers.length - 1]}`;
 }
 
-/** "1, 3" under a venue visited first and third, for each venue with a stop, in the order of the first visit. */
-export function routeBadges(route: DayRoute): Badge[] {
+/** The order numbers of the stops at each venue with a stop, rising, in the order of the first visit. */
+export function stopNumbers(route: DayRoute): Map<string, number[]> {
   const orders = new Map<string, number[]>();
   for (const stop of route.stops) if (stop.venue) orders.set(stop.venue.id, [...(orders.get(stop.venue.id) ?? []), stop.order]);
-  return [...orders].map(([id, numbers]) => badgeAt(id, badgeText(numbers)));
+  return orders;
+}
+
+/** "1, 3" under a venue visited first and third, for each venue with a stop, in the order of the first visit. */
+export function routeBadges(route: DayRoute): Badge[] {
+  return [...stopNumbers(route)].map(([id, numbers]) => badgeAt(id, badgeText(numbers)));
 }
 
 /**
@@ -150,7 +155,7 @@ function LegRow({ leg, t }: { leg: Leg; t: Text }) {
 }
 
 function StopRow({ stop, label, lang, t }: { stop: Stop; label: Labels; lang: Lang; t: Text }) {
-  const { session, slot } = stop;
+  const { session, slot, pinned } = stop;
   // A venue the map does not know ("various locations") keeps the name the session list gives it.
   const place = stop.venue?.name ?? (slot.venue ? label("venue", slot.venue) : t.routeNoVenue);
   // The catalog's room usually starts with the venue's name ("Caesars Forum | Level 1 | Academy 409"): then it says both.
@@ -159,6 +164,8 @@ function StopRow({ stop, label, lang, t }: { stop: Stop; label: Labels; lang: La
     <div className="rstop">
       <span className="rnum">{stop.order}</span>
       <div>
+        {/* The label of the agenda page: the agenda fills free time with recommendations the visitor did not choose. */}
+        <span className={pinned ? "badge mine" : "badge"}>{pinned ? t.badgeMine : t.badgePick}</span>
         <time dateTime={`${slot.date}T${slot.start}`}>{`${slot.start} – ${slot.end}`}</time>
         <h3>
           <Link prefetch={false} href={sessionHref(lang, YEAR, session.key)}>
@@ -171,21 +178,38 @@ function StopRow({ stop, label, lang, t }: { stop: Stop; label: Labels; lang: La
   );
 }
 
-type PanelProps = { route: DayRoute | null; dayLabel: string; label: Labels; lang: Lang; t: Text };
+/** The saved sessions the agenda could not place, with a link to the agenda page that lists them. */
+function Conflicts({ n, lang, t }: { n: number; lang: Lang; t: Text }) {
+  const [before, link, after] = t.routeConflicts(n);
+  return <p className="meta">{before}<Link prefetch={false} href={sectionHref(lang, YEAR, "agenda")}>{link}</Link>{after}</p>;
+}
+
+/** `conflicts`: how many saved sessions of the agenda (on any day) found no free slot. */
+type PanelProps = { route: DayRoute | null; conflicts: number; dayLabel: string; label: Labels; lang: Lang; t: Text };
 
 /**
- * The route of one day in words: a summary, the stops in order and, in the item of each stop reached from
- * another venue, the leg that leads there. Without stops, one line says so.
+ * The route of one day in words: a summary, the stops in order, each marked saved or recommended, and, in the
+ * item of each stop reached from another venue, the leg that leads there. Without stops, one line says so.
+ * Either way a line names the saved sessions that did not fit, when there are any.
  */
-export function RoutePanel({ route, dayLabel, label, lang, t }: PanelProps) {
+export function RoutePanel({ route, conflicts, dayLabel, label, lang, t }: PanelProps) {
+  // Stops without a venue of the map ("various locations" or none) take no part in the moves.
+  const unplaced = route ? route.stops.filter((stop) => !stop.venue).length : 0;
+  const summary = route ? t.routeSummary(route.moves, route.travelMin, route.tight) : "";
   return (
     <section className="panel mroute" aria-labelledby="mroute-h">
       <h2 id="mroute-h">{dayLabel}</h2>
       {!route || route.stops.length === 0
-        ? <p className="meta">{t.routeNoDay}</p>
+        ? (
+          <>
+            <p className="meta">{t.routeNoDay}</p>
+            {conflicts > 0 && <Conflicts n={conflicts} lang={lang} t={t} />}
+          </>
+        )
         : (
           <>
-            <p className="meta">{t.routeSummary(route.moves, route.travelMin, route.tight)}</p>
+            <p className="meta">{unplaced > 0 ? `${summary}. ${t.routeUnplaced(unplaced)}` : summary}</p>
+            {conflicts > 0 && <Conflicts n={conflicts} lang={lang} t={t} />}
             <p className="meta">{t.routeRule(ADVISED_MIN, MARGIN_MIN)}</p>
             <ol className="rlist">
               {route.stops.map((stop) => {

@@ -36,10 +36,19 @@ export const STRIP: [number, number][] = [
   [36.1239, -115.1704], [36.1269, -115.1683], [36.1303, -115.1661], [36.1327, -115.1646],
 ];
 
-/** The monorail line, south to north, as [lat, lon]. */
+/**
+ * The monorail line, south to north, as [lat, lon]: from the first station to the last, through every
+ * station (marked), with the points that shape the curve between them.
+ */
 export const MONORAIL: [number, number][] = [
-  [36.1016, -115.1672], [36.1056, -115.1675], [36.1135, -115.1675], [36.1157, -115.1685],
-  [36.1196, -115.1668], [36.1221, -115.1603], [36.1251, -115.1549], [36.1295, -115.1545],
+  [36.1026, -115.1678], // MGM Grand
+  [36.1056, -115.1675],
+  [36.1123, -115.1674], // Horseshoe/Paris
+  [36.1135, -115.1675], [36.1157, -115.1685],
+  [36.1162, -115.1686], // Flamingo/Caesars Palace
+  [36.1187, -115.1685], // Harrah's/The LINQ
+  [36.1196, -115.1668], [36.1221, -115.1603], [36.1251, -115.1549],
+  [36.1295, -115.1545], // Convention Center
 ];
 
 export const MAP_SIZE = { width: 360, height: 720 };

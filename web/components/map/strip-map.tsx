@@ -248,6 +248,11 @@ type Props = {
   selected: string | null;
   /** Sessions per venue id; without it no counts are drawn. */
   counts?: ReadonlyMap<string, number> | null;
+  /**
+   * The order numbers of the stops per venue id, for the map of a route. A venue is then a plain button (it
+   * opens the venue), named with its stops, and not a toggle.
+   */
+  stops?: ReadonlyMap<string, number[]> | null;
   onSelect: (id: string) => void;
   /**
    * Drawn over the Strip and under the monorail, the stations and the venues, whose names keep their halo
@@ -262,7 +267,7 @@ type Props = {
  * The schematic map of the venues: the Strip, an underlay, the monorail and its stations, the venues as
  * buttons, an overlay, then the north mark and the scale. Drawn in a 360 by 720 box from the positions in venues.ts.
  */
-export function StripMap({ lang, selected, counts, onSelect, underlay, children }: Props) {
+export function StripMap({ lang, selected, counts, stops, onSelect, underlay, children }: Props) {
   const t = text(lang);
   const name = stripName();
   const bar = scaleBarLength();
@@ -295,10 +300,12 @@ export function StripMap({ lang, selected, counts, onSelect, underlay, children 
           const chosen = venue.id === selected;
           const n = counts ? (counts.get(venue.id) ?? 0) : null;
           const sessions = n === null ? null : t.mapSessions(count(n));
+          const numbers = stops?.get(venue.id);
+          const extra = stops ? (numbers?.length ? t.routeVenueStops(numbers) : null) : sessions;
           const select = () => onSelect(venue.id);
           return (
-            <g key={venue.id} className="vm-venue" role="button" tabIndex={0} aria-pressed={chosen}
-              aria-label={sessions ? `${venue.name}, ${sessions}` : venue.name}
+            <g key={venue.id} className="vm-venue" role="button" tabIndex={0} aria-pressed={stops ? undefined : chosen}
+              aria-label={extra ? `${venue.name}, ${extra}` : venue.name}
               onClick={select} onKeyDown={(event) => pressKey(event, select)}>
               <circle className="vm-hit" cx={round(p.x)} cy={round(p.y)} r={HIT_R} />
               <circle className="vm-ring" cx={round(p.x)} cy={round(p.y)} r={RING_R} />

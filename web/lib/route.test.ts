@@ -4,10 +4,10 @@ import type { AgendaDay, AgendaItem } from "./agenda";
 import { ADVISED_MIN, MARGIN_MIN, dayRoute } from "./route";
 import type { IndexSession, Slot } from "./types";
 
-function item(key: string, venue: string | null, start: string, end: string): AgendaItem {
+function item(key: string, venue: string | null, start: string, end: string, pinned = true): AgendaItem {
   const slot: Slot = { date: "2026-12-01", start, end, venue, room: null };
   const session = { key, title: key, times: [slot] } as unknown as IndexSession;
-  return { session, slot, pinned: true, travelMin: 0 };
+  return { session, slot, pinned, travelMin: 0 };
 }
 const day = (...items: AgendaItem[]): AgendaDay => ({ date: "2026-12-01", items });
 
@@ -93,6 +93,14 @@ describe("dayRoute", () => {
     expect(route.stops.map((s) => s.session.key)).toEqual(["a", "b", "c"]);
     expect(route.legs.map((l) => l.needMin)).toEqual([15, 15]);
     expect(route).toMatchObject({ moves: 2, travelMin: 30 });
+  });
+
+  it("keeps whether each stop was saved or recommended, as the agenda placed it", () => {
+    const route = dayRoute(day(
+      item("rec", "mgm-grand", "13:00", "14:00", false),
+      item("mine", "venetian", "09:00", "10:00"),
+    ));
+    expect(route.stops.map((s) => [s.session.key, s.pinned])).toEqual([["mine", true], ["rec", false]]);
   });
 
   it("handles an empty day", () => {

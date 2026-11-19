@@ -149,6 +149,14 @@ export const ko = {
   mapTo2026: "2026 지도 보기",
   // My route on the map
   routeSummary: (moves: number, minutes: number, tight: number) => `행사장 이동 ${moves}번, 이동 시간 약 ${minutes}분, 빠듯한 이동 ${tight}번`,
+  routeUnplaced: (n: number) => `장소가 정해지지 않은 정류 ${n}개는 이동 계산에서 뺐습니다.`,
+  // The text before the link to the agenda, the link, the text after it.
+  routeConflicts: (n: number): [string, string, string] => [`넣지 못한 담은 세션 ${n}개는 `, "내 일정", "에서 확인하세요."],
+  // The accessible name of a venue on the map of the route: "정류 1번", "정류 1번과 3번", "정류 1번, 3번과 5번".
+  routeVenueStops: (numbers: number[]) => {
+    const each = numbers.map((n) => `${n}번`);
+    return `정류 ${each.length > 1 ? `${each.slice(0, -1).join(", ")}과 ${each[each.length - 1]}` : each.join("")}`;
+  },
   // "으로" after a name that ends in the sound of ㄴ or ㅁ (Venetian, Caesars Forum, Allegiant Stadium), "로" otherwise.
   routeFromTo: (from: string, to: string) => `${from}에서 ${to}${/[mn]$/i.test(to) ? "으로" : "로"}`,
   routeFree: (n: number) => `여유 ${n}분`,

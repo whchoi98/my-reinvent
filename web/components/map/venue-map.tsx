@@ -18,7 +18,7 @@ import { useAgenda } from "@/lib/use-agenda";
 import { useQueryState } from "@/lib/use-query-state";
 import { type Mode, STATIONS, VENUES, type Venue, mapSearchHref, modeName, travelBetween, venueById } from "@/lib/venues";
 
-import { RouteBadges, RouteEmpty, RouteLegs, RoutePanel } from "./day-route";
+import { RouteBadges, RouteEmpty, RouteLegs, RoutePanel, stopNumbers } from "./day-route";
 import { StripMap } from "./strip-map";
 
 /** The one year whose venues the map knows. */
@@ -168,6 +168,7 @@ export function MapBody({ index, query, onChange, lang }: BodyProps) {
     const day = agenda?.days.find((candidate) => candidate.date === routeDay);
     return day ? dayRoute(day) : null;
   }, [agenda, routeDay]);
+  const stops = useMemo(() => (route ? stopNumbers(route) : new Map<string, number[]>()), [route]);
   const venue = venueById(query.venue);
   const heading = useRef<HTMLHeadingElement>(null);
   const list = useRef<HTMLUListElement>(null);
@@ -210,7 +211,7 @@ export function MapBody({ index, query, onChange, lang }: BodyProps) {
           <div className="panel mbox">
             {routeView
               ? (
-                <StripMap lang={lang} selected={null} onSelect={open} underlay={route && <RouteLegs route={route} t={t} />}>
+                <StripMap lang={lang} selected={null} stops={stops} onSelect={open} underlay={route && <RouteLegs route={route} t={t} />}>
                   {route && <RouteBadges route={route} />}
                 </StripMap>
               )
@@ -222,7 +223,7 @@ export function MapBody({ index, query, onChange, lang }: BodyProps) {
           {routeView
             ? (!agenda || agenda.days.length === 0
               ? <RouteEmpty lang={lang} t={t} />
-              : <RoutePanel route={route} dayLabel={dayName(routeDay, lang, index)} label={label} lang={lang} t={t} />)
+              : <RoutePanel route={route} conflicts={agenda.conflicts.length} dayLabel={dayName(routeDay, lang, index)} label={label} lang={lang} t={t} />)
             : venue
               ? <VenuePanel venue={venue} n={counts.get(venue.id) ?? 0} day={query.day} dayLabel={query.day ? dayName(query.day, lang, index) : null}
                 lang={lang} t={t} heading={heading} onClear={clear} />
@@ -302,11 +303,14 @@ function Matrix({ t }: { t: Text }) {
   const stations = (mode: Mode, a: Venue, b: Venue) =>
     (mode === "monorail" || mode === "monorail-walk-or-shuttle") && a.station && b.station ? ` (${t.mapStations(a.station, b.station)})` : "";
   return (
-    <section className="mmatrix" aria-labelledby="mmatrix-h">
+    <section className="mmatrix">
       <h2 id="mmatrix-h">{t.mapMatrixTitle}</h2>
       <p className="meta">{t.mapMatrixNote}</p>
-      {/* It scrolls sideways on a narrow screen; the focus stop lets the keyboard scroll it too. */}
-      <div className="panel mwrap" role="region" aria-labelledby="mmatrix-h" tabIndex={0}>
+      {/*
+        It scrolls sideways on a narrow screen; the focus stop lets the keyboard scroll it too. The name is the
+        table's alone, so it is not read three times; without a name the box is no region.
+      */}
+      <div className="panel mwrap" tabIndex={0}>
         <table className="mtable matrix" aria-labelledby="mmatrix-h">
           <thead>
             <tr>

@@ -91,6 +91,32 @@ describe("project", () => {
   });
 });
 
+describe("monorail", () => {
+  const distance = (p: { x: number; y: number }, a: { x: number; y: number }, b: { x: number; y: number }) => {
+    const dx = b.x - a.x, dy = b.y - a.y;
+    const along = Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / (dx * dx + dy * dy)));
+    return Math.hypot(p.x - (a.x + along * dx), p.y - (a.y + along * dy));
+  };
+
+  it("draws every station on the line, within 2 px", () => {
+    const line = MONORAIL.map(([lat, lon]) => project(lat, lon));
+    for (const station of STATIONS) {
+      const p = project(station.lat, station.lon);
+      const nearest = Math.min(...line.slice(1).map((b, i) => distance(p, line[i], b)));
+      expect(nearest, station.name).toBeLessThanOrEqual(2);
+    }
+  });
+
+  it("has the stations as vertices in their order, from the first station in the south to the last in the north", () => {
+    const at = STATIONS.map((station) => MONORAIL.findIndex(([lat, lon]) => lat === station.lat && lon === station.lon));
+    expect(at.every((index) => index >= 0), at.join(",")).toBe(true);
+    expect([...at].sort((a, b) => a - b)).toEqual(at);
+    expect(at[0]).toBe(0);
+    expect(at.at(-1)).toBe(MONORAIL.length - 1);
+    for (let i = 1; i < MONORAIL.length; i++) expect(MONORAIL[i][0]).toBeGreaterThan(MONORAIL[i - 1][0]);
+  });
+});
+
 describe("travelMode", () => {
   const rows: [string, string, string][] = [
     ["venetian", "caesars-forum", "walk"],

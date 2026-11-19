@@ -3,6 +3,9 @@ import type { Text } from "./ko";
 /** Whose numbers the travel times and ways of the map are, under the map and under the matrix. */
 const MAP_ESTIMATES = "Travel times and suggested ways are this site's estimates, not AWS data. Check shuttle routes and times in the official app.";
 
+/** "A", "A and B", "A, B and C". */
+const andList = (items: string[]): string => (items.length > 1 ? `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}` : items.join(""));
+
 export const en: Text = {
   brandSub: "Session Guide", unofficial: "Unofficial",
   navSessions: "Sessions", navAgenda: "My agenda", navNews: "What's New", navMap: "Map",
@@ -128,8 +131,7 @@ export const en: Text = {
   mapAria: "Venue map",
   mapSessions: (n: string) => (n === "1" ? "1 session" : `${n} sessions`),
   mapNote: `A schematic map. ${MAP_ESTIMATES}`,
-  mapMonorail: (stations: string[]) =>
-    `The monorail stops at ${stations.length > 1 ? `${stations.slice(0, -1).join(", ")} and ${stations[stations.length - 1]}` : stations.join("")}.`,
+  mapMonorail: (stations: string[]) => `The monorail stops at ${andList(stations)}.`,
   mapListTitle: "Venues",
   mapListHint: "Choose a venue to see how long it takes to reach the others.",
   mapNearStation: "Nearest monorail station", mapNoStation: "No station nearby",
@@ -153,6 +155,10 @@ export const en: Text = {
   // My route on the map
   routeSummary: (moves: number, minutes: number, tight: number) =>
     `${moves} ${moves === 1 ? "venue change" : "venue changes"}, about ${minutes} minutes of travel, ${tight} tight`,
+  routeUnplaced: (n: number) =>
+    (n === 1 ? "1 stop without a fixed venue is left out of the travel figures." : `${n} stops without a fixed venue are left out of the travel figures.`),
+  routeConflicts: (n: number): [string, string, string] => [`${n} saved ${n === 1 ? "session" : "sessions"} did not fit; see `, "My agenda", "."],
+  routeVenueStops: (numbers: number[]) => `${numbers.length === 1 ? "stop" : "stops"} ${andList(numbers.map(String))}`,
   routeFromTo: (from: string, to: string) => `${from} to ${to}`,
   routeFree: (n: number) => `${n} min free`,
   routeOverlap: (n: number) => `overlaps by ${n} min`,

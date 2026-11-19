@@ -9,7 +9,8 @@ export const ADVISED_MIN = 30;
 /** Slack over our own estimate of the travel time. */
 export const MARGIN_MIN = 10;
 
-export type Stop = { order: number; session: IndexSession; slot: Slot; venue: Venue | null };
+/** `pinned`: saved by the visitor, as opposed to recommended by the agenda to fill free time. */
+export type Stop = { order: number; session: IndexSession; slot: Slot; venue: Venue | null; pinned: boolean };
 export type Leg = { from: Stop; to: Stop; gapMin: number; needMin: number; tight: boolean; mode: Mode };
 export type DayRoute = { date: string; stops: Stop[]; legs: Leg[]; moves: number; travelMin: number; tight: number };
 
@@ -21,7 +22,7 @@ export type DayRoute = { date: string; stops: Stop[]; legs: Leg[]; moves: number
 export function dayRoute(day: AgendaDay): DayRoute {
   const items = [...day.items].sort((a, b) => a.slot.start.localeCompare(b.slot.start));
   const stops: Stop[] = items.map((item, index) => ({
-    order: index + 1, session: item.session, slot: item.slot, venue: venueById(item.slot.venue),
+    order: index + 1, session: item.session, slot: item.slot, venue: venueById(item.slot.venue), pinned: item.pinned,
   }));
 
   const legs: Leg[] = [];

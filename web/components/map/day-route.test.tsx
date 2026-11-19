@@ -14,8 +14,10 @@ import { text } from "@/lib/text";
 import type { IndexFile, Slot } from "@/lib/types";
 import { MAP_SIZE, VENUES, mapWalkHref, project, venueById } from "@/lib/venues";
 
-import { type Badge, RouteBadges, RouteEmpty, RouteLegs, RoutePanel, badgeAt, badgeText, legLines, routeBadges, stopRuns } from "./day-route";
-import { type Box, countRoom, labelBoxes, markerBoxes, textWidth, venueCountSpot } from "./strip-map";
+import {
+  type Badge, RouteBadges, RouteEmpty, RouteLegs, RoutePanel, badgeAt, badgeText, legLines, routeBadges, stopNumbers, stopRuns,
+} from "./day-route";
+import { type Box, StripMap, countRoom, labelBoxes, markerBoxes, textWidth, venueCountSpot } from "./strip-map";
 import { type MapQuery, MapBody, parseMapQuery, toMapSearch, venueFromRoute } from "./venue-map";
 
 vi.mock("next/link", () => ({ default: ({ href, children, prefetch: _, ...rest }: { href: string; prefetch?: boolean; children: React.ReactNode }) => <a href={href} {...rest}>{children}</a> }));
@@ -34,8 +36,8 @@ vi.mock("@/lib/use-stored", () => ({
 }));
 
 const at = (date: string, start: string, end: string, venue: string | null, room: string | null = null): Slot => ({ ...slot(date, start, end, venue), room });
-function item(code: string, when: Slot): AgendaItem {
-  return { session: session(code, { times: [when] }), slot: when, pinned: true, travelMin: 0 };
+function item(code: string, when: Slot, pinned = true): AgendaItem {
+  return { session: session(code, { times: [when] }), slot: when, pinned, travelMin: 0 };
 }
 
 // Venetian, then MGM Grand with too little time, back to Venetian, a session without a venue, one at various places.
@@ -62,23 +64,72 @@ const FACETS: IndexFile["facets"] = {
 const label = makeLabels(FACETS);
 const unescape = (value: string) => value.replaceAll("&amp;", "&").replaceAll("&#x27;", "'");
 
-const panel = (day: AgendaDay, lang: "ko" | "en" = "ko") =>
-  unescape(renderToStaticMarkup(<RoutePanel route={dayRoute(day)} dayLabel="Tuesday" label={label} lang={lang} t={text(lang)} />));
+const panel = (day: AgendaDay, lang: "ko" | "en" = "ko", conflicts = 0) =>
+  unescape(renderToStaticMarkup(<RoutePanel route={dayRoute(day)} conflicts={conflicts} dayLabel="Tuesday" label={label} lang={lang} t={text(lang)} />));
+const strip = (html: string) => html.replace(/<[^>]+>/g, "");
 
 describe("RoutePanel", () => {
   it("sums up the day in one line in both languages", () => {
     expect(panel(TUESDAY)).toContain("행사장 이동 2번, 이동 시간 약 70분, 빠듯한 이동 1번");
     expect(panel(TUESDAY, "en")).toContain("2 venue changes, about 70 minutes of travel, 1 tight");
     const one: AgendaDay = { date: "2026-12-01", items: TUESDAY.items.slice(1, 3) };
-    expect(panel(one, "en")).toContain("1 venue change, about 35 minutes of travel, 0 tight");
+    expect(panel(one, "en")).toContain("1 venue change, about 35 minutes of travel, 0 tight</p>");
+  });
+
+  it("says in the summary how many stops without a fixed venue the travel figures leave out", () => {
+    // A4 has no venue and A5 is at various locations.
+    expect(panel(TUESDAY)).toContain('<p class="meta">행사장 이동 2번, 이동 시간 약 70분, 빠듯한 이동 1번. 장소가 정해지지 않은 정류 2개는 이동 계산에서 뺐습니다.</p>');
+    expect(panel(TUESDAY, "en")).toContain(
+      '<p class="meta">2 venue changes, about 70 minutes of travel, 1 tight. 2 stops without a fixed venue are left out of the travel figures.</p>',
+    );
+    const single: AgendaDay = { date: "2026-12-01", items: TUESDAY.items.slice(0, 4) };
+    expect(panel(single)).toContain("장소가 정해지지 않은 정류 1개는 이동 계산에서 뺐습니다.");
+    expect(panel(single, "en")).toContain("1 tight. 1 stop without a fixed venue is left out of the travel figures.</p>");
+    // Every stop at a known venue: no such sentence.
+    const placed: AgendaDay = { date: "2026-12-01", items: TUESDAY.items.slice(0, 3) };
+    expect(panel(placed)).toContain("빠듯한 이동 1번</p>");
+    expect(panel(placed)).not.toContain("장소가 정해지지 않은");
+  });
+
+  it("names the saved sessions that did not fit under the summary, with a link to the agenda", () => {
+    const ko = panel(TUESDAY, "ko", 2);
+    expect(ko).toContain('<p class="meta">넣지 못한 담은 세션 2개는 <a href="/ko/2026/agenda">내 일정</a>에서 확인하세요.</p>');
+    // Right under the summary, over the rule.
+    expect(ko.indexOf("넣지 못한")).toBeGreaterThan(ko.indexOf("행사장 이동 2번"));
+    expect(ko.indexOf("넣지 못한")).toBeLessThan(ko.indexOf("이동에 쓸 수 있는 시간이"));
+    const en = panel(TUESDAY, "en", 2);
+    expect(en).toContain('<p class="meta">2 saved sessions did not fit; see <a href="/en/2026/agenda">My agenda</a>.</p>');
+    expect(strip(panel(TUESDAY, "en", 1))).toContain("1 saved session did not fit; see My agenda.");
+    expect(strip(panel(TUESDAY, "ko", 1))).toContain("넣지 못한 담은 세션 1개는 내 일정에서 확인하세요.");
+    expect(panel(TUESDAY)).not.toContain("넣지 못한");
+    expect(panel(TUESDAY, "en")).not.toContain("did not fit");
+    // A day without stops still says it.
+    const empty = unescape(renderToStaticMarkup(<RoutePanel route={null} conflicts={3} dayLabel="Mon" label={label} lang="ko" t={text("ko")} />));
+    expect(strip(empty)).toContain("넣지 못한 담은 세션 3개는 내 일정에서 확인하세요.");
+  });
+
+  it("marks each stop as saved or recommended with the labels of the agenda page", () => {
+    const mixed: AgendaDay = {
+      date: "2026-12-01",
+      items: [item("M1", at("2026-12-01", "09:00", "10:00", "venetian")), item("M2", at("2026-12-01", "11:00", "12:00", "venetian"), false)],
+    };
+    const stops = (html: string) => [...html.matchAll(/<div class="rstop">(.*?)<\/div><\/div>/g)].map((match) => match[1]);
+    const [mine, pick] = stops(panel(mixed));
+    expect(mine).toContain('<span class="badge mine">담음</span>');
+    expect(pick).toContain('<span class="badge">추천</span>');
+    const [mineEn, pickEn] = stops(panel(mixed, "en"));
+    expect(mineEn).toContain('<span class="badge mine">Saved</span>');
+    expect(pickEn).toContain('<span class="badge">Pick</span>');
+    // The same words as the agenda page.
+    expect([text("ko").badgeMine, text("ko").badgePick, text("en").badgeMine, text("en").badgePick]).toEqual(["담음", "추천", "Saved", "Pick"]);
   });
 
   it("states under the summary when a leg counts as tight, with the numbers of route.ts", () => {
     expect(panel(TUESDAY)).toContain(
-      '빠듯한 이동 1번</p><p class="meta">이동에 쓸 수 있는 시간이 30분(AWS 안내의 아래쪽 값)보다 짧거나 추정 이동 시간에 10분을 더한 것보다 짧으면 빠듯함으로 표시합니다.</p>',
+      '뺐습니다.</p><p class="meta">이동에 쓸 수 있는 시간이 30분(AWS 안내의 아래쪽 값)보다 짧거나 추정 이동 시간에 10분을 더한 것보다 짧으면 빠듯함으로 표시합니다.</p>',
     );
     expect(panel(TUESDAY, "en")).toContain(
-      "1 tight</p><p class=\"meta\">A leg is marked tight when the time between sessions is under 30 minutes (the low end of the AWS advice) or under the estimated travel time plus 10 minutes.</p>",
+      "travel figures.</p><p class=\"meta\">A leg is marked tight when the time between sessions is under 30 minutes (the low end of the AWS advice) or under the estimated travel time plus 10 minutes.</p>",
     );
     expect(text("ko").routeRule(45, 5)).toBe("이동에 쓸 수 있는 시간이 45분(AWS 안내의 아래쪽 값)보다 짧거나 추정 이동 시간에 5분을 더한 것보다 짧으면 빠듯함으로 표시합니다.");
     expect(text("en").routeRule(45, 5)).toBe(
@@ -162,11 +213,11 @@ describe("RoutePanel", () => {
   });
 
   it("says in one line when the day has no stops", () => {
-    const html = renderToStaticMarkup(<RoutePanel route={null} dayLabel="11월 30일 (월)" label={label} lang="ko" t={text("ko")} />);
+    const html = renderToStaticMarkup(<RoutePanel route={null} conflicts={0} dayLabel="11월 30일 (월)" label={label} lang="ko" t={text("ko")} />);
     expect(html).toContain("<h2 id=\"mroute-h\">11월 30일 (월)</h2>");
     expect(html).toContain("이 날짜에는 담은 일정이 없습니다.");
     expect(html).not.toContain("rlist");
-    expect(renderToStaticMarkup(<RoutePanel route={null} dayLabel="Mon" label={label} lang="en" t={text("en")} />)).toContain("Nothing in your agenda on this day.");
+    expect(renderToStaticMarkup(<RoutePanel route={null} conflicts={0} dayLabel="Mon" label={label} lang="en" t={text("en")} />)).toContain("Nothing in your agenda on this day.");
   });
 });
 
@@ -379,6 +430,56 @@ describe("MapBody in the route view", () => {
     const filled = body({ view: "route" });
     expect(filled).toContain("Title R1");
     expect(filled).toContain("행사장 이동 1번");
+  });
+
+  it("marks the recommended stops apart from the saved ones, as the agenda does", () => {
+    stored.prefs = { ...EMPTY_PREFS, topics: ["ai"] };
+    stored.fill = true;
+    const html = body({ view: "route", day: "2026-12-01" });
+    const stops = [...html.matchAll(/<div class="rstop">(.*?)<\/div><\/div>/g)].map((match) => match[1]);
+    expect(stops.map((stop) => [stop.match(/Title (\w+)/)?.[1], stop.match(/<span class="badge[^"]*">([^<]*)<\/span>/)?.[1]])).toEqual([
+      ["P1", "담음"], ["P2", "담음"], ["R1", "추천"],
+    ]);
+  });
+
+  it("names the saved sessions of the agenda that did not fit, with a link to the agenda", () => {
+    // P4 overlaps P1 and has no other time: the agenda leaves it out, as the agenda page says.
+    const index: IndexFile = { ...INDEX, sessions: [...SESSIONS, session("P4", { times: [at("2026-12-01", "09:30", "10:30", "venetian")] })] };
+    stored.pins = new Set(["2026-P1", "2026-P2", "2026-P3", "2026-P4"]);
+    const render = (lang: "ko" | "en") =>
+      unescape(renderToStaticMarkup(<MapBody index={index} query={{ ...NONE, view: "route" }} onChange={() => {}} lang={lang} />));
+    expect(render("ko")).toContain('넣지 못한 담은 세션 1개는 <a href="/ko/2026/agenda">내 일정</a>에서 확인하세요.');
+    expect(render("en")).toContain('1 saved session did not fit; see <a href="/en/2026/agenda">My agenda</a>.');
+    expect(body({ view: "route" })).not.toContain("넣지 못한");
+  });
+
+  it("makes the venues of the route view buttons, not toggles, named with their stops", () => {
+    const groups = (html: string) => [...svgOf(html).matchAll(/<g [^>]*role="button"[^>]*>/g)].map((match) => match[0]);
+    const name = (group: string) => group.match(/aria-label="([^"]*)"/)?.[1];
+    for (const lang of ["ko", "en"] as const) {
+      const route = groups(body({ view: "route", day: "2026-12-01" }, lang));
+      expect(route).toHaveLength(6);
+      for (const group of route) expect(group).not.toContain("aria-pressed");
+      const stops = lang === "ko" ? ["Venetian, 정류 1번", "MGM Grand, 정류 2번"] : ["Venetian, stop 1", "MGM Grand, stop 2"];
+      expect(route.map(name)).toEqual(["Wynn/Encore", stops[0], "Caesars Forum", "Caesars Palace", stops[1], "Allegiant Stadium"]);
+      // A day without stops: the plain names, still no toggles.
+      const none = groups(body({ view: "route", day: "2026-11-30" }, lang));
+      expect(none.map(name)).toEqual(VENUES.map((venue) => venue.name));
+      for (const group of none) expect(group).not.toContain("aria-pressed");
+    }
+    // The venue view keeps its toggles.
+    expect(groups(body()).every((group) => group.includes('aria-pressed="false"'))).toBe(true);
+  });
+
+  it("names the stops of a venue in words in both languages", () => {
+    const ko = text("ko"), en = text("en");
+    expect([ko.routeVenueStops([2]), ko.routeVenueStops([1, 3]), ko.routeVenueStops([1, 3, 5])]).toEqual(["정류 2번", "정류 1번과 3번", "정류 1번, 3번과 5번"]);
+    expect([en.routeVenueStops([2]), en.routeVenueStops([1, 3]), en.routeVenueStops([1, 3, 5])]).toEqual(["stop 2", "stops 1 and 3", "stops 1, 3 and 5"]);
+    const map = (lang: "ko" | "en") =>
+      unescape(renderToStaticMarkup(<StripMap lang={lang} selected={null} stops={stopNumbers(dayRoute(TUESDAY))} onSelect={() => {}} />));
+    expect(map("ko")).toContain('aria-label="Venetian, 정류 1번과 3번"');
+    expect(map("en")).toContain('aria-label="Venetian, stops 1 and 3"');
+    expect(map("en")).toContain('aria-label="MGM Grand, stop 2"');
   });
 
   it("opens the venue view on the day of the route when a venue on the map is pressed", () => {
