@@ -1,7 +1,9 @@
+import io
 import os
 import shutil
 import stat
 import subprocess
+import tarfile
 import zipfile
 from pathlib import Path
 
@@ -51,6 +53,24 @@ def make_zip(path, names):
     with zipfile.ZipFile(path, "w") as archive:
         for name in names:
             archive.writestr(name, "{}")
+
+
+def make_tar(path, names, links=()):
+    """A .tar.gz as collect.sh makes it when zip is missing, with odd members for the tests."""
+    with tarfile.open(path, "w:gz") as archive:
+        for name in names:
+            info = tarfile.TarInfo(name)
+            if name.endswith("/"):
+                info.type = tarfile.DIRTYPE
+                archive.addfile(info)
+                continue
+            info.size = 2
+            archive.addfile(info, io.BytesIO(b"{}"))
+        for name, target, kind in links:
+            info = tarfile.TarInfo(name)
+            info.type = kind
+            info.linkname = target
+            archive.addfile(info)
 
 
 def test_a_zip_uploads_only_json3_files_flattened(push):
@@ -115,7 +135,34 @@ def test_an_upload_failure_prints_one_fixed_line_and_never_the_bucket_name(push)
     assert "secret-bucket-name" not in result.stdout + result.stderr
 
 
-@pytest.mark.parametrize("case", ["success", "upload failure", "nothing to upload", "not a zip", "only other members"])
+def test_a_tar_gz_uploads_only_json3_files_flattened_and_never_writes_outside(push):
+    run, log, uploaded, tmp = push
+    bundle = tmp / "captions-2026.tar.gz"
+    make_tar(
+        bundle,
+        ["./A1.en.json3", "./sub/B2.en.json3", "../escape.json3", "/abs/C3.en.json3", "notes.txt", "dir/", "odd.json3/"],
+        links=[("./link.en.json3", "/etc/passwd", tarfile.SYMTYPE), ("./hard.en.json3", "./A1.en.json3", tarfile.LNKTYPE)],
+    )
+    result = run(str(bundle))
+    assert result.returncode == 0, result.stderr
+    assert sorted(path.name for path in uploaded.iterdir()) == ["A1.en.json3", "B2.en.json3", "C3.en.json3", "escape.json3"]
+    assert not (tmp.parent / "escape.json3").exists() and not Path("/abs").exists()
+    assert "uploaded 4 caption files for 2026" in result.stdout
+    assert "s3://secret-bucket-name/inbox/captions/2026/" in log.read_text()
+
+
+def test_a_file_that_is_neither_a_zip_nor_a_tar_gz_is_refused_without_aws(push):
+    run, log, _, tmp = push
+    source = tmp / "captions.zip"
+    source.write_text("this is not an archive")
+    result = run(str(source))
+    assert result.returncode == 1
+    assert "not a zip or tar.gz" in result.stderr
+    assert "Traceback" not in result.stderr
+    assert "aws " not in log.read_text()
+
+
+@pytest.mark.parametrize("case", ["success", "tar success", "upload failure", "nothing to upload", "not a zip", "only other members"])
 def test_the_temporary_folder_is_always_removed(push, case):
     run, _, _, tmp = push
     scratch = tmp / "scratch"
@@ -124,11 +171,14 @@ def test_the_temporary_folder_is_always_removed(push, case):
     if case == "not a zip":
         source = tmp / "bad.zip"
         source.write_text("this is not a zip")
+    elif case == "tar success":
+        source = tmp / "c.tar.gz"
+        make_tar(source, ["./A1.en.json3"])
     else:
         source = tmp / "c.zip"
         make_zip(source, ["notes.txt", "sub/other.json"] if case in ("only other members", "nothing to upload") else ["A1.en.json3"])
     if case == "upload failure":
         extra["FAKE_AWS_FAILS"] = "1"
     result = run(str(source), **extra)
-    assert (result.returncode == 0) == (case == "success")
+    assert (result.returncode == 0) == (case in ("success", "tar success"))
     assert list(scratch.iterdir()) == []

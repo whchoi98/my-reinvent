@@ -23,7 +23,7 @@ switch ($Action) {
       exit 1
     }
     $command = "& '$Script' -Year 2026 *>> '$Log'"
-    $arguments = "-NoProfile -ExecutionPolicy Bypass -Command `"$command`""
+    $arguments = "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -Command `"$command`""
     $taskAction = New-ScheduledTaskAction -Execute "powershell.exe" -Argument $arguments
     $trigger = New-ScheduledTaskTrigger -Once -At (Get-Date) -RepetitionInterval (New-TimeSpan -Hours 6)
     $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries

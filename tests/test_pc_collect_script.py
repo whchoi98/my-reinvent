@@ -499,3 +499,11 @@ def test_schedule_refuses_a_folder_path_that_would_break_the_line(tmp_path, kit2
 def test_schedule_rejects_an_unknown_action(kit26):
     _, run, _, _, _ = kit26
     assert run("bogus", script="schedule.sh").returncode == 1
+
+
+def test_the_windows_schedule_runs_without_a_window():
+    # PowerShell is not on this machine, so the argument line of the scheduled action is read as text.
+    text = (KIT / "schedule.ps1").read_text(encoding="utf-8-sig")
+    arguments = [line for line in text.splitlines() if line.strip().startswith("$arguments =")]
+    assert len(arguments) == 1
+    assert "-WindowStyle Hidden" in arguments[0] and "-NoProfile" in arguments[0]

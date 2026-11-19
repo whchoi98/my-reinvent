@@ -4,6 +4,7 @@ import re
 import shutil
 import stat
 import subprocess
+from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
@@ -81,6 +82,19 @@ echo "python $*" >> "$FAKE_LOG"
 """
 
 
+REAL_DATE = shutil.which("date")
+# `date -u +%s` answers FAKE_NOW, so a test sets the clock; every other use goes to the real date.
+FAKE_DATE = f"""#!/usr/bin/env bash
+if [ "$*" = "-u +%s" ]; then echo "$FAKE_NOW"; exit 0; fi
+exec {REAL_DATE} "$@"
+"""
+
+
+def utc(text: str) -> str:
+    """Epoch seconds of an ISO time in UTC, as `date -u +%s` prints them."""
+    return str(int(datetime.fromisoformat(text).replace(tzinfo=timezone.utc).timestamp()))
+
+
 def make_executable(path: Path, text: str) -> None:
     path.write_text(text)
     path.chmod(path.stat().st_mode | stat.S_IEXEC)
@@ -94,6 +108,7 @@ def sandbox(tmp_path):
     make_executable(bin_dir / "terraform", FAKE_TERRAFORM)
     make_executable(bin_dir / "aws", FAKE_AWS)
     make_executable(bin_dir / "python", FAKE_PYTHON)
+    make_executable(bin_dir / "date", FAKE_DATE)
     stdin_dir = tmp_path / "stdin"
     stdin_dir.mkdir()
     config = tmp_path / "config"
@@ -111,8 +126,9 @@ def sandbox(tmp_path):
         "FAKE_STDIN_DIR": str(stdin_dir),
         "REINVENT_CONFIG_DIR": str(config),
         "KUBECONFIG": str(tmp_path / "kubeconfig"),
+        "FAKE_NOW": utc("2026-11-19T03:00:00"),  # far from a scheduled start, so run-now may go ahead
     }
-    for name in ("AWS_REGION", "AWS_DEFAULT_REGION", "FAKE_JOBS", "FAKE_AWS_FAIL", "FAKE_CONTEXT", "FAKE_SECRET_JSON", "FAKE_DIFF_STATUS"):
+    for name in ("AWS_REGION", "AWS_DEFAULT_REGION", "FAKE_JOBS", "FAKE_AWS_FAIL", "FAKE_CONTEXT", "FAKE_SECRET_JSON", "FAKE_DIFF_STATUS", "FORCE"):
         env.pop(name, None)
     # The script locates its manifests and the image file through its own folder: run a copy,
     # so no test touches the repository's k8s/ folder (where a deployed .image may exist).
@@ -217,6 +233,53 @@ def test_run_now_ignores_finished_and_unrelated_jobs(sandbox):
     result = run(sandbox, "run-now", FAKE_JOBS="refresh-29600000 \nrefresh-29500000 0\nother-job 1\n")
     assert result.returncode == 0, result.stderr
     assert any(" create job " in line for line in calls(sandbox))
+
+
+def created(sandbox):
+    return [line for line in calls(sandbox) if " create job " in line]
+
+
+@pytest.mark.parametrize("now, minutes, start", [
+    ("2026-11-19T04:35:01", 90, "06:05"),  # 5,399 seconds before 06:05
+    ("2026-11-19T06:05:00", 0, "06:05"),  # the scheduled minute itself
+    ("2026-11-19T23:00:00", 65, "00:05"),  # across midnight
+])
+def test_run_now_refuses_within_ninety_minutes_before_a_scheduled_start(sandbox, now, minutes, start):
+    result = run(sandbox, "run-now", FAKE_NOW=utc(now))
+    assert result.returncode == 1
+    assert f"UTC {start}" in result.stderr and f"{minutes}분" in result.stderr
+    assert "FORCE=1" in result.stderr
+    assert created(sandbox) == []
+
+
+@pytest.mark.parametrize("now", ["2026-11-19T04:35:00", "2026-11-19T22:35:00", "2026-11-19T06:05:01"])
+def test_run_now_goes_ahead_ninety_minutes_or_more_before_a_scheduled_start(sandbox, now):
+    result = run(sandbox, "run-now", FAKE_NOW=utc(now))
+    assert result.returncode == 0, result.stderr
+    assert len(created(sandbox)) == 1
+
+
+def test_run_now_with_force_ignores_the_schedule_but_not_a_running_job(sandbox):
+    inside = utc("2026-11-19T05:30:00")
+    assert run(sandbox, "run-now", FAKE_NOW=inside, FORCE="1").returncode == 0
+    assert len(created(sandbox)) == 1
+    busy = run(sandbox, "run-now", FAKE_NOW=inside, FORCE="1", FAKE_JOBS="refresh-29600000 1\n")
+    assert busy.returncode == 1 and "refresh-29600000" in busy.stderr
+
+
+def test_run_now_says_when_it_can_run_again(sandbox):
+    result = run(sandbox, "run-now", FAKE_NOW=utc("2026-11-19T17:00:00"))
+    assert result.returncode == 1
+    assert "UTC 18:05" in result.stderr and "UTC 19:35" in result.stderr
+
+
+def test_the_schedule_that_run_now_assumes_is_the_one_in_the_manifest():
+    manifest = (PIPELINE_DIR / "pipeline.yaml").read_text()
+    script = (PIPELINE_DIR / "install.sh").read_text()
+    assert 'schedule: "5 0,6,12,18 * * *"' in manifest
+    assert 'timeZone: "Etc/UTC"' in manifest
+    assert "activeDeadlineSeconds: 5400" in manifest
+    assert 'SCHEDULED_HOURS="0 6 12 18"' in script and "SCHEDULED_MINUTE=5" in script and "RUN_LIMIT=5400" in script
 
 
 def test_put_secret_sends_exactly_three_keys_and_prints_no_value(sandbox):

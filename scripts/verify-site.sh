@@ -120,16 +120,13 @@ done
 
 # Written by the refresh job, so absent until it has run once: 403 or 404 is skipped, anything but 200 fails.
 status_code="$(curl -s -o /dev/null -w '%{http_code}' "$BASE/data/status.json")"
+# The site shows the time only for a full timestamp (date, time and offset), so the check asks for the same shape.
 if [ "$status_code" = "200" ]; then
   check "refresh time in /data/status.json" "$(curl -s --compressed "$BASE/data/status.json" | python3 -c '
-import json, sys
-from datetime import datetime
+import json, re, sys
 value = json.load(sys.stdin).get("updatedAt")
-try:
-    datetime.fromisoformat(value.replace("Z", "+00:00"))
-    print("a date")
-except Exception:
-    print("not a date")' 2>/dev/null || echo "not json")" "a date"
+shape = r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})"
+print("a full timestamp" if isinstance(value, str) and re.fullmatch(shape, value, re.ASCII) else "not a full timestamp")' 2>/dev/null || echo "not json")" "a full timestamp"
 elif [ "$status_code" = "403" ] || [ "$status_code" = "404" ]; then
   echo "skip  /data/status.json is not there yet ($status_code)"
 else
@@ -139,7 +136,7 @@ fi
 captions_code="$(curl -s -o /dev/null -w '%{http_code}' "$BASE/data/2026/captions-needed.txt")"
 if [ "$captions_code" = "200" ]; then
   check "lines of /data/2026/captions-needed.txt that are not video addresses" "$(curl -s --compressed "$BASE/data/2026/captions-needed.txt" | tr -d '\r' \
-    | grep -v '^$' | grep -v -c '^https://www\.youtube\.com/watch?v=' || true)" "0"
+    | grep -v '^$' | grep -v -c -E '^https://www\.youtube\.com/watch\?v=[A-Za-z0-9_-]{11}$' || true)" "0"
 elif [ "$captions_code" = "403" ] || [ "$captions_code" = "404" ]; then
   echo "skip  /data/2026/captions-needed.txt is not there yet ($captions_code)"
 else

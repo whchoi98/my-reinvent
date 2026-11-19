@@ -2,6 +2,7 @@
 # Renders the refresh job's manifests with the values that are not committed, then shows, diffs
 # or applies them. Also fills the job's secret and starts a one-off run.
 #   k8s/pipeline/install.sh render | diff | apply | put-secret | run-now
+# run-now refuses within 90 minutes before a scheduled start; FORCE=1 skips that check.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -10,6 +11,11 @@ MODE="${1:-render}"
 
 export CLUSTER_NAME="${CLUSTER_NAME:-ow-on-gpu}"
 export KUBECONFIG="${KUBECONFIG:-$ROOT/.kubeconfig}"
+
+# The CronJob's schedule and time limit in pipeline.yaml: minute 5 of hours 0, 6, 12 and 18 UTC, 90 minutes at most.
+SCHEDULED_HOURS="0 6 12 18"
+SCHEDULED_MINUTE=5
+RUN_LIMIT=5400
 
 if ! command -v terraform >/dev/null 2>&1; then
   echo "terraform is not installed or not on PATH" >&2
@@ -88,6 +94,43 @@ sys.stdout.write(json.dumps({"youtube_api_key": key, "catalog_api_profile_id": p
   echo "the pipeline secret is updated"
 }
 
+# concurrencyPolicy: Forbid does not see a Job made by hand, so a manual run that is still going at a
+# scheduled start would run beside the scheduled one. Refuse to start one less than RUN_LIMIT seconds
+# before the next scheduled start, unless FORCE=1. The time comes from `date -u +%s`.
+refuse_near_schedule() {
+  if [ "${FORCE:-}" = "1" ]; then
+    return 0
+  fi
+  local now day_second hour start next="" left
+  now="$(date -u +%s)"
+  case "$now" in
+    '' | *[!0-9]*)
+      echo "cannot read the current time from date -u +%s" >&2
+      exit 1
+      ;;
+  esac
+  day_second=$((now % 86400))
+  for hour in $SCHEDULED_HOURS; do
+    start=$((hour * 3600 + SCHEDULED_MINUTE * 60))
+    if [ "$start" -ge "$day_second" ]; then
+      next="$start"
+      break
+    fi
+  done
+  if [ -z "$next" ]; then  # after the last start of the day: the first one of tomorrow
+    next=$((${SCHEDULED_HOURS%% *} * 3600 + SCHEDULED_MINUTE * 60 + 86400))
+  fi
+  left=$((next - day_second))
+  if [ "$left" -lt "$RUN_LIMIT" ]; then
+    local at=$((next % 86400)) free=$(((next + RUN_LIMIT) % 86400))
+    printf '다음 예약 실행이 UTC %02d:%02d에 시작합니다(%d분 남음). 지금 시작하면 예약 실행과 겹칠 수 있어 시작하지 않습니다.\n' \
+      $((at / 3600)) $((at % 3600 / 60)) $(((left + 59) / 60)) >&2
+    printf '예약 실행은 시작하고 90분 안에 끝나므로 UTC %02d:%02d 뒤에 다시 실행하세요. 겹치지 않는다고 확신할 때만 FORCE=1을 붙입니다.\n' \
+      $((free / 3600)) $((free % 3600 / 60)) >&2
+    exit 1
+  fi
+}
+
 case "$MODE" in
   render)
     render
@@ -115,6 +158,7 @@ case "$MODE" in
     ;;
   run-now)
     require_cluster
+    refuse_near_schedule
     # Two refreshes at once would write the same files: wait for the running one.
     running="$(kubectl -n reinvent get jobs -o jsonpath='{range .items[*]}{.metadata.name} {.status.active}{"\n"}{end}' |
       awk '$1 ~ /^refresh-/ && $2 + 0 > 0 { print $1; exit }')"
