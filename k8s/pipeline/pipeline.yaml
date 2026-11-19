@@ -27,6 +27,8 @@ spec:
           labels:
             app.kubernetes.io/name: refresh
           annotations:
+            # A refresh that Karpenter evicts mid-run only wastes the model calls it made.
+            karpenter.sh/do-not-disrupt: "true"
             # The CloudWatch observability add-on must not inject its auto-instrumentation.
             instrumentation.opentelemetry.io/inject-python: "false"
             instrumentation.opentelemetry.io/inject-java: "false"
@@ -56,6 +58,8 @@ spec:
                   value: ${PIPELINE_SECRET}
                 - name: AWS_REGION
                   value: ap-northeast-2
+                - name: AWS_DEFAULT_REGION
+                  value: ap-northeast-2
                 - name: HOME
                   value: /tmp
                 - name: DATA_DIR
@@ -66,8 +70,9 @@ spec:
                 requests:
                   cpu: 500m
                   memory: 1Gi
-                  ephemeral-storage: 4Gi
+                  ephemeral-storage: 5Gi
                 limits:
+                  cpu: "1"
                   memory: 2Gi
               securityContext:
                 allowPrivilegeEscalation: false

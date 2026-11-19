@@ -1,5 +1,6 @@
 import json
 import os
+import re
 import shutil
 import stat
 import subprocess
@@ -8,7 +9,7 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
-INSTALL = ROOT / "k8s" / "pipeline" / "install.sh"
+PIPELINE_DIR = ROOT / "k8s" / "pipeline"
 ENTRYPOINT = ROOT / "scripts" / "refresh-entrypoint.sh"
 
 pytestmark = pytest.mark.skipif(
@@ -34,6 +35,7 @@ secret: ${PIPELINE_SECRET}
 keep: ${SOMETHING_ELSE}
 YAML
   ;;
+  -n) if [ "$3" = "get" ]; then printf '%b' "${FAKE_JOBS:-}"; fi;;
   apply) cat > "$FAKE_STDIN_DIR/kubectl-$1.stdin";;
   diff) cat > "$FAKE_STDIN_DIR/kubectl-$1.stdin"; exit "${FAKE_DIFF_STATUS:-0}";;
 esac
@@ -56,10 +58,12 @@ esac
 FAKE_AWS = (
     "#!/usr/bin/env bash\n"
     + FAKE_LOG
-    + """case "$1 $2" in
+    + """echo "AWS_DEFAULT_REGION=${AWS_DEFAULT_REGION-unset}" > "$FAKE_STDIN_DIR/aws.region"
+env > "$FAKE_STDIN_DIR/aws.env"
+if [ -n "${FAKE_AWS_FAIL:-}" ]; then echo "$FAKE_AWS_FAIL" >&2; exit 254; fi
+case "$1 $2" in
   "secretsmanager put-secret-value") cat > "$FAKE_STDIN_DIR/aws-put.stdin";;
   "secretsmanager get-secret-value")
-    if [ -n "${FAKE_SECRET_FAIL:-}" ]; then echo "AccessDenied for ${FAKE_SECRET_FAIL}" >&2; exit 254; fi
     printf '%s' "$FAKE_SECRET_JSON";;
 esac
 exit 0
@@ -108,13 +112,20 @@ def sandbox(tmp_path):
         "REINVENT_CONFIG_DIR": str(config),
         "KUBECONFIG": str(tmp_path / "kubeconfig"),
     }
-    for name in ("FAKE_CONTEXT", "FAKE_SECRET_FAIL", "FAKE_SECRET_JSON", "FAKE_DIFF_STATUS"):
+    for name in ("AWS_REGION", "AWS_DEFAULT_REGION", "FAKE_JOBS", "FAKE_AWS_FAIL", "FAKE_CONTEXT", "FAKE_SECRET_JSON", "FAKE_DIFF_STATUS"):
         env.pop(name, None)
-    return {"env": env, "log": log, "stdin": stdin_dir, "config": config, "tmp": tmp_path}
+    # The script locates its manifests and the image file through its own folder: run a copy,
+    # so no test touches the repository's k8s/ folder (where a deployed .image may exist).
+    copy = tmp_path / "repo" / "k8s" / "pipeline"
+    copy.mkdir(parents=True)
+    for name in ("install.sh", "kustomization.yaml", "pipeline.yaml"):
+        shutil.copy(PIPELINE_DIR / name, copy / name)
+    return {"env": env, "log": log, "stdin": stdin_dir, "config": config, "tmp": tmp_path, "install": copy / "install.sh", "image": copy / ".image"}
 
 
-def run(sandbox, *args, script=INSTALL, **extra_env):
+def run(sandbox, *args, script=None, **extra_env):
     env = {**sandbox["env"], **extra_env}
+    script = script or sandbox["install"]
     return subprocess.run(["bash", str(script), *args], env=env, capture_output=True, text=True, encoding="utf-8")
 
 
@@ -123,16 +134,9 @@ def calls(sandbox):
 
 
 @pytest.fixture
-def image_file():
-    path = ROOT / "k8s" / "pipeline" / ".image"
-    existed = path.exists()
-    backup = path.read_text() if existed else None
-    path.write_text("registry.example/pipeline:tag1\n")
-    yield path
-    if existed:
-        path.write_text(backup)
-    else:
-        path.unlink()
+def image_file(sandbox):
+    sandbox["image"].write_text("registry.example/pipeline:tag1\n")
+    return sandbox["image"]
 
 
 def test_render_substitutes_only_the_three_values(sandbox, image_file):
@@ -149,8 +153,7 @@ def test_render_substitutes_only_the_three_values(sandbox, image_file):
 
 
 def test_render_without_image_stops(sandbox):
-    path = ROOT / "k8s" / "pipeline" / ".image"
-    assert not path.exists()
+    assert not sandbox["image"].exists()
     result = run(sandbox, "render")
     assert result.returncode == 1
     assert "build-pipeline.sh" in result.stderr
@@ -195,11 +198,25 @@ def test_run_now_creates_a_job_from_the_cronjob(sandbox):
     assert result.returncode == 0, result.stderr
     lines = calls(sandbox)
     assert lines[0] == "kubectl config current-context"
-    create = lines[1].split()
+    assert lines[1].startswith("kubectl -n reinvent get jobs")
+    create = lines[2].split()
     assert create[:5] == ["kubectl", "-n", "reinvent", "create", "job"]
     assert create[5] == "--from=cronjob/refresh"
     assert create[6].startswith("refresh-manual-")
     assert len(create) == 7
+
+
+def test_run_now_refuses_while_a_refresh_is_running(sandbox):
+    result = run(sandbox, "run-now", FAKE_JOBS="refresh-29600000 1\nrefresh-manual-20261119000000 \n")
+    assert result.returncode == 1
+    assert "refresh-29600000" in result.stderr
+    assert not any(" create job " in line for line in calls(sandbox))
+
+
+def test_run_now_ignores_finished_and_unrelated_jobs(sandbox):
+    result = run(sandbox, "run-now", FAKE_JOBS="refresh-29600000 \nrefresh-29500000 0\nother-job 1\n")
+    assert result.returncode == 0, result.stderr
+    assert any(" create job " in line for line in calls(sandbox))
 
 
 def test_put_secret_sends_exactly_three_keys_and_prints_no_value(sandbox):
@@ -215,6 +232,18 @@ def test_put_secret_sends_exactly_three_keys_and_prints_no_value(sandbox):
     assert "--secret-id secret-from-pipeline" in put[0]
     assert "--secret-string file:///dev/stdin" in put[0]
     assert not any(line.startswith("kubectl") for line in calls(sandbox))
+    assert "--region ap-northeast-2" in put[0]
+    environment = (sandbox["stdin"] / "aws.env").read_text()
+    for value in (KEY, PROFILE, WIDGET):
+        assert value not in environment
+
+
+def test_put_secret_fails_without_a_success_line_when_aws_fails(sandbox):
+    result = run(sandbox, "put-secret", FAKE_AWS_FAIL="boom")
+    assert result.returncode != 0
+    assert "updated" not in result.stdout
+    for value in (KEY, PROFILE, WIDGET):
+        assert value not in result.stdout + result.stderr
 
 
 @pytest.mark.parametrize(
@@ -269,12 +298,36 @@ def test_entrypoint_uses_the_year_from_the_environment(sandbox):
     assert "python -m reinvent --data-dir /data-test refresh --year 2027" in calls(sandbox)
 
 
-def test_entrypoint_fails_without_a_value_when_the_secret_cannot_be_read(sandbox):
-    result = entrypoint(sandbox, FAKE_SECRET_FAIL="detail-from-aws")
+def test_entrypoint_fails_with_the_kind_of_failure_and_no_identifiers(sandbox):
+    message = (
+        "An error occurred (AccessDenied) when calling the GetSecretValue operation: User: "
+        "arn:aws:sts::123456789012:assumed-role/some-role/session is not authorized on 123456789012\nsecond line"
+    )
+    result = entrypoint(sandbox, FAKE_AWS_FAIL=message)
     assert result.returncode == 1
     assert "cannot read the pipeline secret" in result.stderr
-    assert "detail-from-aws" not in result.stdout + result.stderr
+    assert "AccessDenied" in result.stderr
+    assert "arn:***" in result.stderr
+    assert "123456789012" not in result.stderr + result.stdout
+    assert "arn:aws" not in result.stderr
+    assert "second line" not in result.stderr
     assert not (sandbox["stdin"] / "python.env").exists()
+
+
+def test_entrypoint_cuts_a_long_failure_message(sandbox):
+    result = entrypoint(sandbox, FAKE_AWS_FAIL="x" * 1000)
+    assert result.returncode == 1
+    assert "x" * 201 not in result.stderr
+
+
+def test_entrypoint_gives_the_aws_cli_its_region(sandbox):
+    assert entrypoint(sandbox, AWS_REGION="ap-northeast-2").returncode == 0
+    assert (sandbox["stdin"] / "aws.region").read_text().strip() == "AWS_DEFAULT_REGION=ap-northeast-2"
+
+
+def test_entrypoint_keeps_an_explicit_default_region(sandbox):
+    assert entrypoint(sandbox, AWS_REGION="ap-northeast-2", AWS_DEFAULT_REGION="eu-west-1").returncode == 0
+    assert (sandbox["stdin"] / "aws.region").read_text().strip() == "AWS_DEFAULT_REGION=eu-west-1"
 
 
 @pytest.mark.parametrize("drop", ["youtube_api_key", "catalog_api_profile_id", "catalog_widget_id"])
@@ -299,3 +352,19 @@ def test_entrypoint_never_enables_tracing():
     text = ENTRYPOINT.read_text()
     assert "set -x" not in text
     assert "set +x" in text
+
+
+def test_the_real_manifest_keeps_its_guards():
+    text = (PIPELINE_DIR / "pipeline.yaml").read_text()
+    assert sorted(set(re.findall(r"\$\{(\w+)\}", text))) == ["CONTENT_BUCKET", "PIPELINE_IMAGE", "PIPELINE_SECRET"]
+    assert len(re.findall(r"\$\{", text)) == 3
+    for line in (
+        "name: AWS_REGION",
+        "name: AWS_DEFAULT_REGION",
+        "readOnlyRootFilesystem: true",
+        "runAsNonRoot: true",
+        "concurrencyPolicy: Forbid",
+        "backoffLimit: 0",
+        'karpenter.sh/do-not-disrupt: "true"',
+    ):
+        assert line in text

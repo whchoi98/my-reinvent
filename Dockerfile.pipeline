@@ -8,23 +8,23 @@ COPY --from=uv /uv /usr/local/bin/uv
 
 # The project environment and the AWS CLI live in separate environments, so the CLI's
 # dependencies never mix with the pipeline's. Nothing is cached and no bytecode is written,
-# because the root file system is read-only at run time.
+# because the root file system is read-only at run time. Bytecode of the installed packages
+# is compiled at build time (uv sync --compile-bytecode), so start-up stays fast without writes.
 ENV UV_PROJECT_ENVIRONMENT=/app/.venv \
     UV_PYTHON_DOWNLOADS=never \
     UV_NO_CACHE=1 \
-    UV_COMPILE_BYTECODE=0 \
     UV_TOOL_DIR=/opt/uv-tools \
     UV_TOOL_BIN_DIR=/usr/local/bin \
     PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1
 
-RUN uv tool install --python /usr/local/bin/python3.12 awscli
+RUN uv tool install --python /usr/local/bin/python3.12 --compile-bytecode awscli==1.46.3
 
 WORKDIR /app
 COPY pyproject.toml uv.lock ./
-RUN uv sync --frozen --no-dev --no-install-project
+RUN uv sync --frozen --no-dev --no-install-project --compile-bytecode
 COPY src ./src
-RUN uv sync --frozen --no-dev
+RUN uv sync --frozen --no-dev --compile-bytecode
 COPY scripts/refresh-entrypoint.sh ./scripts/refresh-entrypoint.sh
 
 ENV PATH="/app/.venv/bin:${PATH}"

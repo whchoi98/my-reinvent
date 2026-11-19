@@ -11,8 +11,9 @@ tests/
 docs/
 tools/
 .pytest_cache/
-__pycache__/
-*.pyc
+.ruff_cache
+**/__pycache__
+**/*.pyc
 .env
 .env.*
 .kubeconfig

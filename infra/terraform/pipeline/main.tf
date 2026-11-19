@@ -66,6 +66,13 @@ resource "aws_iam_role" "pipeline" {
       Effect    = "Allow"
       Principal = { Service = "pods.eks.amazonaws.com" }
       Action    = ["sts:AssumeRole", "sts:TagSession"]
+      # Only this service account of this namespace can use the role.
+      Condition = {
+        StringEquals = {
+          "aws:RequestTag/kubernetes-namespace"       = var.namespace
+          "aws:RequestTag/kubernetes-service-account" = var.service_account
+        }
+      }
     }]
   })
 }
@@ -108,7 +115,7 @@ resource "aws_iam_role_policy" "pipeline" {
       {
         Sid    = "WriteContent"
         Effect = "Allow"
-        Action = "s3:PutObject"
+        Action = ["s3:PutObject", "s3:AbortMultipartUpload"]
         Resource = [
           "${local.bucket_arn}/raw/whatsnew/*",
           "${local.bucket_arn}/raw/catalog/*",

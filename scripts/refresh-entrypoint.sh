@@ -6,14 +6,24 @@ set +x
 
 : "${PIPELINE_SECRET:?PIPELINE_SECRET is not set}"
 
+# The AWS CLI in the image (v1) takes its region from AWS_DEFAULT_REGION only.
+if [ -z "${AWS_DEFAULT_REGION:-}" ] && [ -n "${AWS_REGION:-}" ]; then
+  export AWS_DEFAULT_REGION="$AWS_REGION"
+fi
+
 secret=""
 status=0
+errfile="$(mktemp)"
 secret="$(aws secretsmanager get-secret-value --secret-id "$PIPELINE_SECRET" \
-  --query SecretString --output text 2>/dev/null)" || status=$?
+  --query SecretString --output text 2>"$errfile")" || status=$?
 if [ "$status" -ne 0 ] || [ -z "$secret" ]; then
-  echo "cannot read the pipeline secret (aws exit $status): check the Pod Identity association and the secret value" >&2
+  # The kind of failure helps; account numbers and ARNs stay out of the log. The CLI does not echo the value.
+  reason="$(head -n 1 "$errfile" | sed -E 's/arn:[^[:space:]]*/arn:***/g; s/[0-9]{12}/***/g' | cut -c1-200)"
+  rm -f "$errfile"
+  echo "cannot read the pipeline secret (aws exit $status): ${reason:-no message}; check the Pod Identity association and the secret value" >&2
   exit 1
 fi
+rm -f "$errfile"
 
 # Prints one field of the secret's JSON; the reason for a failure names the field, never its value.
 field() {

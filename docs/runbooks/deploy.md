@@ -138,7 +138,7 @@ kubectl --kubeconfig .kubeconfig -n reinvent logs job/<방금 만든 작업 이�
 - 2번은 값을 화면, 파일, 명령줄에 쓰지 않는다. 파일이 없거나 값이 비면 무엇이 없는지만 알리고 멈춘다. 비밀은 Terraform이 값 없이 만들므로 값은 상태 파일에 들어가지 않는다.
 - 4번의 `diff`는 처음에는 모든 객체가 새로 생긴다고 나온다. `apply`는 `reinvent` 네임스페이스가 없으면 `k8s/web/install.sh apply`를 먼저 하라고 알리고 멈춘다.
 - 5번은 로그에 단계별 결과가 나온다. 이어서 사이트의 `/data/status.json`에서 단계마다 `ok`가 `true`인지, `updatedAt`이 방금인지 확인한다. 사이트 주소는 `terraform -chdir=infra/terraform/edge output -raw site_domain`으로 본다.
-- 작업은 `refresh-manual-<시각>`이라는 이름으로 생기고 2일 뒤에 지워진다. 예약 실행의 작업도 최근 4개씩 남는다.
+- `run-now`는 갱신이 이미 돌고 있으면(`refresh-`로 시작하는 작업이 실행 중이면) 그 작업 이름을 알리고 멈춘다. 같은 파일을 두 곳에서 쓰지 않기 위해서다. 작업은 `refresh-manual-<시각>`이라는 이름으로 생기고 2일 뒤에 지워진다. 예약 실행의 작업도 최근 4개씩 남는다.
 - 이미지를 바꾸면 3번부터 다시 한다. 태그가 바뀌지 않는 덮어쓰기는 저장소가 막는다.
 
 끄려면 CronJob을 멈춘다. 이미 돌고 있는 작업은 끝까지 간다.
@@ -163,7 +163,7 @@ kubectl --kubeconfig .kubeconfig -n reinvent patch cronjob refresh -p '{"spec":{
 | 공지 정리(insights) | 150건 |
 | 세션 초록 요약 | 400건 |
 
-비용의 최대치는 세 상한을 모두 채우는 경우로 센다. 한 번에 Sonnet 5.5 호출이 최대 850건이고 하루 네 번이면 최대 3,400건이다. 건당 토큰 수는 측정하지 않았으므로 최대 비용은 이 호출 수에 건당 입력과 출력 토큰, 그 시점의 Sonnet 5.5 공개 단가를 곱해 배포 전에 계산한다. 평소에는 새로 생긴 공지와 세션만 만들어 상한보다 훨씬 적게 부른다. 처음 며칠은 쌓인 항목이 많아 상한까지 채울 수 있으므로 `run-now`로 돌려 본 뒤 Bedrock 사용량을 확인한다. 상한은 CronJob의 환경 변수 `REFRESH_MAX_TITLES`, `REFRESH_MAX_INSIGHTS`, `REFRESH_MAX_ABSTRACTS`로 바꾼다. 값을 바꾸려면 `k8s/pipeline/pipeline.yaml`의 `env`에 줄을 더하고 `k8s/pipeline/install.sh apply`를 실행한다.
+비용에는 상한을 계산해 둔다. 이 값은 측정이 아니라 위쪽 경계다. 한 번의 갱신에서 모델 호출은 최대 850건이다. 공지 정리(write-up) 호출 한 건은 약 0.022달러이고, 제목이나 초록 요약은 묶음 호출 한 번에 몇 센트다. 상한을 모두 채우면 한 번에 몇 달러 안쪽이고, 하루 네 번 모두 채운다고 가정한 하루치는 더 큰 위쪽 경계다. 평소에는 새로 생긴 공지와 세션만 만들므로 이 값보다 훨씬 적게 쓴다. 처음 며칠은 쌓인 항목이 많아 상한까지 채울 수 있으므로 `run-now`로 돌려 본 뒤 Bedrock 사용량을 확인한다. 상한은 CronJob의 환경 변수 `REFRESH_MAX_TITLES`, `REFRESH_MAX_INSIGHTS`, `REFRESH_MAX_ABSTRACTS`로 바꾼다. 값을 바꾸려면 `k8s/pipeline/pipeline.yaml`의 `env`에 줄을 더하고 `k8s/pipeline/install.sh apply`를 실행한다.
 
 원본의 건수가 직전 갱신의 90%보다 적으면 그 단계는 실패로 끝나고 올리지 않는다. 한 단계가 실패해도 다른 단계는 계속하고, 공개된 내용은 그대로 남는다.
 
@@ -183,7 +183,7 @@ terraform -chdir=infra/terraform/base destroy
 
 ## 주의
 
-- `work/`는 한 곳에서만 쓴다. 지금은 이 저장소의 `data/work/`이고, 생성 작업을 클러스터로 옮기면 그쪽이 쓰고 로컬은 `pull-data.sh`로 받기만 한다.
+- 자동 갱신을 켜면 2026 자료의 기준은 버킷이다. 작업이 `raw/`와 `work/`를 쓰므로 PC는 2026 자료를 만지기 전에 `scripts/pull-data.sh`로 먼저 받고, 로컬의 `data/work/`를 기준으로 삼지 않는다. 2025 자료는 지금처럼 로컬에서 만든다.
 - 클러스터 `ow-on-gpu`는 다른 실습과 함께 쓴다. `reinvent` 네임스페이스와 `reinvent` NodePool 밖의 자원은 건드리지 않는다.
 - `infra/terraform/edge`는 Ingress가 만든 ALB를 태그로 찾는다. Ingress를 지우고 다시 만들면 ALB가 바뀌므로 `edge`를 다시 적용한다.
 - WAF는 IP 하나가 5분에 10,000번 넘게 요청하면 막는다. 행사장처럼 여러 사람이 같은 IP로 접속하는 환경을 고려해 높게 잡았다. 값은 `waf_rate_limit` 변수로 바꾼다. `/api/chat`만 따로 세는 규칙은 5분에 100번이고 `waf_chat_rate_limit` 변수로 바꾼다.

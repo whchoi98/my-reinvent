@@ -56,6 +56,7 @@ require_cluster() {
 # Reads the two local files and puts the three values into the secret. The value goes through
 # a shell variable and a pipe only: not to the screen, a file or an argument list.
 put_secret() {
+  set +x
   local dir name json
   dir="${REINVENT_CONFIG_DIR:-$HOME/.config/my-reinvent}"
   name="$(read_output pipeline pipeline_secret_name)"
@@ -83,7 +84,7 @@ if missing:
 sys.stdout.write(json.dumps({"youtube_api_key": key, "catalog_api_profile_id": profile, "catalog_widget_id": widget}))
 ' "$dir")" || exit 1
   printf '%s' "$json" \
-    | aws secretsmanager put-secret-value --secret-id "$name" --secret-string file:///dev/stdin --output text --query VersionId >/dev/null
+    | aws secretsmanager put-secret-value --region "${AWS_REGION:-ap-northeast-2}" --secret-id "$name" --secret-string file:///dev/stdin --output text --query VersionId >/dev/null
   echo "the pipeline secret is updated"
 }
 
@@ -114,6 +115,13 @@ case "$MODE" in
     ;;
   run-now)
     require_cluster
+    # Two refreshes at once would write the same files: wait for the running one.
+    running="$(kubectl -n reinvent get jobs -o jsonpath='{range .items[*]}{.metadata.name} {.status.active}{"\n"}{end}' |
+      awk '$1 ~ /^refresh-/ && $2 + 0 > 0 { print $1; exit }')"
+    if [ -n "$running" ]; then
+      echo "the job $running is still running: wait for it to finish" >&2
+      exit 1
+    fi
     kubectl -n reinvent create job --from=cronjob/refresh "refresh-manual-$(date -u +%Y%m%d%H%M%S)"
     ;;
   *)
