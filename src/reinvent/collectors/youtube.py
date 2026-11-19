@@ -7,7 +7,7 @@ from typing import Any
 
 import httpx
 
-from reinvent.errors import CollectError, NothingYet
+from reinvent.errors import CollectError, NothingYet, NoVideoYet
 
 API = "https://www.googleapis.com/youtube/v3/"
 _DURATION = re.compile(r"^P(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?)?$")
@@ -99,7 +99,7 @@ def collect_videos(
             })
 
     if not videos:
-        raise CollectError(f"no video found in the re:Invent {year} playlists")
+        raise NoVideoYet(f"the re:Invent {year} playlists have no videos yet")
 
     return {
         "year": year,

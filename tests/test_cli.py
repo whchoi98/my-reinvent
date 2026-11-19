@@ -597,3 +597,35 @@ def test_refresh_refuses_a_year_other_than_the_event_year(tmp_path, capsys, monk
     monkeypatch.setattr(cli, "AwsCliMirror", lambda bucket, root: AwsCliMirror(bucket, root, run=no_aws))
     assert run(tmp_path, "refresh", "--year", "2025") == 1
     assert "2026" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("error", [
+    "reinvent",
+    "http",
+])
+def test_the_fatal_error_line_of_refresh_hides_what_must_not_be_printed(tmp_path, capsys, monkeypatch, error):
+    from reinvent import refresh
+    from reinvent.errors import ReinventError
+
+    monkeypatch.setenv("CONTENT_BUCKET", "very-private-bucket")
+    monkeypatch.setenv("YOUTUBE_API_KEY", "AIzaFATALKEY")
+    monkeypatch.setenv("CATALOG_API_PROFILE_ID", "PROFILE-FATAL-1")
+    monkeypatch.setenv("CATALOG_WIDGET_ID", "WIDGET-FATAL-2")
+    message = ("aws s3 cp failed (exit 1): User: arn:aws:sts::123456789012:assumed-role/job-role/s1 cannot read "
+               "s3://very-private-bucket/public/data/status.json (account 123456789012) AIzaFATALKEY PROFILE-FATAL-1 WIDGET-FATAL-2")
+
+    def broken(store, mirror, year, **kwargs):
+        raise ReinventError(message) if error == "reinvent" else httpx.ConnectError(message)
+
+    monkeypatch.setattr(refresh, "run_refresh", broken)
+    assert run(tmp_path, "refresh", "--year", "2026") == 1
+    err = capsys.readouterr().err
+    assert err.startswith("error: ") and "cannot read" in err and "arn:***" in err
+    for value in ("123456789012", "assumed-role", "very-private-bucket", "AIzaFATALKEY", "PROFILE-FATAL-1", "WIDGET-FATAL-2"):
+        assert value not in err
+
+
+def test_the_error_line_of_other_commands_is_left_as_it_is(tmp_path, capsys, monkeypatch):
+    monkeypatch.setenv("CONTENT_BUCKET", "bucket-name-shown")
+    assert run(tmp_path, "build", "--year", "2026") == 1
+    assert "no raw data for 2026" in capsys.readouterr().err

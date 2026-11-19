@@ -14,6 +14,10 @@ class NothingYet(CollectError):
     """The source has no data for this period yet; not a failure of the source."""
 
 
+class NoVideoYet(NothingYet):
+    """The event's playlists exist but hold no video yet."""
+
+
 class GenerateError(ReinventError):
     """A model call failed or its answer cannot be used."""
 

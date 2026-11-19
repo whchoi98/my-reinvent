@@ -1,14 +1,20 @@
+import copy
 import json
+import threading
 import zipfile
 from datetime import datetime, timezone
 
 import pytest
 
 from reinvent import refresh
-from reinvent.errors import CollectError, NothingYet, ReinventError
+from reinvent.errors import CollectError, GenerateError, NothingYet, NoVideoYet, ReinventError
+from reinvent.generate import insights
 from reinvent.generate.batch import GenerateResult
+from reinvent.generate.bedrock import Usage
+from reinvent.generate.style import has_hangul
 from reinvent.generate.whatsnew import generate_whatsnew as real_generate_whatsnew
 from reinvent.generate.abstracts import generate_abstracts as real_generate_abstracts
+from reinvent.normalize.whatsnew import publish_whatsnew
 from reinvent.store import LocalStore
 
 NOW = datetime(2026, 11, 19, 0, 5, 41, tzinfo=timezone.utc)
@@ -78,6 +84,9 @@ def no_real_steps(monkeypatch):
             calls.append(name)
             if raises:
                 raise raises
+            count = fields.get(refresh.COUNT_FIELD[name])
+            if count is not None:
+                ctx.check_count(count)  # like a real step, before it writes anything
             for prefix, _ in refresh.pushes(name, ctx.year):  # leave what the real step would leave
                 ctx.store.write_bytes(prefix + "part" if prefix.endswith("/") else prefix, b"{}")
             return dict(fields)
@@ -119,10 +128,11 @@ def test_all_steps_succeed_then_everything_is_pushed_and_the_status_goes_last(st
     }
     assert list(status["steps"]["whatsnew"]) == ["ok", "at", "total", "added", "insights"]
     assert [event[1] for event in events] == [
-        "raw/whatsnew/2026.json", "work/whatsnew/2026.json", "work/insights/2026/",
+        "work/whatsnew/2026.json", "work/insights/2026/", "work/rejected/insights/2026/",
+        "raw/whatsnew/2026.json",
         "public/data/whatsnew/2026/items/", "public/data/whatsnew/2026/months/",
         "public/data/whatsnew/2026/", "public/data/whatsnew/2026.json",
-        "raw/catalog/2026/", "work/abstract/2026/", "public/data/2026/sessions/", "public/data/2026/",
+        "work/abstract/2026/", "raw/catalog/2026/", "public/data/2026/sessions/", "public/data/2026/",
         "raw/youtube/2026/", "public/data/2026/captions-needed.txt",
         "public/data/status.json",
     ]
@@ -160,6 +170,7 @@ def test_a_failing_step_is_not_pushed_and_the_others_are(store, no_real_steps):
     }
     pushed = [prefix for prefix, _, _ in mirror.pushes]
     assert "raw/catalog/2026/" not in pushed and "public/data/2026/" not in pushed
+    assert "work/abstract/2026/" not in pushed  # it failed before its count guard, so it made nothing
     assert "raw/whatsnew/2026.json" in pushed and "raw/youtube/2026/" in pushed
     assert pushed[-1] == "public/data/status.json"
     assert status["steps"]["whatsnew"]["ok"] is True
@@ -187,7 +198,8 @@ def test_a_count_below_ninety_percent_of_the_last_one_fails_the_step(store, no_r
     assert status["steps"]["catalog"]["ok"] is False
     assert status["steps"]["catalog"]["error"].startswith("ReinventError: ")
     assert status["steps"]["catalog"]["previous"]["sessions"] == 2000
-    assert "public/data/2026/" not in [prefix for prefix, _, _ in mirror.pushes]
+    pushed = [prefix for prefix, _, _ in mirror.pushes]
+    assert "public/data/2026/" not in pushed and "work/abstract/2026/" not in pushed
 
 
 def test_exactly_ninety_percent_and_a_first_run_pass(store, no_real_steps):
@@ -228,7 +240,7 @@ def test_a_partial_run_keeps_the_status_of_the_other_steps(store, no_real_steps)
     assert "videos" not in status["steps"]
     assert status["updatedAt"] == STAMP
     assert [prefix for prefix, _, _ in mirror.pushes] == [
-        "raw/whatsnew/2026.json", "work/whatsnew/2026.json", "work/insights/2026/",
+        "work/whatsnew/2026.json", "work/insights/2026/", "work/rejected/insights/2026/", "raw/whatsnew/2026.json",
         "public/data/whatsnew/2026/items/", "public/data/whatsnew/2026/months/",
         "public/data/whatsnew/2026/", "public/data/whatsnew/2026.json", "public/data/status.json",
     ]
@@ -254,6 +266,7 @@ def test_only_what_the_steps_need_is_downloaded(store, no_real_steps):
     assert prefixes[0] == "public/data/status.json"
     for wanted in (
         "public/data/2026/index.en.json", "raw/whatsnew/2026.json", "work/whatsnew/2026.json", "work/insights/2026/",
+        "work/rejected/insights/2026/", "public/data/whatsnew/2026.json",
         "raw/catalog/2026/", "work/abstract/2026/", "raw/youtube/2026/", "inbox/captions/2026/",
     ):
         assert wanted in prefixes
@@ -743,3 +756,322 @@ def test_files_go_up_before_the_lists_that_point_at_them(store, no_real_steps):
     assert order.index("public/data/whatsnew/2026/items/") < order.index("public/data/whatsnew/2026/") < order.index("public/data/whatsnew/2026.json")
     assert order.index("public/data/2026/sessions/") < order.index("public/data/2026/")
     assert {prefix: delete for prefix, delete, _ in mirror.pushes if delete} == {"public/data/whatsnew/2026/": True, "public/data/2026/": True}
+
+
+# ---- final fix round: records that were paid for, the write-up guard, stopped generations -----
+
+
+class BucketMirror:
+    """A fake bucket kept by the test across runs that each start from an empty folder.
+
+    pull copies out of `bucket`, push copies into it (and removes what the folder no longer has when
+    `delete` is set); a prefix in `fail` raises on push like a denied upload.
+    """
+
+    def __init__(self, bucket, store, fail=()):
+        self.bucket, self.store, self.fail = bucket, store, set(fail)
+        self.pushed = []
+
+    def list(self, prefix):
+        return sorted(key for key in self.bucket if key.startswith(prefix))
+
+    def pull(self, prefix, *, only=None):
+        for key in self.list(prefix):
+            if not prefix.endswith("/") and key != prefix:
+                continue
+            if only and key.rsplit("/", 1)[-1] not in only:
+                continue
+            self.store.write_bytes(key, self.bucket[key])
+
+    def push(self, prefix, *, delete=False, exclude=None):
+        self.pushed.append(prefix)
+        if prefix in self.fail:
+            raise ReinventError("aws s3 sync failed (exit 1): denied")
+        if not prefix.endswith("/"):
+            self.bucket[prefix] = self.store.read_bytes(prefix)
+            return
+        local = set(self.store.list(prefix))
+        for key in local:
+            self.bucket[key] = self.store.read_bytes(key)
+        if delete:
+            for key in [key for key in self.bucket if key.startswith(prefix) and key not in local]:
+                if key.rsplit("/", 1)[-1] not in (exclude or []):
+                    del self.bucket[key]
+
+
+INSIGHT_ANSWER = {
+    "ko": {
+        "headline": "새 기능 출시", "benefit": "운영 간소화", "lead": ["새로운 기능이 출시되었습니다."],
+        "features": [{"title": "주요 기능", "points": ["기능 하나 지원", "기능 둘 지원"]}],
+        "regions": "발표에 명시되지 않음", "pricing": "별도 요금은 발표에 명시되지 않음",
+        "oneLine": "새로운 기능을 사용할 수 있습니다.", "takeaway": ["운영 팀에 의미가 있는 변경입니다."],
+    },
+    "en": {
+        "headline": "New feature launch", "benefit": "Simpler operations", "lead": ["A new feature is available."],
+        "features": [{"title": "Main features", "points": ["Feature one", "Feature two"]}],
+        "regions": "Not stated in the announcement", "pricing": "No separate pricing is stated",
+        "oneLine": "A new feature can be used now.", "takeaway": ["Relevant for operations teams."],
+    },
+}
+
+
+class PaidModel:
+    """Answers title batches and write-up calls offline and records what each call paid for."""
+
+    model = "fake-sonnet"
+
+    def __init__(self, fail_insights=False):
+        self.lock = threading.Lock()
+        self.titles = []  # one list of announcement ids per title batch
+        self.insights = []  # one announcement title per write-up call
+        self.fail_insights = fail_insights
+
+    def complete(self, prompt, schema, max_tokens, system=None):
+        if schema is insights.SCHEMA:
+            title = prompt.split("공지 제목: ", 1)[1].split("\n", 1)[0]
+            with self.lock:
+                self.insights.append(title)
+            if self.fail_insights:
+                raise GenerateError("model call failed: ThrottlingException: rate exceeded")
+            return copy.deepcopy(INSIGHT_ANSWER), Usage(10, 10)
+        answer, _ = KoModel().complete(prompt, schema, max_tokens)
+        with self.lock:
+            self.titles.append([item["id"] for item in answer["items"]])
+        return answer, Usage(10, 10)
+
+
+def feed(count):
+    return {"year": 2026, "from": "2026-10-01", "to": "2026-12-31", "fetchedAt": "x", "items": [
+        {"id": f"whats-new-v2#launch-{n}", "date": "2026-11-10", "postedAt": f"2026-11-10T{n // 60 % 24:02d}:{n % 60:02d}:00Z",
+         "title": f"Headline {n}", "url": f"https://aws.amazon.com/x{n}", "bodyHtml": "<p>Body text.</p>",
+         "products": [], "categories": ["containers"]} for n in range(count)
+    ]}
+
+
+def bucket_run(folder, bucket, model, steps=("whatsnew",), limits=LIMITS, fail=()):
+    """One run of the job: an empty folder, the shared bucket."""
+    assert not folder.exists()
+    store = LocalStore(folder)
+    logged = []
+    status = refresh.run_refresh(
+        store, BucketMirror(bucket, store, fail), 2026, steps=list(steps), model_factory=lambda: model,
+        limits=limits, now=NOW, log=logged.append,
+    )
+    return status, logged
+
+
+def keys_under(bucket, prefix):
+    return sorted(key for key in bucket if key.startswith(prefix))
+
+
+def test_the_write_up_answer_of_these_tests_is_valid():
+    assert insights.insight_problems(INSIGHT_ANSWER, "Headline 1\nBody text.") == []
+
+
+def test_records_paid_for_in_a_failed_step_reach_the_bucket_and_are_not_bought_again(tmp_path, monkeypatch):
+    raw = feed(450)
+    monkeypatch.setattr(refresh, "collect_whatsnew", lambda client, year, start, end: copy.deepcopy(raw))
+    bucket = {}
+
+    first = PaidModel()
+    status, _ = bucket_run(tmp_path / "run1", bucket, first)
+    entry = status["steps"]["whatsnew"]
+    assert entry["ok"] is False and "only 300 of 450 announcements have Korean text" in entry["error"]
+    assert len(first.titles) == 20 and sum(map(len, first.titles)) == 300  # batches of 15, up to the limit
+    assert len(first.insights) == 150
+    assert len(json.loads(bucket["work/whatsnew/2026.json"])["items"]) == 300
+    assert len(keys_under(bucket, "work/insights/2026/")) == 150
+    assert keys_under(bucket, "raw/") == [] and keys_under(bucket, "public/data/whatsnew/") == []
+    assert json.loads(bucket["public/data/status.json"])["steps"]["whatsnew"]["ok"] is False
+
+    second = PaidModel()
+    status, _ = bucket_run(tmp_path / "run2", bucket, second)
+    assert status["steps"]["whatsnew"]["ok"] is True
+    assert len(second.titles) == 10 and sum(map(len, second.titles)) == 150  # only the ones run 1 left
+    assert len(second.insights) == 150 and set(first.insights).isdisjoint(second.insights)
+    paid = [public for batch in first.titles + second.titles for public in batch]
+    assert sorted(paid) == sorted(f"launch-{n}" for n in range(450))  # every title was bought once
+    published = json.loads(bucket["public/data/whatsnew/2026.json"])["items"]
+    assert len(published) == 450 and all(has_hangul(item["title"]["ko"]) for item in published)
+    assert sum(item["insight"] for item in published) == 300
+    assert "raw/whatsnew/2026.json" in bucket
+
+
+def test_work_records_go_up_before_the_raw_and_public_files(store, no_real_steps):
+    no_real_steps()
+    mirror = FakeMirror(store)
+    run(store, mirror, steps=["whatsnew", "catalog"])
+    order = [prefix for prefix, _, _ in mirror.pushes]
+    assert order.index("work/insights/2026/") < order.index("raw/whatsnew/2026.json")
+    assert order.index("work/rejected/insights/2026/") < order.index("raw/whatsnew/2026.json")
+    assert order.index("work/abstract/2026/") < order.index("raw/catalog/2026/")
+
+
+def test_a_step_that_fails_after_its_count_guard_uploads_its_work_records_only(store, no_real_steps, monkeypatch):
+    no_real_steps()
+
+    def step(ctx):
+        ctx.check_count(5)
+        ctx.store.write_json("work/abstract/2026/ANT101.json", {"key": "ANT101"})
+        ctx.store.write_json("raw/catalog/2026/sessions-2026-11-19.json", {"items": []})
+        raise RuntimeError("the build broke")
+
+    monkeypatch.setitem(refresh.STEPS, "catalog", step)
+    logged = []
+    mirror = FakeMirror(store)
+    status = refresh.run_refresh(store, mirror, 2026, steps=["catalog"], model_factory=lambda: None, limits=LIMITS,
+                                 now=NOW, log=logged.append)
+    assert status["steps"]["catalog"]["ok"] is False and "the build broke" in status["steps"]["catalog"]["error"]
+    assert [prefix for prefix, _, _ in mirror.pushes] == ["work/abstract/2026/", "public/data/status.json"]
+    assert any("work records" in line for line in logged)
+
+
+def test_a_failed_work_upload_fails_the_step_and_the_other_work_uploads_are_still_tried(tmp_path, monkeypatch):
+    raw = feed(3)
+    monkeypatch.setattr(refresh, "collect_whatsnew", lambda client, year, start, end: copy.deepcopy(raw))
+    bucket = {}
+    status, logged = bucket_run(tmp_path / "run", bucket, PaidModel(), fail={"work/whatsnew/2026.json"})
+    entry = status["steps"]["whatsnew"]
+    assert entry["ok"] is False and entry["error"].startswith("ReinventError: aws s3 sync failed")
+    assert len(keys_under(bucket, "work/insights/2026/")) == 3  # tried after the one that failed
+    assert keys_under(bucket, "raw/") == [] and keys_under(bucket, "public/data/whatsnew/") == []
+    assert any("upload failed" in line for line in logged)
+
+
+def publish_from_pc(folder, bucket, raw):
+    """What a PC publish leaves in the bucket: titles and write-ups for every announcement, the public files."""
+    pc = LocalStore(folder)
+    pc.write_json("raw/whatsnew/2026.json", raw)
+    real_generate_whatsnew(pc, raw, KoModel(), log=lambda text: None)
+    insights.generate_insights(pc, raw, PaidModel(), log=lambda text: None)
+    publish_whatsnew(pc, raw)
+    for key in [*pc.list("raw"), *pc.list("work"), *pc.list("public")]:
+        bucket[key] = pc.read_bytes(key)
+
+
+def test_records_of_an_older_prompt_version_do_not_shrink_the_published_write_ups(tmp_path, monkeypatch):
+    raw = feed(40)
+    monkeypatch.setattr(refresh, "collect_whatsnew", lambda client, year, start, end: copy.deepcopy(raw))
+    bucket = {}
+    publish_from_pc(tmp_path / "pc", bucket, raw)
+    for key in keys_under(bucket, "work/insights/2026/"):
+        bucket[key] = json.dumps({**json.loads(bucket[key]), "promptVersion": "insight-1"}).encode()
+    published = {key: bucket[key] for key in keys_under(bucket, "public/data/whatsnew/")}
+    assert sum(item["insight"] for item in json.loads(bucket["public/data/whatsnew/2026.json"])["items"]) == 40
+
+    model = PaidModel()
+    status, _ = bucket_run(tmp_path / "job", bucket, model, limits={**LIMITS, "insights": 10})
+    entry = status["steps"]["whatsnew"]
+    assert entry["ok"] is False
+    assert "only 10 announcements have a write-up, fewer than 90% of the last run's 40" in entry["error"]
+    assert model.titles == [] and len(model.insights) == 10
+    assert {key: bucket[key] for key in keys_under(bucket, "public/data/whatsnew/")} == published
+    renewed = [key for key in keys_under(bucket, "work/insights/2026/")
+               if json.loads(bucket[key])["promptVersion"] == insights.INSIGHT_VERSION]
+    assert len(renewed) == 10  # the write-ups this run paid for are kept for the next one
+
+
+def test_the_write_up_guard_prefers_the_count_of_the_last_status_entry(store, real_whatsnew):
+    store.write_json("public/data/status.json", {
+        "updatedAt": "x", "steps": {"whatsnew": {"ok": True, "at": "x", "total": 5, "added": 0, "insights": 5}},
+    })
+    real_whatsnew["insights_result"] = GenerateResult()
+    mirror = FakeMirror(store)
+    status = run(store, mirror, steps=["whatsnew"])
+    entry = status["steps"]["whatsnew"]
+    assert entry["ok"] is False and "only 0 announcements have a write-up" in entry["error"]
+    assert entry["previous"]["insights"] == 5
+    pushed = [prefix for prefix, _, _ in mirror.pushes]
+    assert "public/data/whatsnew/2026.json" not in pushed and "work/whatsnew/2026.json" in pushed
+
+
+def test_the_write_up_guard_lets_ninety_percent_pass(store):
+    ctx = refresh.Context("whatsnew", store, 2026, None, LIMITS, NOW, print, {"insights": 10})
+    ctx.check_insights(9)
+    with pytest.raises(ReinventError, match="fewer than 90%"):
+        ctx.check_insights(8)
+    refresh.Context("whatsnew", store, 2026, None, LIMITS, NOW, print, {}).check_insights(0)
+
+
+def test_failed_write_ups_leave_a_mark_in_the_bucket_for_the_next_run(tmp_path, monkeypatch):
+    raw = feed(3)
+    monkeypatch.setattr(refresh, "collect_whatsnew", lambda client, year, start, end: copy.deepcopy(raw))
+    bucket = {"work/rejected/insights/2026/old-one.json": b'{"failed": "earlier"}'}
+    status, _ = bucket_run(tmp_path / "run", bucket, PaidModel(fail_insights=True))
+    entry = status["steps"]["whatsnew"]
+    assert entry["ok"] is True and entry["failed"] == 3
+    assert keys_under(bucket, "work/rejected/insights/2026/") == [
+        "work/rejected/insights/2026/launch-0.json", "work/rejected/insights/2026/launch-1.json",
+        "work/rejected/insights/2026/launch-2.json", "work/rejected/insights/2026/old-one.json",
+    ]
+    assert "ThrottlingException" in json.loads(bucket["work/rejected/insights/2026/launch-0.json"])["failed"]
+
+
+def test_a_stopped_generation_is_marked_logged_and_ends_with_exit_code_one(store, real_whatsnew):
+    run(store, FakeMirror(store), steps=["whatsnew"])
+    real_whatsnew["insights_result"] = GenerateResult(written=0, failed=[f"x{n}" for n in range(10)], stopped=True)
+    logged = []
+    mirror = FakeMirror(store)
+    status = refresh.run_refresh(store, mirror, 2026, steps=["whatsnew"], model_factory=lambda: None, limits=LIMITS,
+                                 now=NOW, log=logged.append)
+    entry = status["steps"]["whatsnew"]
+    assert entry["ok"] is True and entry["stopped"] is True and entry["failed"] == 10
+    assert list(entry) == ["ok", "at", "total", "added", "insights", "failed", "stopped"]
+    assert any("insights: stopped" in line for line in logged)
+    assert "public/data/whatsnew/2026.json" in [prefix for prefix, _, _ in mirror.pushes]
+    assert refresh.exit_code(status, ["whatsnew"]) == 1
+
+
+def test_a_failed_step_keeps_the_marks_of_its_generation(store, real_whatsnew):
+    real_whatsnew["titles_result"] = GenerateResult(failed=["a"])
+    real_whatsnew["insights_result"] = GenerateResult(failed=["b"], stopped=True)
+    status = run(store, FakeMirror(store), steps=["whatsnew"])  # no Korean title, so the step fails
+    entry = status["steps"]["whatsnew"]
+    assert entry["ok"] is False and entry["failed"] == 2 and entry["stopped"] is True
+
+
+def test_exit_code_is_one_when_a_generation_stopped():
+    assert refresh.exit_code({"steps": {"whatsnew": {"ok": True, "stopped": True}}}, ["whatsnew"]) == 1
+    assert refresh.exit_code({"steps": {"whatsnew": {"ok": True, "failed": 3}}}, ["whatsnew"]) == 0
+
+
+def test_announcements_left_out_for_an_unusable_id_are_counted_in_the_log(store, real_whatsnew):
+    real_whatsnew["raw"] = {**RAW_WHATSNEW, "items": RAW_WHATSNEW["items"] + [
+        {**RAW_WHATSNEW["items"][0], "id": "whats-new-v2#Not_Usable"},
+    ]}
+    logged = []
+    refresh.run_refresh(store, FakeMirror(store), 2026, steps=["whatsnew"], model_factory=lambda: None, limits=LIMITS,
+                        now=NOW, log=logged.append)
+    assert any("1 announcement(s) with an unusable id" in line for line in logged)
+    logged.clear()
+    real_whatsnew.pop("raw")
+    refresh.run_refresh(store, FakeMirror(store), 2026, steps=["whatsnew"], model_factory=lambda: None, limits=LIMITS,
+                        now=NOW, log=logged.append)
+    assert not any("unusable id" in line for line in logged)
+
+
+def test_videos_of_an_empty_playlist_is_nothing_yet_with_its_own_note(store, monkeypatch):
+    def empty(client, key, channel, year):
+        raise NoVideoYet("the playlists have no videos yet")
+
+    monkeypatch.setattr(refresh, "collect_videos", empty)
+    monkeypatch.setenv("YOUTUBE_API_KEY", "k")
+    status = run(store, FakeMirror(store), steps=["videos"])
+    assert status["steps"]["videos"] == {"ok": True, "at": STAMP, "videos": 0, "captions": 0, "pending": 0, "note": "no video yet"}
+    assert store.read_bytes("public/data/2026/captions-needed.txt") == b""
+
+
+def test_videos_that_vanish_after_a_run_that_had_some_fail_the_step(store, monkeypatch):
+    store.write_json("public/data/status.json", {
+        "updatedAt": "x", "steps": {"videos": {"ok": True, "at": "x", "videos": 100, "captions": 90, "pending": 10}},
+    })
+
+    def nothing(client, key, channel, year):
+        raise NothingYet("no playlist")
+
+    monkeypatch.setattr(refresh, "collect_videos", nothing)
+    monkeypatch.setenv("YOUTUBE_API_KEY", "k")
+    mirror = FakeMirror(store)
+    status = run(store, mirror, steps=["videos"])
+    assert status["steps"]["videos"]["ok"] is False and "fewer than 90%" in status["steps"]["videos"]["error"]
+    assert [prefix for prefix, _, _ in mirror.pushes] == ["public/data/status.json"]

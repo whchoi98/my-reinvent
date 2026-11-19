@@ -41,11 +41,17 @@
 
 `reinvent refresh --year 2026 [--steps whatsnew,catalog,videos] [--no-push]`
 
-| 단계 | 하는 일 | 올리는 것(성공했을 때만) |
-|---|---|---|
-| `whatsnew` | `collect-whatsnew`, 건수 확인, `generate-whatsnew`(300건까지), `generate-insights`(150건까지), `build-whatsnew` | `raw/whatsnew/<연도>.json`, `work/whatsnew/<연도>.json`, `work/insights/<연도>/`, `public/data/whatsnew/<연도>.json`, `public/data/whatsnew/<연도>/`(삭제 포함) |
-| `catalog` | `collect-catalog`(그날 파일을 덮어씀), 건수 확인, `generate-abstracts`(400건까지), `build` | `raw/catalog/<연도>/`의 새 파일, `work/abstract/<연도>/`, `public/data/<연도>/`(삭제 포함, `captions-needed.txt`는 삭제에서 제외) |
-| `videos` | `collect-youtube`(재생목록이 없으면 "아직 없음"), 받는 곳의 자막 가져오기, 자막이 필요한 영상 목록 쓰기 | `raw/youtube/<연도>/`, `public/data/<연도>/captions-needed.txt` |
+| 단계 | 하는 일 | 작업 기록(건수 확인을 통과했으면 실패해도 올림) | 원본과 공개 파일(성공했을 때만 올림) |
+|---|---|---|---|
+| `whatsnew` | `collect-whatsnew`, 건수 확인, `generate-whatsnew`(300건까지), `generate-insights`(150건까지), `build-whatsnew`, 정리 수 확인 | `work/whatsnew/<연도>.json`, `work/insights/<연도>/`, `work/rejected/insights/<연도>/` | `raw/whatsnew/<연도>.json`, `public/data/whatsnew/<연도>.json`, `public/data/whatsnew/<연도>/`(삭제 포함) |
+| `catalog` | `collect-catalog`(그날 파일을 덮어씀), 건수 확인, `generate-abstracts`(400건까지), `build` | `work/abstract/<연도>/` | `raw/catalog/<연도>/`의 새 파일, `public/data/<연도>/`(삭제 포함, `captions-needed.txt`는 삭제에서 제외) |
+| `videos` | `collect-youtube`(재생목록이 없거나 재생목록에 영상이 없으면 "아직 없음"), 받는 곳의 자막 가져오기, 자막이 필요한 영상 목록 쓰기 | 없음 | `raw/youtube/<연도>/`, `public/data/<연도>/captions-needed.txt` |
+
+작업 기록은 돈을 내고 만든 글이다. 단계가 건수 확인을 통과했으면 그 뒤에 한국어 확인, 정리 수 확인, 빌드에서 실패해도 작업 기록은 올려서 다음 갱신이 같은 글을 다시 만들지 않게 한다. 작업 기록을 먼저 올리고 원본과 공개 파일은 그다음에 올린다. 작업 기록 하나를 올리지 못하면 그 단계는 실패로 적고 나머지 작업 기록은 계속 올린다.
+
+정리 수 확인: 빌드한 뒤 정리가 있는 공지의 수가 직전 갱신의 `insights`의 90%보다 적으면 그 단계는 실패로 끝나고 공개 파일을 올리지 않는다. 상태 파일에 `insights`가 없으면 버킷의 `public/data/whatsnew/<연도>.json`에서 정리가 있는 공지의 수를 센다(프롬프트 버전이 바뀌어 모든 정리가 낡은 것이 되었을 때 사이트의 정리를 한꺼번에 지우지 않기 위해서다).
+
+공지 정리가 끝내 실패한 공지는 `work/rejected/insights/<연도>/<ID>.json`을 남긴다(거절된 답이 있으면 그 답, 없으면 `{"failed": "<이유 200자>"}`). 이 파일이 있는 공지는 다음 갱신의 대기열에서 다른 공지 뒤로 간다. 성공하면 파일을 지운다.
 
 버킷의 받는 곳: `inbox/captions/<연도>/<영상 ID>.<언어>.json3`.
 
@@ -64,7 +70,9 @@
 }
 ```
 
-실패한 단계는 `{ "ok": false, "at": "…", "error": "<오류 종류>: <200자 이내>" }`이고, 직전 갱신의 건수는 `previous` 칸에 그대로 옮겨 다음 갱신의 건수 확인에 쓴다. 명령은 모든 단계가 성공하면 0, 하나라도 실패하면 1로 끝난다.
+`videos`의 `note`는 재생목록이 없으면 `"no playlist yet"`, 재생목록은 있지만 영상이 없으면 `"no video yet"`이다.
+
+실패한 단계는 `{ "ok": false, "at": "…", "error": "<오류 종류>: <200자 이내>" }`이고, 직전 갱신의 건수는 `previous` 칸에 그대로 옮겨 다음 갱신의 건수 확인에 쓴다. 성공한 단계와 실패한 단계 모두 `failed`(이번 갱신에서 만들지 못한 글의 수, 0이면 없음)와 `"stopped": true`(연속 실패로 생성이 멈춤, 멈추지 않았으면 없음)를 가질 수 있다. 생성이 멈춰도 단계는 성공할 수 있고 그때는 공개 파일을 올린다. 명령은 실행한 단계가 모두 성공하고 멈춘 생성이 없으면 0, 단계 하나라도 실패했거나 생성이 멈췄으면 1로 끝난다.
 
 비밀의 내용(JSON 문자열): `{ "youtube_api_key": "…", "catalog_api_profile_id": "…", "catalog_widget_id": "…" }`.
 

@@ -328,13 +328,21 @@ def main(argv: list[str] | None = None) -> int:
             command.add_argument("source", help="a folder, .zip or .tar.gz of caption files")
         command.set_defaults(handler=handler)
     args = parser.parse_args(argv)
+
+    def shown(text: str) -> str:
+        if args.command != "refresh":
+            return text
+        from reinvent.refresh import scrub  # the job's log must not hold what its status file hides
+
+        return scrub(text)
+
     try:
         code = args.handler(LocalStore(args.data_dir), args)
     except ReinventError as error:
-        print(f"error: {error}", file=sys.stderr)
+        print(f"error: {shown(str(error))}", file=sys.stderr)
         return 1
     except httpx.HTTPError as error:
-        print(f"error: {type(error).__name__}: {error}", file=sys.stderr)
+        print(f"error: {type(error).__name__}: {shown(str(error))}", file=sys.stderr)
         return 1
     return code if isinstance(code, int) else 0
 
