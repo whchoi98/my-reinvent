@@ -17,3 +17,5 @@ tools/
 .env
 .env.*
 .kubeconfig
+.claude
+**/CLAUDE.md

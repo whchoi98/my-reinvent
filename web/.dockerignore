@@ -8,3 +8,4 @@ public/img
 .env*
 *.tsbuildinfo
 public/downloads
+CLAUDE.md

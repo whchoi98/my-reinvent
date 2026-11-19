@@ -1,0 +1,34 @@
+arn:aws:iam::123456789012:role/example
+arn:aws:sts::123456789012:assumed-role/pipeline-role/session-1
+arn:aws:eks:xx:000000000000:cluster/other
+arn:aws:bedrock:ap-northeast-2::foundation-model/anthropic.claude-sonnet-5-5
+123456789012.dkr.ecr.ap-northeast-2.amazonaws.com/example
+BASE = "https://d111111abcdef8.cloudfront.net"
+YOUTUBE_API_KEY=
+YOUTUBE_API_KEY=sample
+value = os.environ.get("YOUTUBE_API_KEY", "").strip()
+profile = os.environ.get("CATALOG_API_PROFILE_ID", "").strip()
+"rfapiprofileid": api_profile_id,
+assert request.headers["rfwidgetid"] == "WIDGET"
+found = { api_profile_id: headers.rfapiprofileid, widget_id: headers.rfwidgetid };
+CHAT_HASH_SECRET = random_password.hash.result
+if (!process.env.CHAT_HASH_SECRET) console.error("chat: CHAT_HASH_SECRET is not set");
+CHAT_HASH_SECRET=
+Principal = { Service = "pods.eks.amazonaws.com" }
+identifiers = ["cloudfront.amazonaws.com"]
+https://BUCKET.s3.ap-northeast-2.amazonaws.com
+public.ecr.aws/docker/library/python:3.12-slim
+sha256:75b43c49b89172d0cb9387c42f0434d86b22e96bf719df20552186f9aa29d7ff
+akiaiosfodnn7example
+AKIA_IS_A_PREFIX_NOT_A_KEY
+cloudfront.net is the domain of every distribution
+the site is at the public address
+font-family: "RI Mono"; src: url("./fonts/ri-mono-400.woff2")
+alb.ingress.kubernetes.io/scheme: internal
+the route api-0123456789abcdef is not an instance
+subnet ids are read from the cluster and never written here
+/ko/2026/whats-new/e15c5b07-163c-4b79-87ce-4dbc7cb9bcea
+CLAUDE_NOTIFY_WEBHOOK=
+dGhpcyBpcyBhIHRlc3Q=
+계정 ID, ARN, 버킷 이름, 배포 주소는 저장소에 넣지 않는다
+| `public/data/2026/index.ko.json` | 사이트가 읽는 목록 |
