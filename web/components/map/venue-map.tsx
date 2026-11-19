@@ -276,7 +276,11 @@ function Matrix({ t }: { t: Text }) {
       <div className="panel mwrap" role="region" aria-labelledby="mmatrix-h" tabIndex={0}>
         <table className="mtable matrix" aria-labelledby="mmatrix-h">
           <thead>
-            <tr><td />{VENUES.map((venue) => <th key={venue.id} scope="col">{venue.name}</th>)}</tr>
+            <tr>
+              {/* The corner heads the column of row names; its name is for assistive technology. */}
+              <th scope="col"><span className="sr">{t.mapColTo}</span></th>
+              {VENUES.map((venue) => <th key={venue.id} scope="col">{venue.name}</th>)}
+            </tr>
           </thead>
           <tbody>
             {VENUES.map((row) => (

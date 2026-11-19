@@ -9,7 +9,9 @@ import { text } from "@/lib/text";
 import type { IndexFile } from "@/lib/types";
 import { MAP_SIZE, STATIONS, VENUES, mapSearchHref, project, venueById } from "@/lib/venues";
 
-import { type Box, STATION_LABELS, StripMap, VENUE_LABELS, labelBoxes, markerBoxes, pressKey, scaleBarLength, textWidth } from "./strip-map";
+import {
+  type Box, STATION_LABELS, StripMap, VENUE_LABELS, labelBoxes, markerBoxes, pressKey, scaleBarLength, textWidth, venueLabelBox,
+} from "./strip-map";
 import { MAP_DAYS, type MapQuery, MapBody, VenueMapView, parseMapQuery, toMapSearch, venueCounts } from "./venue-map";
 
 vi.mock("next/link", () => ({ default: ({ href, children, ...rest }: { href: string; children: React.ReactNode }) => <a href={href} {...rest}>{children}</a> }));
@@ -122,6 +124,28 @@ describe("StripMap", () => {
     pressKey({ key: "a", preventDefault: () => {} }, act);
     expect(act).not.toHaveBeenCalled();
   });
+
+  it("ignores a key held down, so the choice does not flip back and forth", () => {
+    const act = vi.fn();
+    for (const key of ["Enter", " "]) pressKey({ key, repeat: true, preventDefault: () => {} }, act);
+    expect(act).not.toHaveBeenCalled();
+  });
+
+  it("puts the Caesars Palace name centred under its marker, the count under the name", () => {
+    expect(VENUE_LABELS["caesars-palace"]).toEqual({ side: "below" });
+    const html = map(null, new Map([["caesars-palace", 7]]));
+    const group = html.match(/<g [^>]*aria-label="Caesars Palace, 7 세션"[^>]*>(.*?)<\/g>/)?.[1] ?? "";
+    const mark = group.match(/<circle class="vm-mark" cx="([^"]*)" cy="([^"]*)" r="([^"]*)"/)!;
+    const name = group.match(/<text class="vm-name" x="([^"]*)" y="([^"]*)" text-anchor="([^"]*)">Caesars Palace<\/text>/)!;
+    const sessions = group.match(/<text class="vm-small" x="([^"]*)" y="([^"]*)" text-anchor="([^"]*)">7 세션<\/text>/)!;
+    expect(name[1]).toBe(mark[1]);
+    expect(sessions[1]).toBe(mark[1]);
+    expect(name[3]).toBe("middle");
+    expect(sessions[3]).toBe("middle");
+    // The tops of the capitals (about 0.72 of the size above the baseline) clear the focus ring.
+    expect(Number(name[2]) - 0.72 * 13).toBeGreaterThan(Number(mark[2]) + 14.5);
+    expect(Number(sessions[2])).toBeGreaterThan(Number(name[2]));
+  });
 });
 
 describe("label placement", () => {
@@ -136,6 +160,21 @@ describe("label placement", () => {
       ["900 sessions", 12, 74.9], ["900 세션", 12, 47.4], ["500 m", 12, 35.3], ["N", 12, 8.6],
     ];
     for (const [value, size, width] of measured) expect(textWidth(value, size), `${value} ${size}px`).toBeGreaterThanOrEqual(width);
+  });
+
+  it("centres a name under or over its venue, with the count under the name, clear of the mark", () => {
+    const point = { x: 100, y: 200 };
+    const count = "9,999 sessions";
+    for (const side of ["below", "above"] as const) {
+      const box = venueLabelBox("venue:test", point, "Caesars Palace", { side }, count);
+      expect((box.left + box.right) / 2, side).toBeCloseTo(point.x, 6);
+      expect(box.right - box.left, side).toBeCloseTo(Math.max(textWidth("Caesars Palace", 13), textWidth(count, 12)) + 4, 6);
+      if (side === "below") expect(box.top).toBeGreaterThanOrEqual(point.y + 10.5);
+      else expect(box.bottom).toBeLessThanOrEqual(point.y - 10.5);
+    }
+    // Beside the mark, as before.
+    const right = venueLabelBox("venue:test", point, "Venetian", { side: "right" }, count);
+    expect(right.left).toBeCloseTo(point.x + 14 - 2, 6);
   });
 
   it("has one entry per venue and per station", () => {
@@ -200,6 +239,12 @@ describe("venueCounts", () => {
     expect(Object.fromEntries(venueCounts(SESSIONS, "2026-11-30"))).toEqual({ venetian: 1, "mgm-grand": 1 });
     expect(Object.fromEntries(venueCounts(SESSIONS, "2026-12-01"))).toEqual({ venetian: 2, "caesars-forum": 1 });
     expect(Object.fromEntries(venueCounts(SESSIONS, ""))).toEqual({ venetian: 2, "mgm-grand": 1, "caesars-forum": 2 });
+  });
+
+  it("counts a session with two slots at one venue on one day once, on that day and over the week", () => {
+    const twice = [session("B1", { times: [slot("2026-12-02", "09:00", "10:00", "mgm-grand"), slot("2026-12-02", "14:00", "15:00", "mgm-grand")] })];
+    expect(Object.fromEntries(venueCounts(twice, "2026-12-02"))).toEqual({ "mgm-grand": 1 });
+    expect(Object.fromEntries(venueCounts(twice, ""))).toEqual({ "mgm-grand": 1 });
   });
 });
 
@@ -286,8 +331,12 @@ describe("MapBody", () => {
   it("draws the full matrix as a table with headers, a dash on the diagonal and minutes elsewhere", () => {
     const html = unescape(body());
     const table = html.slice(html.indexOf('<table class="mtable matrix"'), html.indexOf("</table>", html.indexOf('<table class="mtable matrix"')));
-    expect(table.match(/<th scope="col">/g)).toHaveLength(6);
+    // The corner is a header too, named for assistive technology only.
+    expect(table).toContain('<thead><tr><th scope="col"><span class="sr">행사장</span></th><th scope="col">Wynn/Encore</th>');
+    expect(table).not.toContain("<td></td>");
+    expect(table.match(/<th scope="col">/g)).toHaveLength(7);
     expect(table.match(/<th scope="row">/g)).toHaveLength(6);
+    expect(unescape(body({}, "en"))).toContain('<thead><tr><th scope="col"><span class="sr">Venue</span></th>');
     expect(table.match(/<span aria-hidden="true">–<\/span>/g)).toHaveLength(6);
     // Wynn/Encore to Allegiant Stadium is not in the table of pairs: the default shuttle, 45 minutes.
     const wynn = table.match(/<tr><th scope="row">Wynn\/Encore<\/th>(.*?)<\/tr>/)?.[1] ?? "";

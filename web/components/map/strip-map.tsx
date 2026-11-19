@@ -7,19 +7,20 @@ import type { Lang } from "@/lib/site";
 import { text } from "@/lib/text";
 import { MAP_SIZE, MONORAIL, type Point, STATIONS, STRIP, VENUES, project } from "@/lib/venues";
 
-/** Which side of its mark a name sits on, and how far it moves down (up when negative). */
+/** Which side of its square a station's name sits on, and how far it moves down (up when negative). */
 export type Placement = { side: "left" | "right"; dy?: number };
+/** Where a venue's name sits: beside the mark, or centred under or over it with the count under the name. */
+export type VenuePlacement = { side: "left" | "right" | "below" | "above"; dy?: number };
 /** A rectangle in map units. `id` names what it belongs to: "venue:<id>", "station:<name>", "strip", "north", "scale". */
 export type Box = { id: string; left: number; top: number; right: number; bottom: number };
 
 /** The name of each venue. The tests check that no two names touch and that none leaves the map. */
-export const VENUE_LABELS: Record<string, Placement> = {
+export const VENUE_LABELS: Record<string, VenuePlacement> = {
   "wynn-encore": { side: "right" },
   venetian: { side: "left" },
   "caesars-forum": { side: "right" },
-  // West of it the map has 78 px, too few for the name; level with it on the east sits the Flamingo station,
-  // so the name hangs below, between that station's name and Horseshoe/Paris.
-  "caesars-palace": { side: "right", dy: 24 },
+  // West of it the map has 78 px, too few for the name; level with it on the east sits the Flamingo station.
+  "caesars-palace": { side: "below" },
   "mgm-grand": { side: "right" },
   "allegiant-stadium": { side: "right" },
 };
@@ -27,7 +28,7 @@ export const VENUE_LABELS: Record<string, Placement> = {
 /** The name of each monorail station, checked like the venue names. */
 export const STATION_LABELS: Record<string, Placement> = {
   "MGM Grand": { side: "left" },
-  // East of the line, so it does not read as a third line under the name of Caesars Palace.
+  // East of the line, so it does not read as a third line under the name and count of Caesars Palace.
   "Horseshoe/Paris": { side: "right" },
   // West of the station the name would run over Caesars Palace.
   "Flamingo/Caesars Palace": { side: "right" },
@@ -50,6 +51,12 @@ const NAME = 13;
 const SMALL = 12;
 /** From the baseline of a venue's name to the baseline of the count under it. */
 const LINE = 15;
+/** Air between the focus ring and a name under or over the mark. */
+const RING_AIR = 2;
+/** From a venue's centre down to the baseline of a name under it: the ring, the air, the capitals (0.72 em). */
+const NAME_BELOW = RING_R + 1 + RING_AIR + 0.72 * NAME;
+/** From a venue's centre up to the baseline of a count over it: the ring, the air, the descenders (0.25 em). */
+const COUNT_ABOVE = RING_R + 1 + RING_AIR + 0.25 * SMALL;
 /** Room for the 3 px halo around every text, and half a pixel more. */
 const HALO = 2;
 /**
@@ -101,11 +108,34 @@ function union(id: string, boxes: Box[]): Box {
 
 type VenueText = { x: number; nameY: number; countY: number; anchor: Anchor };
 
-function venueText(point: Point, placement: Placement): VenueText {
-  const right = placement.side === "right";
-  // 4.5 below the centre puts the capitals of a 13 px name level with the mark.
-  const nameY = point.y + (placement.dy ?? 0) + 4.5;
-  return { x: right ? point.x + VENUE_GAP : point.x - VENUE_GAP, nameY, countY: nameY + LINE, anchor: right ? "start" : "end" };
+function venueText(point: Point, placement: VenuePlacement): VenueText {
+  const dy = placement.dy ?? 0;
+  switch (placement.side) {
+    case "left":
+    case "right": {
+      const right = placement.side === "right";
+      // 4.5 below the centre puts the capitals of a 13 px name level with the mark.
+      const nameY = point.y + dy + 4.5;
+      return { x: right ? point.x + VENUE_GAP : point.x - VENUE_GAP, nameY, countY: nameY + LINE, anchor: right ? "start" : "end" };
+    }
+    case "below": {
+      const nameY = point.y + dy + NAME_BELOW;
+      return { x: point.x, nameY, countY: nameY + LINE, anchor: "middle" };
+    }
+    case "above": {
+      const countY = point.y + dy - COUNT_ABOVE;
+      return { x: point.x, nameY: countY - LINE, countY, anchor: "middle" };
+    }
+  }
+}
+
+/** The box of a venue's name with the count under it, `count` being the widest count to leave room for. */
+export function venueLabelBox(id: string, point: Point, name: string, placement: VenuePlacement, count: string): Box {
+  const label = venueText(point, placement);
+  return union(id, [
+    lineBox(id, label.x, label.nameY, textWidth(name, NAME), NAME, label.anchor),
+    lineBox(id, label.x, label.countY, textWidth(count, SMALL), SMALL, label.anchor),
+  ]);
 }
 
 type StationText = { x: number; y: number; anchor: Anchor };
@@ -149,14 +179,8 @@ export function scaleBarLength(): number {
 /** Every name on the map, with room for the largest count under a venue's name. */
 export function labelBoxes(lang: Lang): Box[] {
   const most = text(lang).mapSessions(count(MOST));
-  const venues = VENUES.map((venue) => {
-    const label = venueText(VENUE_POINTS.get(venue.id)!, VENUE_LABELS[venue.id]);
-    const id = `venue:${venue.id}`;
-    return union(id, [
-      lineBox(id, label.x, label.nameY, textWidth(venue.name, NAME), NAME, label.anchor),
-      lineBox(id, label.x, label.countY, textWidth(most, SMALL), SMALL, label.anchor),
-    ]);
-  });
+  const venues = VENUES.map((venue) =>
+    venueLabelBox(`venue:${venue.id}`, VENUE_POINTS.get(venue.id)!, venue.name, VENUE_LABELS[venue.id], most));
   const stations = STATIONS.map((station) => {
     const label = stationText(STATION_POINTS.get(station.name)!, STATION_LABELS[station.name]);
     return lineBox(`station:${station.name}`, label.x, label.y, textWidth(station.name, SMALL), SMALL, label.anchor);
@@ -192,8 +216,9 @@ export function markerBoxes(): Box[] {
   return [...venues, ...stations];
 }
 
-/** Enter and Space press a venue, as they press a button. */
-export function pressKey(event: { key: string; preventDefault: () => void }, act: () => void): void {
+/** Enter and Space press a venue, as they press a button. A key held down presses it once. */
+export function pressKey(event: { key: string; repeat?: boolean; preventDefault: () => void }, act: () => void): void {
+  if (event.repeat) return;
   if (event.key !== "Enter" && event.key !== " ") return;
   event.preventDefault();
   act();

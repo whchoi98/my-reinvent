@@ -547,7 +547,11 @@ details.filters[open] > summary::after, .filters details[open] > summary::after 
 
 /* Venue map: the drawn map beside the venue list or the chosen venue, then the travel times of every pair */
 .mdays { margin: 0 0 16px; }
-.mgrid { display: grid; grid-template-columns: minmax(0, 420px) minmax(0, 1fr); gap: 24px; align-items: start; }
+/*
+ * Beside the list the map is 360 to 420 wide, so its 12-unit text is never drawn under 12 px, and the side keeps
+ * room for its table: 360 + 24 + 280 fits the narrowest two-column page (701 px less its 16 px gutters).
+ */
+.mgrid { display: grid; grid-template-columns: minmax(360px, 420px) minmax(280px, 1fr); gap: 24px; align-items: start; }
 .mfig { margin: 0; min-width: 0; }
 .mfig figcaption { margin: 8px 0 0; font-size: 13px; line-height: 1.5; color: var(--text-2); }
 .mbox { overflow: hidden; }
@@ -592,7 +596,7 @@ details.filters[open] > summary::after, .filters details[open] > summary::after 
 .mtable { width: 100%; border-collapse: collapse; font-size: 14px; }
 .mtable caption { margin: 0 0 6px; text-align: left; font-size: 14px; font-weight: 700; }
 /* Venue names break between words only, never inside one. */
-.mtable th, .mtable td { padding: 8px 10px; border-bottom: 1px solid var(--line-soft); text-align: left; vertical-align: top; overflow-wrap: normal; }
+.mtable th, .mtable td { padding: 8px; border-bottom: 1px solid var(--line-soft); text-align: left; vertical-align: top; overflow-wrap: normal; }
 .mtable thead th { font-size: 13px; font-weight: 700; color: var(--text-2); border-bottom-color: var(--line); }
 .mtable tbody th { font-weight: 600; }
 .mtable tbody tr:last-child > * { border-bottom: 0; }
@@ -613,5 +617,19 @@ details.filters[open] > summary::after, .filters details[open] > summary::after 
 .mmodes ul { margin: 0; padding-left: 18px; font-size: 14px; line-height: 1.6; }
 @media (max-width: 700px) {
   .mgrid { grid-template-columns: minmax(0, 1fr); }
+  /* Over the list the map keeps the width it has beside it, centred; a narrower column gets what it has. */
+  .mfig { width: 100%; max-width: 420px; justify-self: center; }
   .mlist, .mvenue { padding: 14px 16px; }
+}
+@media (max-width: 480px) {
+  /*
+   * Edge to edge: the box cancels the gutter .wrap uses at this width and drops its side borders, so a 360 px
+   * screen draws the map at scale 1 and its 12-unit text at 12 px.
+   */
+  .mfig { max-width: none; }
+  .mbox {
+    margin-left: calc(-1 * max(16px, env(safe-area-inset-left)));
+    margin-right: calc(-1 * max(16px, env(safe-area-inset-right)));
+    border-left: 0; border-right: 0; border-radius: 0;
+  }
 }
