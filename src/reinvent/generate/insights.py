@@ -143,7 +143,9 @@ LENGTHS = {  # field: (shortest, longest) per language
 }
 POINT_LENGTH = (2, 140)
 PRICING_LENGTH = (2, 400)
-REGIONS_LENGTH = (2, 600)  # an announcement may name thirty Regions
+# An announcement may name thirty Regions (about 700 characters). A tighter limit makes the model
+# count them instead, and a count is a number the announcement does not state.
+REGIONS_LENGTH = (2, 900)
 ONE_LINE_LENGTH = (10, 300)
 PARAGRAPH_LENGTH = (10, 600)  # lead, takeaway
 TITLE_LENGTH = (2, 100)

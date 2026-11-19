@@ -194,8 +194,8 @@ def test_a_trailing_period_and_commas_are_ignored_when_comparing():
     (("en", "benefit"), "A", "A" * 91),
     (("ko", "features", 0, "points", 0), "가", "가" * 141),
     (("en", "features", 0, "points", 0), "A", "A" * 141),
-    (("ko", "regions"), "가", "가" * 601),
-    (("en", "regions"), "A", "A" * 601),
+    (("ko", "regions"), "가", "가" * 901),
+    (("en", "regions"), "A", "A" * 901),
     (("en", "pricing"), "A", "A" * 401),
     (("ko", "oneLine"), "가나다라마바사아자", "가" * 301),
     (("en", "lead", 0), "Too short", "A" * 601),
@@ -210,8 +210,8 @@ def test_length_limits_are_inclusive():
     # Product names stay in English, so a Korean headline can be as long as the English one.
     assert problems(changed(("ko", "headline"), "가" * 140)) == []
     assert problems(changed(("en", "headline"), "A" * 140)) == []
-    # A line that lists thirty Regions by name is longer than a pricing line ever is.
-    assert problems(changed(("ko", "regions"), "가" * 600)) == []
+    # A line that lists thirty Regions by name (about 700 characters) is longer than a pricing line ever is.
+    assert problems(changed(("ko", "regions"), "가" * 900)) == []
     assert problems(changed(("en", "pricing"), "A" * 400)) == []
     assert problems(changed(("ko", "benefit"), "가나")) == []
 
