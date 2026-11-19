@@ -170,7 +170,8 @@ export function NewsBody({ index, query, onChange, lang, year, read = false, tod
           <>
             <div className="chips wchips" role="group" aria-label={t.categoryLabel}>
               <button type="button" className="chip" aria-pressed={category === ""} onClick={() => setCategory("")}>{t.allCategories}</button>
-              {index.categories.map((item) => (
+              {/* A category with nothing in the chosen period is left out, unless it is the one chosen. */}
+              {index.categories.filter((item) => (counts.get(item.id) ?? 0) > 0 || item.id === category).map((item) => (
                 <button key={item.id} type="button" className="chip" aria-pressed={category === item.id}
                   onClick={() => setCategory(category === item.id ? "" : item.id)}>
                   {item.label[lang]} <span className="mono">{count(counts.get(item.id) ?? 0)}</span>

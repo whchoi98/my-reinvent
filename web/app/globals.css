@@ -527,7 +527,7 @@ details.filters[open] > summary::after, .filters details[open] > summary::after 
 .ndetail h3 { margin: 0 0 6px; font-size: 16px; line-height: 1.4; font-weight: 600; }
 .ndetail p { margin: 0 0 12px; }
 .ndetail .nmeta { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin-top: 14px; font-size: 14px; color: var(--text-2); }
-.ndetail .nmeta .tags { margin: 0; }
+.ndetail .nmeta .tags { margin: 0; padding-left: 0; }
 .ndetail .nbenefit { margin: 0 0 8px; font-size: 18px; font-weight: 600; line-height: 1.5; }
 .ndetail .norig { margin: 0 0 20px; font-size: 13px; color: var(--text-2); }
 .ndetail ul { margin: 0; padding-left: 20px; }

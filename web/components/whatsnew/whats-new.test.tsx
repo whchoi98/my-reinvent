@@ -177,6 +177,15 @@ describe("NewsBody", () => {
     expect(html).toContain('>컴퓨팅 <span class="mono">1</span></button>');
   });
 
+  it("leaves out a category with nothing in the chosen period, unless it is the chosen one", () => {
+    const items = [news("a", "2026-11-17", ["analytics"])];
+    const html = body(items);
+    expect(html).toContain('>분석 <span class="mono">1</span></button>');
+    expect(html).not.toContain(">컴퓨팅 <span");
+    const chosen = body(items, { category: "compute" });
+    expect(chosen).toContain('aria-pressed="true">컴퓨팅 <span class="mono">0</span></button>');
+  });
+
   it(`draws ${PAGE} announcements at first and offers the rest`, () => {
     const many = Array.from({ length: PAGE + 20 }, (_, position) => news(`n${position}`, position < 50 ? "2026-11-10" : "2026-11-09", ["compute"]));
     const html = body(many);
