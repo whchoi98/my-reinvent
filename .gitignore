@@ -34,7 +34,3 @@ web/public/img
 .kubeconfig
 k8s/web/.image
 k8s/pipeline/.image
-
-# values the owner puts next to the PC caption kit (site address, bucket name)
-tools/pc-captions/site.txt
-tools/pc-captions/bucket.txt

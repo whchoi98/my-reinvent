@@ -98,12 +98,12 @@ YEAR=2026 ./collect.sh
 powershell -ExecutionPolicy Bypass -File .\collect.ps1 -Year 2026
 ```
 
-끝에 나오는 문구는 세 가지다.
+받은 목록에서 YouTube 영상 주소가 아닌 줄은 버리고, 버린 줄이 있으면 `목록에서 영상 주소가 아닌 줄 N개를 뺐습니다.`라고 알려 준다. 끝에 나오는 문구는 세 가지다.
 
 | 문구 | 뜻 |
 |---|---|
 | `목록을 받지 못했습니다. 영상이 아직 없거나 주소가 틀렸습니다.` | 사이트에 목록 파일이 아직 없거나 `site.txt`의 주소가 틀렸다. 예약 실행이 실패로 쌓이지 않도록 이 경우에도 정상 종료한다. |
-| `새로 받을 영상이 없습니다.` | 목록이 비었거나 목록의 영상을 이미 받았다. 할 일이 없다. |
+| `새로 받을 영상이 없습니다.` | 목록이 비었거나 목록의 영상을 이미 받았다. 폴더에 올리지 못한 자막이 남아 있으면 이때 다시 올려 본다. |
 | `자막을 올렸습니다. 폴더의 자막 파일: N개` | 자막 N개가 `captions-2026/`에 있고 버킷에 올라갔다. 압축 파일은 만들지 않는다. |
 
 AWS CLI나 `bucket.txt`가 없거나 올리지 못하면 `captions-2026.zip`을 만들고 `결과 파일:` 줄에 위치를 알려 준다.
@@ -133,7 +133,9 @@ powershell -ExecutionPolicy Bypass -File .\schedule.ps1 -Action status
 powershell -ExecutionPolicy Bypass -File .\schedule.ps1 -Action remove
 ```
 
-Windows에서는 작업 스케줄러에 `my-reinvent-captions`라는 이름으로 등록된다. PC가 꺼져 있던 시간의 실행은 건너뛰고 다음 시각에 실행한다. 폴더를 옮기면 예약을 끄고 새 위치에서 다시 켠다.
+macOS와 Linux의 예약 실행은 `install`을 실행한 때의 `PATH`를 쓴다. `yt-dlp`나 `aws`를 새 위치에 설치했다면 `./schedule.sh install`을 다시 실행해 예약 줄을 새 `PATH`로 바꾼다. 폴더 경로나 `PATH`에 큰따옴표, 퍼센트, 달러, 역따옴표, 줄바꿈이 있으면 예약하지 않고 이유를 알려 준다.
+
+Windows에서는 작업 스케줄러에 `my-reinvent-captions`라는 이름으로 등록되고, 기록은 이 폴더의 `collect.log`에 쌓인다. PC가 꺼져 있어 놓친 실행은 PC가 다시 켜졌을 때 시작한다. 폴더를 옮기면 예약을 끄고 새 위치에서 다시 켠다. 폴더 경로에 작은따옴표가 있으면 예약하지 않는다.
 
 ### 2026 문제 해결
 
@@ -146,7 +148,8 @@ Windows에서는 작업 스케줄러에 `my-reinvent-captions`라는 이름으�
 | `aws 명령이나 버킷 이름이 없어 올리지 않습니다` | AWS CLI를 설치하고 `bucket.txt`를 만든다. 설치하지 않을 거라면 압축 파일을 전달한다. |
 | 목록은 받았는데 영상마다 `Sign in to confirm you're not a bot` | 위 2025 표와 같다. 한 시간쯤 뒤에 다시 실행한다. |
 | Windows에서 첫 실행에 오류가 남 | 아래 "Windows 첫 실행 확인"을 본다. |
-| 예약을 켰는데 `collect.log`가 안 생김 | macOS는 cron에 디스크 접근을 허용해야 할 수 있다. Linux는 `crontab -l`에 줄이 있는지 보고 `./schedule.sh status`로 확인한다. Windows는 작업 스케줄러에서 `my-reinvent-captions`의 마지막 실행 결과를 본다. |
+| 예약을 켰는데 `collect.log`가 안 생김 | `./schedule.sh status`로 줄이 있는지 보고, macOS라면 cron에 디스크 접근을 허용해야 할 수 있다. Windows는 `Get-ScheduledTask -TaskName my-reinvent-captions | Get-ScheduledTaskInfo`로 마지막 실행 결과를 본다. |
+| 예약 실행에서만 `yt-dlp를 찾지 못했습니다` | 예약은 설치한 때의 `PATH`를 쓴다. `./schedule.sh install`을 다시 실행한다. |
 
 ### Windows 첫 실행 확인
 
@@ -156,4 +159,4 @@ Windows 스크립트는 같은 동작을 PowerShell로 옮긴 것이다. 처음 
 2. `목록을 받지 못했습니다`가 나오면 `Invoke-WebRequest -UseBasicParsing <사이트 주소>/data/2026/captions-needed.txt`를 직접 실행해 오류 문구를 본다. 회사 프록시가 있으면 이 명령도 같은 이유로 막힌다.
 3. `yt-dlp`를 찾지 못하면 `winget install yt-dlp`를 한 뒤 PowerShell을 새로 연다.
 4. `aws`를 쓰려면 `aws --version`이 나오는지 먼저 본다. 안 나오면 압축 파일 방식으로 전달한다.
-5. 예약은 `schedule.ps1 -Action status`의 결과에서 `다음 실행 시간`이 6시간 안쪽인지 본다.
+5. 예약을 켠 뒤 `Get-ScheduledTask -TaskName my-reinvent-captions | Get-ScheduledTaskInfo`를 실행해 `NextRunTime`이 6시간 안쪽인지 본다. `schedule.ps1 -Action status`도 같은 값을 보여 준다.

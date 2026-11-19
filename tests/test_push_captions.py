@@ -14,9 +14,8 @@ pytestmark = pytest.mark.skipif(shutil.which("bash") is None or shutil.which("py
 # The fake aws records the call and copies what it would upload, so the test can see the staged files.
 FAKE_AWS = """#!/usr/bin/env bash
 echo "aws $*" >> "$FAKE_LOG"
-if [ -n "${FAKE_AWS_FAILS:-}" ]; then exit 255; fi
+if [ -n "${FAKE_AWS_FAILS:-}" ]; then echo "denied for secret-bucket-name" >&2; echo "secret-bucket-name" ; exit 255; fi
 mkdir -p "$FAKE_UPLOADED" && cp "$3"* "$FAKE_UPLOADED"/
-echo "$3" > "$FAKE_LOG.stage"
 """
 FAKE_TERRAFORM = "#!/usr/bin/env bash\necho \"terraform $*\" >> \"$FAKE_LOG\"\necho secret-bucket-name\n"
 
@@ -83,15 +82,6 @@ def test_a_folder_uploads_its_json3_files_and_the_year_can_be_given(push):
     assert "s3://secret-bucket-name/inbox/captions/2025/" in log.read_text()
 
 
-def test_the_temporary_folder_is_removed(push):
-    run, log, _, tmp = push
-    bundle = tmp / "c.zip"
-    make_zip(bundle, ["A1.en.json3"])
-    run(str(bundle))
-    stage = Path((Path(str(log) + ".stage")).read_text().strip().removeprefix("").split()[0])
-    assert not stage.exists()
-
-
 def test_nothing_to_upload_fails_without_calling_aws(push):
     run, log, _, tmp = push
     bundle = tmp / "empty.zip"
@@ -108,13 +98,37 @@ def test_bad_arguments(push):
     assert run(str(tmp / "missing.zip")).returncode == 1
     bundle = tmp / "c.zip"
     make_zip(bundle, ["A1.en.json3"])
-    assert run(str(bundle), "20x6").returncode == 1
+    for year in ("20x6", "26", "20266"):
+        bad = run(str(bundle), year)
+        assert bad.returncode == 1 and "four digits" in bad.stderr
 
 
-def test_an_upload_failure_is_reported_and_leaves_no_temp_folder(push):
+def test_an_upload_failure_prints_one_fixed_line_and_never_the_bucket_name(push):
     run, _, _, tmp = push
     bundle = tmp / "c.zip"
     make_zip(bundle, ["A1.en.json3"])
     result = run(str(bundle), FAKE_AWS_FAILS="1")
-    assert result.returncode != 0
+    assert result.returncode == 1
     assert "uploaded" not in result.stdout
+    assert result.stdout == ""
+    assert result.stderr.strip() == "올리지 못했습니다. 자격 증명과 네트워크를 확인한 뒤 다시 실행하세요."
+    assert "secret-bucket-name" not in result.stdout + result.stderr
+
+
+@pytest.mark.parametrize("case", ["success", "upload failure", "nothing to upload", "not a zip", "only other members"])
+def test_the_temporary_folder_is_always_removed(push, case):
+    run, _, _, tmp = push
+    scratch = tmp / "scratch"
+    scratch.mkdir()
+    extra = {"TMPDIR": str(scratch)}
+    if case == "not a zip":
+        source = tmp / "bad.zip"
+        source.write_text("this is not a zip")
+    else:
+        source = tmp / "c.zip"
+        make_zip(source, ["notes.txt", "sub/other.json"] if case in ("only other members", "nothing to upload") else ["A1.en.json3"])
+    if case == "upload failure":
+        extra["FAKE_AWS_FAILS"] = "1"
+    result = run(str(source), **extra)
+    assert (result.returncode == 0) == (case == "success")
+    assert list(scratch.iterdir()) == []

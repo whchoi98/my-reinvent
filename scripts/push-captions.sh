@@ -12,12 +12,10 @@ if [ -z "$SRC" ]; then
   echo "usage: scripts/push-captions.sh <zip or folder> [year]" >&2
   exit 1
 fi
-case "$YEAR" in
-  '' | *[!0-9]*)
-    echo "year must be a number" >&2
-    exit 1
-    ;;
-esac
+if ! [[ "$YEAR" =~ ^[0-9]{4}$ ]]; then
+  echo "year must be exactly four digits, for example 2026" >&2
+  exit 1
+fi
 
 STAGE="$(mktemp -d)"
 trap 'rm -rf "$STAGE"' EXIT
@@ -49,5 +47,9 @@ if [ "$COUNT" -eq 0 ]; then
 fi
 
 BUCKET="$(terraform -chdir="$ROOT/infra/terraform/base" output -raw content_bucket)"
-aws s3 sync "$STAGE/" "s3://$BUCKET/inbox/captions/$YEAR/" --exclude "*" --include "*.json3" --only-show-errors
+# The CLI's own error text can name the bucket, so it is not shown.
+if ! aws s3 sync "$STAGE/" "s3://$BUCKET/inbox/captions/$YEAR/" --exclude "*" --include "*.json3" --only-show-errors >/dev/null 2>&1; then
+  echo "올리지 못했습니다. 자격 증명과 네트워크를 확인한 뒤 다시 실행하세요." >&2
+  exit 1
+fi
 echo "uploaded $COUNT caption files for $YEAR"

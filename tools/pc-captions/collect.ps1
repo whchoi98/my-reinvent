@@ -53,6 +53,36 @@ function Get-FirstLine([string]$Path) {
   return ([string]$line).Trim()
 }
 
+# 2026: 받은 자막을 버킷의 받는 곳에 올린다. 성공하면 $true, 올리지 못하면 $false.
+# aws의 오류 문구에는 버킷 이름이 들어갈 수 있어 출력하지 않는다.
+function Send-Captions {
+  if ($script:Bucket -eq "") { $script:Bucket = Get-FirstLine "bucket.txt" }
+  if (-not (Get-Command aws -ErrorAction SilentlyContinue) -or $script:Bucket -eq "") {
+    Write-Host "aws 명령이나 버킷 이름이 없어 올리지 않습니다."
+    return $false
+  }
+  $ErrorActionPreference = "Continue"
+  & aws s3 sync "$Out/" "s3://$($script:Bucket)/inbox/captions/2026/" --exclude "*" --include "*.json3" --only-show-errors *> $null
+  $ok = ($LASTEXITCODE -eq 0)
+  $ErrorActionPreference = "Stop"
+  if ($ok) {
+    Write-Host "자막을 올렸습니다. 폴더의 자막 파일: $(@(Get-ChildItem -LiteralPath $Out -Filter '*.json3').Count)개"
+    return $true
+  }
+  Write-Host "올리지 못했습니다. 자격 증명과 네트워크를 확인하세요."
+  return $false
+}
+
+# 2026: 목록이 비었거나 받지 못했어도 이전에 올리지 못한 자막이 폴더에 있으면 다시 올려 본다.
+function Retry-Upload {
+  if ((Test-Path -LiteralPath $Out) -and
+      @(Get-ChildItem -LiteralPath $Out -Filter "*.json3" -ErrorAction SilentlyContinue).Count -gt 0 -and
+      (Get-Command aws -ErrorAction SilentlyContinue) -and
+      ($Bucket -ne "" -or (Get-FirstLine "bucket.txt") -ne "")) {
+    [void](Send-Captions)
+  }
+}
+
 if (Test-Path -LiteralPath ".\yt-dlp.exe") {
   $YtDlp = ".\yt-dlp.exe"
 } elseif (Get-Command yt-dlp -ErrorAction SilentlyContinue) {
@@ -67,8 +97,8 @@ if ($Year -eq "2026") {
     Write-Host "사이트 주소가 없습니다. -Site 인자에 주소를 주거나 이 폴더의 site.txt 첫 줄에 적으세요."
     exit 1
   }
-  $Site = $Site.TrimEnd("/")
-  if ($Site -notmatch '^(https://|http://127\.0\.0\.1([:/]|$)|http://localhost([:/]|$))') {
+  if ($Site.EndsWith("/")) { $Site = $Site.Substring(0, $Site.Length - 1) }
+  if ($Site -cnotmatch '^(https://.|http://(127\.0\.0\.1|localhost)(:[0-9]+)?(/.*)?$)') {
     Write-Host "사이트 주소는 https://로 시작해야 합니다."
     exit 1
   }
@@ -78,9 +108,18 @@ if ($Year -eq "2026") {
   } catch {
     Remove-Item -LiteralPath "$List.tmp" -ErrorAction SilentlyContinue
     Write-Host "목록을 받지 못했습니다. 영상이 아직 없거나 주소가 틀렸습니다."
+    Retry-Upload
     exit 0
   }
-  Move-Item -LiteralPath "$List.tmp" -Destination $List -Force
+  # 네트워크에서 받은 목록은 YouTube 영상 주소만 남긴다.
+  $lines = @(Get-Content -LiteralPath "$List.tmp" | ForEach-Object { $_.Trim() } | Where-Object { $_ -ne "" })
+  $kept = @($lines | Where-Object { $_ -cmatch '^https://www\.youtube\.com/watch\?v=[A-Za-z0-9_-]{11}$' })
+  Set-Content -LiteralPath $List -Value $kept -Encoding ascii
+  Remove-Item -LiteralPath "$List.tmp" -ErrorAction SilentlyContinue
+  $dropped = $lines.Count - $kept.Count
+  if ($dropped -gt 0) {
+    Write-Host "목록에서 영상 주소가 아닌 줄 ${dropped}개를 뺐습니다."
+  }
 }
 if (-not (Test-Path -LiteralPath $List)) {
   Write-Host "$List 파일이 없습니다."
@@ -135,6 +174,7 @@ if ($todo.Count -eq 0) {
 }
 
 if ($Year -eq "2026" -and $urls.Count -eq 0) {
+  Retry-Upload
   exit 0
 }
 
@@ -143,21 +183,10 @@ Write-Host "자막을 받은 영상: $got / $($urls.Count)"
 
 $uploaded = $false
 if ($Year -eq "2026" -and $got -gt 0) {
-  if ($Bucket -eq "") { $Bucket = Get-FirstLine "bucket.txt" }
-  if ((Get-Command aws -ErrorAction SilentlyContinue) -and $Bucket -ne "") {
-    # aws의 오류 문구에는 버킷 이름이 들어갈 수 있어 출력하지 않는다.
-    $ErrorActionPreference = "Continue"
-    & aws s3 sync "$Out/" "s3://$Bucket/inbox/captions/2026/" --exclude "*" --include "*.json3" --only-show-errors *> $null
-    $awsOk = ($LASTEXITCODE -eq 0)
-    $ErrorActionPreference = "Stop"
-    if ($awsOk) {
-      $uploaded = $true
-      Write-Host "자막을 올렸습니다. 폴더의 자막 파일: $(@(Get-ChildItem -LiteralPath $Out -Filter '*.json3').Count)개"
-    } else {
-      Write-Host "올리지 못했습니다. 자격 증명과 네트워크를 확인하세요. 압축 파일을 만듭니다."
-    }
+  if (Send-Captions) {
+    $uploaded = $true
   } else {
-    Write-Host "aws 명령이나 버킷 이름이 없어 올리지 않습니다. 압축 파일을 만듭니다."
+    Write-Host "압축 파일을 만듭니다."
   }
 }
 
