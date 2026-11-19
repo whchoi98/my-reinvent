@@ -7,23 +7,29 @@ import { DataState } from "@/components/data-state";
 import { PinButton } from "@/components/pin-button";
 import { PrefsForm } from "@/components/prefs-form";
 import { SessionRow } from "@/components/session-row";
-import { type Agenda, type AgendaDay, buildAgenda } from "@/lib/agenda";
+import type { Agenda, AgendaDay } from "@/lib/agenda";
 import { useLoad } from "@/lib/data";
 import { monthDay, weekday } from "@/lib/format";
 import { toIcs } from "@/lib/ics";
 import { type Labels, makeLabels } from "@/lib/labels";
 import { listHref } from "@/lib/links";
-import { sessionHref } from "@/lib/nav";
+import { sectionHref, sessionHref } from "@/lib/nav";
 import { type Why, rank } from "@/lib/recommend";
 import { EVENTS, type Lang, type Year, indexUrl } from "@/lib/site";
 import { type Text, text } from "@/lib/text";
 import type { IndexFile, IndexSession } from "@/lib/types";
+import { useAgenda } from "@/lib/use-agenda";
 import { useFill, usePins, usePrefs } from "@/lib/use-stored";
 
 import { agendaEvents } from "./agenda-events";
 
 /** Recommended videos the watch list adds when filling is on. */
 const WATCH_PICKS = 20;
+
+/** The route of one day on the venue map, which only 2026 has. */
+function routeHref(lang: Lang, year: Year, date: string): string | null {
+  return year === 2026 ? `${sectionHref(lang, year, "map")}?view=route&day=${date}` : null;
+}
 
 /**
  * The visitor's agenda: a day-by-day plan in a year with a schedule, a watch list otherwise. Pins and
@@ -37,12 +43,9 @@ function PlanPage({ lang, year }: { lang: Lang; year: Year }) {
   const t = text(lang);
   const { state, retry } = useLoad<IndexFile>(indexUrl(year, lang));
   const index = state.status === "ready" ? state.data : null;
-  const { pins } = usePins(year);
-  const [prefs] = usePrefs();
   const [fill, setFill] = useFill();
   const label = useMemo(() => (index ? makeLabels(index.facets) : null), [index]);
-  const ranked = useMemo(() => (index ? rank(index.sessions, prefs) : []), [index, prefs]);
-  const agenda = useMemo(() => (index ? buildAgenda(index.sessions, { pins, ranked, fill }) : null), [index, pins, ranked, fill]);
+  const agenda = useAgenda(index, year);
   const planned = agenda !== null && agenda.days.length > 0;
 
   const download = () => {
@@ -191,11 +194,13 @@ function Plan({ agenda, lang, year, label, t }: { agenda: Agenda; lang: Lang; ye
 function Day({ day, lang, year, label, t }: { day: AgendaDay; lang: Lang; year: Year; label: Labels; t: Text }) {
   const venue = (id: string | null) => (id ? label("venue", id) : "");
   const id = `day-${day.date}`;
+  const route = routeHref(lang, year, day.date);
   return (
     <section className="aday" aria-labelledby={id}>
       <h2 id={id}>
         <span className="mono">{monthDay(day.date)}</span> {weekday(day.date, lang)} <small>{t.dayCount(day.items.length)}</small>
       </h2>
+      {route && <p className="aroute"><Link prefetch={false} href={route}>{t.routeOnMap}</Link></p>}
       <ol className="panel alist">
         {day.items.map(({ session, slot, pinned, travelMin }, i) => (
           <li key={session.key}>

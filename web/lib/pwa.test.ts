@@ -50,6 +50,16 @@ describe("warmUrls", () => {
     expect(urls.some((url) => url.includes(".ko."))).toBe(false);
   });
 
+  it("warms the venue map, which exists for 2026 only", () => {
+    expect(warmUrls("ko")).toContain("/ko/2026/map");
+    expect(warmUrls("en")).toContain("/en/2026/map");
+    expect(warmUrls("ko")).not.toContain("/ko/2025/map");
+  });
+
+  it("stays within the 40 addresses the worker takes from one message", () => {
+    for (const lang of ["ko", "en"] as const) expect(warmUrls(lang).length).toBeLessThanOrEqual(40);
+  });
+
   it("holds same-origin paths only, without duplicates", () => {
     const urls = warmUrls("ko");
     for (const url of urls) {

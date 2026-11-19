@@ -155,3 +155,4 @@ terraform -chdir=infra/terraform/base destroy
 - `terraform plan -out`으로 저장한 plan 파일에는 계정 값이 들어 있다. git이 무시하지만 적용한 뒤에는 지운다.
 - 요청 로그는 `terraform -chdir=infra/terraform/edge output -raw log_bucket`의 버킷 `cloudfront/` 아래에 쌓이고 90일 뒤 지워진다. 로그에는 접속 IP가 들어 있다.
 - 콘텐츠 보안 정책은 `infra/terraform/edge/content-security-policy.txt`에 있다. Terraform, 로컬 미리보기, 배포 확인이 모두 이 파일을 읽는다.
+- 지도의 행사장 위치와 행사장 사이 이동 시간, 이동 수단은 `web/lib/venues.ts`에 있다. 이동 시간과 이동 수단은 추정값이다. AWS가 셔틀 정보를 공개하면 이 파일을 수정한다.

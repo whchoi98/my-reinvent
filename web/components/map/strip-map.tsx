@@ -79,7 +79,7 @@ const NORTH_AT = { x: MAP_SIZE.width - 24, y: 20 };
 const STRIP_NAME = "Las Vegas Blvd";
 const STRIP_HALF = 3.5;
 
-type Anchor = "start" | "middle" | "end";
+export type Anchor = "start" | "middle" | "end";
 
 const at = ([lat, lon]: [number, number]): Point => project(lat, lon);
 const round = (value: number) => Math.round(value * 10) / 10;
@@ -136,6 +136,15 @@ export function venueLabelBox(id: string, point: Point, name: string, placement:
     lineBox(id, label.x, label.nameY, textWidth(name, NAME), NAME, label.anchor),
     lineBox(id, label.x, label.countY, textWidth(count, SMALL), SMALL, label.anchor),
   ]);
+}
+
+/**
+ * Where the line of the count under a venue's name goes: its x, its baseline and its anchor. The labels leave
+ * room for it, so the route view puts its order numbers there, where it draws no count.
+ */
+export function venueCountSpot(id: string): { x: number; y: number; anchor: Anchor } {
+  const label = venueText(VENUE_POINTS.get(id)!, VENUE_LABELS[id]);
+  return { x: label.x, y: label.countY, anchor: label.anchor };
 }
 
 type StationText = { x: number; y: number; anchor: Anchor };
@@ -231,15 +240,20 @@ type Props = {
   /** Sessions per venue id; without it no counts are drawn. */
   counts?: ReadonlyMap<string, number> | null;
   onSelect: (id: string) => void;
+  /**
+   * Drawn over the Strip and under the monorail, the stations and the venues, whose names keep their halo
+   * over it (the legs of a route).
+   */
+  underlay?: ReactNode;
   /** Drawn above the venues and under the north mark and the scale (a route, say). */
   children?: ReactNode;
 };
 
 /**
- * The schematic map of the venues: the Strip, the monorail and its stations, the venues as buttons, an
- * overlay, then the north mark and the scale. Drawn in a 360 by 720 box from the positions in venues.ts.
+ * The schematic map of the venues: the Strip, an underlay, the monorail and its stations, the venues as
+ * buttons, an overlay, then the north mark and the scale. Drawn in a 360 by 720 box from the positions in venues.ts.
  */
-export function StripMap({ lang, selected, counts, onSelect, children }: Props) {
+export function StripMap({ lang, selected, counts, onSelect, underlay, children }: Props) {
   const t = text(lang);
   const name = stripName();
   const bar = scaleBarLength();
@@ -251,6 +265,7 @@ export function StripMap({ lang, selected, counts, onSelect, children }: Props) 
           {STRIP_NAME}
         </text>
       </g>
+      {underlay}
       <g aria-hidden="true">
         <polyline className="vm-rail" points={points(RAIL_POINTS)} />
         {STATIONS.map((station) => {

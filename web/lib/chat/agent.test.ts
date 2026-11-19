@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { MAX_TOOL_CALLS, runAgent, systemPrompt, type ChatModel, type ModelTurn } from "./agent";
+import { TRAVEL, VENUES } from "@/lib/venues";
+
+import { MAX_TOOL_CALLS, runAgent, systemPrompt, travelBlock, type ChatModel, type ModelTurn } from "./agent";
 import { TOOLS } from "./tools";
 import type { ChatEvent, ChatRequest } from "./types";
 
@@ -310,6 +312,46 @@ describe("narration and clean answers", () => {
 
   it("names the provider's stop reason in the error", async () => {
     await expect(run([{ turn: { stop: "other", stopReason: "max_tokens" } }]).promise).rejects.toThrow("the model stopped with max_tokens");
+  });
+});
+
+describe("systemPrompt venues and travel", () => {
+  it("names the six venues, the minutes and way for every pair, the official advice and the map page", () => {
+    for (const lang of ["ko", "en"] as const) {
+      const prompt = systemPrompt(lang, NOW);
+      for (const venue of VENUES) expect(prompt).toContain(venue.name);
+      expect(prompt).toContain("Venetian to Caesars Forum 15 min (walk)");
+      expect(prompt).toContain("Venetian to MGM Grand 35 min (monorail and a walk, or shuttle)");
+      expect(prompt).toContain("Caesars Forum to MGM Grand 30 min (monorail)");
+      // A pair the table does not name gets the default.
+      expect(prompt).toContain("Wynn/Encore to Allegiant Stadium 45 min (shuttle)");
+      // Fifteen pairs of six venues.
+      expect(travelBlock(lang).match(/ min \(/g)).toHaveLength(15);
+      expect(prompt).toContain("Venetian (Harrah's/The LINQ); ");
+      expect(prompt).toContain("Allegiant Stadium (none).");
+      expect(prompt).toContain("estimates");
+      expect(prompt).toContain("AWS advises allowing 30 to 45 minutes between venues");
+      expect(prompt).toContain("free with a badge");
+      expect(prompt).toContain(`(/${lang}/2026/map)`);
+    }
+  });
+
+  it("follows the travel table of venues.ts", () => {
+    const block = travelBlock("en");
+    for (const row of TRAVEL) {
+      const a = VENUES.findIndex((venue) => venue.id === row.a), b = VENUES.findIndex((venue) => venue.id === row.b);
+      const [north, south] = a < b ? [VENUES[a], VENUES[b]] : [VENUES[b], VENUES[a]];
+      expect(block).toContain(`${north.name} to ${south.name} ${row.minutes} min (`);
+    }
+  });
+
+  it("adds at most 1,500 characters to the prompt", () => {
+    for (const lang of ["ko", "en"] as const) {
+      const prompt = systemPrompt(lang, NOW);
+      const block = travelBlock(lang);
+      expect(prompt).toContain(`\n\n${block}\n\n`);
+      expect(prompt.length - prompt.replace(`\n\n${block}`, "").length).toBeLessThanOrEqual(1500);
+    }
   });
 });
 

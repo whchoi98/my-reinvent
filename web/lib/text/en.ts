@@ -144,6 +144,19 @@ export const en: Text = {
   modeMonorailWalkOrShuttle: "Monorail and a walk, or shuttle",
   mapOnline2025: "The 2025 sessions are online videos.",
   mapTo2026: "See the 2026 map",
+  // My route on the map
+  routeSummary: (moves: number, minutes: number, tight: number) =>
+    `${moves} ${moves === 1 ? "venue change" : "venue changes"}, about ${minutes} minutes of travel, ${tight} tight`,
+  routeFromTo: (from: string, to: string) => `${from} to ${to}`,
+  routeFree: (n: number) => `${n} min free`,
+  routeOverlap: (n: number) => `overlaps by ${n} min`,
+  routeNeed: (n: number) => `about ${n} min needed`,
+  routeTight: "Tight",
+  routeWay: "See the way in Google Maps",
+  routeNoVenue: "Venue to be announced",
+  routeEmpty: "No pinned sessions yet. Pin sessions in the list to see your route.",
+  routeNoDay: "Nothing in your agenda on this day.",
+  routeOnMap: "See the route on the map",
   // AI assistant
   chatOpen: "Open the AI assistant", chatName: "AI assistant", chatSub: "Answers questions about re:Invent and AWS",
   chatClose: "Close", chatEnlarge: "Enlarge", chatRestore: "Restore size", chatNew: "New chat",

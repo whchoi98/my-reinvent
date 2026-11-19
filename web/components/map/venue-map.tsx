@@ -6,15 +6,19 @@ import { type Dispatch, type RefObject, type SetStateAction, useEffect, useMemo,
 import { DataState } from "@/components/data-state";
 import { useLoad } from "@/lib/data";
 import { addDays, count, dayList, longMonthDay, weekday } from "@/lib/format";
+import { makeLabels } from "@/lib/labels";
 import { listHref } from "@/lib/links";
 import { sectionHref } from "@/lib/nav";
+import { dayRoute } from "@/lib/route";
 import { AWS_HOSTS, MAP_HOSTS, outsideHref } from "@/lib/safe-url";
 import { EVENTS, type Lang, type Year, indexUrl } from "@/lib/site";
 import { type Text, text } from "@/lib/text";
 import type { IndexFile, IndexSession } from "@/lib/types";
+import { useAgenda } from "@/lib/use-agenda";
 import { useQueryState } from "@/lib/use-query-state";
-import { type Mode, VENUES, type Venue, mapSearchHref, travelBetween, venueById } from "@/lib/venues";
+import { type Mode, VENUES, type Venue, mapSearchHref, modeName, travelBetween, venueById } from "@/lib/venues";
 
+import { RouteBadges, RouteEmpty, RouteLegs, RoutePanel } from "./day-route";
 import { StripMap } from "./strip-map";
 
 /** The one year whose venues the map knows. */
@@ -57,16 +61,6 @@ export function venueCounts(sessions: IndexSession[], day: string): Map<string, 
     for (const venue of VENUES) if (venues.has(venue.id)) counts.set(venue.id, (counts.get(venue.id) ?? 0) + 1);
   }
   return counts;
-}
-
-export function modeName(mode: Mode, t: Text): string {
-  switch (mode) {
-    case "walk": return t.modeWalk;
-    case "walk-or-shuttle": return t.modeWalkOrShuttle;
-    case "shuttle": return t.modeShuttle;
-    case "monorail": return t.modeMonorail;
-    case "monorail-walk-or-shuttle": return t.modeMonorailWalkOrShuttle;
-  }
 }
 
 /** The order of the ways to travel under the matrix: on foot first. */
@@ -147,10 +141,23 @@ type BodyProps = { index: IndexFile; query: MapQuery; onChange: Dispatch<SetStat
 /** Where the keyboard focus goes after a choice in the side column, whose control goes away with it. */
 const TO_PANEL = "panel";
 
-/** The day chips, the map beside the venue list or the chosen venue, and the matrix of travel times. */
+/**
+ * The day chips, the map beside the venue list or the chosen venue, and the matrix of travel times. In the
+ * route view the map draws the route of one day of the visitor's agenda and the side lists it in words.
+ */
 export function MapBody({ index, query, onChange, lang }: BodyProps) {
   const t = text(lang);
+  const routeView = query.view === "route";
   const counts = useMemo(() => venueCounts(index.sessions, query.day), [index.sessions, query.day]);
+  // The same agenda as the agenda page; computed only for the route view.
+  const agenda = useAgenda(routeView ? index : null, MAP_YEAR);
+  const label = useMemo(() => makeLabels(index.facets), [index.facets]);
+  // Without a chosen day, the first day of the agenda.
+  const routeDay = query.day || (agenda?.days[0]?.date ?? "");
+  const route = useMemo(() => {
+    const day = agenda?.days.find((candidate) => candidate.date === routeDay);
+    return day ? dayRoute(day) : null;
+  }, [agenda, routeDay]);
   const venue = venueById(query.venue);
   const heading = useRef<HTMLHeadingElement>(null);
   const list = useRef<HTMLUListElement>(null);
@@ -160,7 +167,7 @@ export function MapBody({ index, query, onChange, lang }: BodyProps) {
     focusNext.current = null;
     if (target === TO_PANEL) heading.current?.focus();
     else if (target) list.current?.querySelector<HTMLButtonElement>(`[data-venue="${target}"]`)?.focus();
-  }, [query.venue]);
+  }, [query.venue, query.view]);
 
   const setDay = (day: string) => onChange((current) => ({ ...current, day }));
   // On the map a venue is a toggle: pressing the chosen one again clears the choice.
@@ -173,27 +180,44 @@ export function MapBody({ index, query, onChange, lang }: BodyProps) {
     focusNext.current = query.venue;
     onChange((current) => ({ ...current, venue: "" }));
   };
+  // In the route view a venue on the map opens the venue view with that venue chosen.
+  const open = (id: string) => {
+    focusNext.current = TO_PANEL;
+    onChange((current) => ({ ...current, view: "venues", venue: id }));
+  };
+  const chosenDay = routeView ? routeDay : query.day;
 
   return (
     <>
       <div className="chips mdays" role="group" aria-label={t.facetDay}>
-        <button type="button" className="chip" aria-pressed={query.day === ""} onClick={() => setDay("")}>{t.mapAllDays}</button>
+        {/* A route is drawn for one day, so the route view has no chip for the whole week. */}
+        {!routeView && <button type="button" className="chip" aria-pressed={query.day === ""} onClick={() => setDay("")}>{t.mapAllDays}</button>}
         {MAP_DAYS.map((day) => (
-          <button key={day} type="button" className="chip" aria-pressed={query.day === day} onClick={() => setDay(day)}>{dayName(day, lang, index)}</button>
+          <button key={day} type="button" className="chip" aria-pressed={chosenDay === day} onClick={() => setDay(day)}>{dayName(day, lang, index)}</button>
         ))}
       </div>
       <div className="mgrid">
         <figure className="mfig">
           <div className="panel mbox">
-            <StripMap lang={lang} selected={venue?.id ?? null} counts={counts} onSelect={toggle} />
+            {routeView
+              ? (
+                <StripMap lang={lang} selected={null} onSelect={open} underlay={route && <RouteLegs route={route} t={t} />}>
+                  {route && <RouteBadges route={route} />}
+                </StripMap>
+              )
+              : <StripMap lang={lang} selected={venue?.id ?? null} counts={counts} onSelect={toggle} />}
           </div>
           <figcaption>{t.mapNote} <span lang="en">{CREDIT}</span></figcaption>
         </figure>
         <div className="mside">
-          {venue
-            ? <VenuePanel venue={venue} n={counts.get(venue.id) ?? 0} day={query.day} dayLabel={query.day ? dayName(query.day, lang, index) : null}
-              lang={lang} t={t} heading={heading} onClear={clear} />
-            : <VenueList counts={counts} t={t} list={list} onPick={pick} />}
+          {routeView
+            ? (!agenda || agenda.days.length === 0
+              ? <RouteEmpty lang={lang} t={t} />
+              : <RoutePanel route={route} dayLabel={dayName(routeDay, lang, index)} label={label} lang={lang} t={t} />)
+            : venue
+              ? <VenuePanel venue={venue} n={counts.get(venue.id) ?? 0} day={query.day} dayLabel={query.day ? dayName(query.day, lang, index) : null}
+                lang={lang} t={t} heading={heading} onClear={clear} />
+              : <VenueList counts={counts} t={t} list={list} onPick={pick} />}
         </div>
       </div>
       <Matrix t={t} />

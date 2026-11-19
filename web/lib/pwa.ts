@@ -19,6 +19,8 @@ export function warmUrls(lang: Lang): string[] {
       newsIndexUrl(year),
     );
   }
+  // Only 2026 has the venue map; it reads the index of 2026, which is warmed above.
+  urls.push(`/${lang}/2026/map`);
   return [...new Set(urls)];
 }
 

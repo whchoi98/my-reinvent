@@ -362,10 +362,12 @@ describe("MapBody", () => {
     expect(en).toContain("© OpenStreetMap contributors");
   });
 
-  it("keeps the venue view in the route view for now", () => {
+  it("draws the route view in place of the venue list", () => {
     const html = body({ view: "route" });
     expect(html).toContain("<svg");
-    expect(html.match(/class="vrow"/g)).toHaveLength(6);
+    expect(html).not.toContain('class="vrow"');
+    // Nothing is pinned in this browser-less render: the route view asks for pins.
+    expect(html).toContain("담은 세션이 없습니다.");
   });
 });
 

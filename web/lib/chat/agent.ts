@@ -1,5 +1,8 @@
+import { sectionHref } from "@/lib/nav";
 import type { Prefs } from "@/lib/recommend";
 import type { Lang } from "@/lib/site";
+import { text } from "@/lib/text";
+import { VENUES, modeName, travelBetween } from "@/lib/venues";
 
 import { TOOLS, type ToolDefinition } from "./tools";
 import type { ChatEvent, ChatRequest, ToolName } from "./types";
@@ -60,6 +63,26 @@ function clock(now: Date): string {
   return `The current time is ${now.toISOString().slice(0, 16).replace("T", " ")} UTC (${day("Asia/Seoul")} in Seoul, ${day("America/Los_Angeles")} in Las Vegas).`;
 }
 
+/**
+ * The venues of 2026 and the estimated travel between every pair, written from venues.ts, so the assistant
+ * answers travel questions with the numbers of the map and sends the visitor there.
+ */
+export function travelBlock(lang: Lang): string {
+  const en = text("en");
+  const venues = VENUES.map((venue) => `${venue.name} (${venue.station ?? "none"})`);
+  const pairs = VENUES.flatMap((a, i) => VENUES.slice(i + 1).flatMap((b) => {
+    const travel = travelBetween(a.id, b.id);
+    return travel ? [`${a.name} to ${b.name} ${travel.minutes} min (${modeName(travel.mode, en).toLowerCase()})`] : [];
+  }));
+  return [
+    "Venues and travel at re:Invent 2026:",
+    `- The six venues, north to south, with the nearest monorail station: ${venues.join("; ")}.`,
+    `- Door-to-door minutes and the suggested way, either direction: ${pairs.join("; ")}.`,
+    "- All times are estimates. AWS advises allowing 30 to 45 minutes between venues; shuttles and the monorail are free with a badge, and live shuttle times are in the official app. Never invent shuttle routes or times.",
+    `- For a travel question, say the times are estimates and link this site's map page as [title](${sectionHref(lang, 2026, "map")}).`,
+  ].join("\n");
+}
+
 export function systemPrompt(lang: Lang, now: Date, prefs?: Prefs): string {
   const answerLanguage =
     lang === "ko"
@@ -81,6 +104,8 @@ export function systemPrompt(lang: Lang, now: Date, prefs?: Prefs): string {
     "- Use each `link` exactly as the tool result gives it. Links to sessions start with `/` and never get a domain. Links to AWS pages may be used only when a tool result contains that exact URL (aws.amazon.com or docs.aws.amazon.com); never write any other URL.",
     "- For an announcement, link its title to the \"page\" path from the tool result (this site's write-up). Give the AWS address (\"url\") only when the visitor asks for the original.",
     "- Markdown lists are fine. Do not use tables or headings (#).",
+    "",
+    travelBlock(lang),
     "",
     "Scope:",
     "- Answer questions about re:Invent, AWS and cloud technology. Decline any other request in one sentence.",

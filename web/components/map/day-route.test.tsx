@@ -1,0 +1,326 @@
+import { renderToStaticMarkup } from "react-dom/server";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+import { AgendaView } from "@/components/agenda/agenda";
+import type { AgendaDay, AgendaItem } from "@/lib/agenda";
+import type { Loaded } from "@/lib/data";
+import { session, slot } from "@/lib/fixtures";
+import { makeLabels } from "@/lib/labels";
+import { listHref } from "@/lib/links";
+import { EMPTY_PREFS, type Prefs } from "@/lib/recommend";
+import { dayRoute } from "@/lib/route";
+import { MAP_HOSTS, outsideHref } from "@/lib/safe-url";
+import { text } from "@/lib/text";
+import type { IndexFile, Slot } from "@/lib/types";
+import { MAP_SIZE, VENUES, mapWalkHref, project, venueById } from "@/lib/venues";
+
+import { RouteBadges, RouteEmpty, RouteLegs, RoutePanel, badgeAt, legLines, routeBadges } from "./day-route";
+import { type Box, labelBoxes, markerBoxes, venueCountSpot } from "./strip-map";
+import { type MapQuery, MapBody, parseMapQuery } from "./venue-map";
+
+vi.mock("next/link", () => ({ default: ({ href, children, prefetch: _, ...rest }: { href: string; prefetch?: boolean; children: React.ReactNode }) => <a href={href} {...rest}>{children}</a> }));
+
+// The index and the visitor's stored choices are the inputs of both screens; the test decides them.
+const hook = vi.hoisted(() => ({ state: { status: "loading" } as unknown }));
+vi.mock("@/lib/data", async (original) => ({
+  ...(await original<typeof import("@/lib/data")>()),
+  useLoad: () => ({ state: hook.state, retry: () => {} }),
+}));
+const stored = vi.hoisted(() => ({ pins: new Set<string>(), prefs: null as Prefs | null, fill: false }));
+vi.mock("@/lib/use-stored", () => ({
+  usePins: () => ({ pins: stored.pins, toggle: () => {} }),
+  usePrefs: () => [stored.prefs, () => {}],
+  useFill: () => [stored.fill, () => {}],
+}));
+
+const at = (date: string, start: string, end: string, venue: string | null, room: string | null = null): Slot => ({ ...slot(date, start, end, venue), room });
+function item(code: string, when: Slot): AgendaItem {
+  return { session: session(code, { times: [when] }), slot: when, pinned: true, travelMin: 0 };
+}
+
+// Venetian, then MGM Grand with too little time, back to Venetian, a session without a venue, one at various places.
+const TUESDAY: AgendaDay = {
+  date: "2026-12-01",
+  items: [
+    item("A1", at("2026-12-01", "09:00", "10:00", "venetian", "Venetian | Level 2 | Lando 4201")),
+    item("A2", at("2026-12-01", "10:25", "11:25", "mgm-grand")),
+    item("A3", at("2026-12-01", "13:00", "14:00", "venetian")),
+    item("A4", at("2026-12-01", "14:30", "15:00", null)),
+    item("A5", at("2026-12-01", "15:30", "16:00", "various-locations")),
+  ],
+};
+// The second session starts before the first one ends.
+const OVERLAP: AgendaDay = {
+  date: "2026-12-03",
+  items: [item("B1", at("2026-12-03", "09:00", "10:30", "venetian")), item("B2", at("2026-12-03", "10:00", "11:00", "caesars-forum"))],
+};
+const FACETS: IndexFile["facets"] = {
+  topic: [], service: [], role: [], industry: [], interest: [], type: [], level: [],
+  venue: [...VENUES.map((venue) => ({ id: venue.id, label: venue.name })), { id: "various-locations", label: "여러 장소" }],
+  day: [{ id: "2026-11-30", label: "11월 30일 (월)" }, { id: "2026-12-01", label: "12월 1일 (화)" }, { id: "2026-12-02", label: "12월 2일 (수)" }],
+};
+const label = makeLabels(FACETS);
+const unescape = (value: string) => value.replaceAll("&amp;", "&").replaceAll("&#x27;", "'");
+
+const panel = (day: AgendaDay, lang: "ko" | "en" = "ko") =>
+  unescape(renderToStaticMarkup(<RoutePanel route={dayRoute(day)} dayLabel="Tuesday" label={label} lang={lang} t={text(lang)} />));
+
+describe("RoutePanel", () => {
+  it("sums up the day in one line in both languages", () => {
+    expect(panel(TUESDAY)).toContain("행사장 이동 2번, 이동 시간 약 70분, 빠듯한 이동 1번");
+    expect(panel(TUESDAY, "en")).toContain("2 venue changes, about 70 minutes of travel, 1 tight");
+    const one: AgendaDay = { date: "2026-12-01", items: TUESDAY.items.slice(1, 3) };
+    expect(panel(one, "en")).toContain("1 venue change, about 35 minutes of travel, 0 tight");
+  });
+
+  it("lists the stops in order with the time, the code and title linked to the session, the venue and the room", () => {
+    const html = panel(TUESDAY);
+    const stops = [...html.matchAll(/<div class="rstop">(.*?)<\/div><\/div>/g)].map((match) => match[1]);
+    expect(stops).toHaveLength(5);
+    expect(stops[0]).toContain('<span class="rnum">1</span>');
+    expect(stops[0]).toContain(">09:00 – 10:00</time>");
+    expect(stops[0]).toContain('<a href="/ko/2026/sessions/2026-A1"><span class="mono">A1</span> Title A1</a>');
+    expect(stops[0]).toContain('<p class="rplace">Venetian<small>Venetian | Level 2 | Lando 4201</small></p>');
+    expect(stops[1]).toContain('<p class="rplace">MGM Grand</p>');
+    expect(stops[3]).toContain('<p class="rplace">장소 미정</p>');
+    // A venue the map does not know keeps the name the session list gives it.
+    expect(stops[4]).toContain('<p class="rplace">여러 장소</p>');
+    expect(panel(TUESDAY, "en")).toContain('<p class="rplace">Venue to be announced</p>');
+    expect(panel(TUESDAY, "en")).toContain('<a href="/en/2026/sessions/2026-A2">');
+  });
+
+  it("puts a leg row between two stops at different venues, with the free and the needed time and the way", () => {
+    const html = panel(TUESDAY);
+    const legs = [...html.matchAll(/<p class="rleg[^"]*">(.*?)<\/p>/g)].map((match) => match[1].replace(/<a [^>]*>.*?<\/a>/, "").trim());
+    expect(legs).toEqual([
+      '<span class="rtag">빠듯함</span> Venetian에서 MGM Grand로 · 여유 25분, 필요 약 35분 · 모노레일과 걷기, 또는 셔틀',
+      "MGM Grand에서 Venetian으로 · 여유 95분, 필요 약 35분 · 모노레일과 걷기, 또는 셔틀",
+    ]);
+    // The leg row sits in the list item of the stop it leads to.
+    expect(html.indexOf("Venetian에서 MGM Grand로")).toBeGreaterThan(html.indexOf("Title A1"));
+    expect(html.indexOf("Venetian에서 MGM Grand로")).toBeLessThan(html.indexOf("Title A2"));
+    const en = [...panel(TUESDAY, "en").matchAll(/<p class="rleg[^"]*">(.*?)<\/p>/g)].map((match) => match[1].replace(/<a [^>]*>.*?<\/a>/, "").trim());
+    expect(en[0]).toBe('<span class="rtag">Tight</span> Venetian to MGM Grand · 25 min free, about 35 min needed · Monorail and a walk, or shuttle');
+    expect(en[1]).toBe("MGM Grand to Venetian · 95 min free, about 35 min needed · Monorail and a walk, or shuttle");
+  });
+
+  it("marks a tight leg with a visible word, not with colour alone", () => {
+    const html = panel(TUESDAY);
+    expect(html.match(/<p class="rleg tight">/g)).toHaveLength(1);
+    expect(html.match(/<span class="rtag">빠듯함<\/span>/g)).toHaveLength(1);
+  });
+
+  it("says how much two stops overlap in place of the free time", () => {
+    expect(panel(OVERLAP)).toContain('<span class="rtag">빠듯함</span> Venetian에서 Caesars Forum으로 · 겹침 30분, 필요 약 15분 · 걷기');
+    expect(panel(OVERLAP, "en")).toContain('<span class="rtag">Tight</span> Venetian to Caesars Forum · overlaps by 30 min, about 15 min needed · Walk');
+  });
+
+  it("links each leg to the walking way in Google Maps, through the allow list, in a new tab", () => {
+    const html = panel(TUESDAY);
+    const links = [...html.matchAll(/<a href="([^"]*)" target="_blank" rel="noopener noreferrer">Google 지도에서 길 보기<\/a>/g)].map((match) => match[1]);
+    const venetian = venueById("venetian")!, mgm = venueById("mgm-grand")!;
+    expect(links).toEqual([mapWalkHref(venetian, mgm), mapWalkHref(mgm, venetian)]);
+    for (const link of links) expect(outsideHref(link, MAP_HOSTS)).toBe(link);
+    expect(panel(TUESDAY, "en")).toContain('rel="noopener noreferrer">See the way in Google Maps</a>');
+  });
+
+  it("says in one line when the day has no stops", () => {
+    const html = renderToStaticMarkup(<RoutePanel route={null} dayLabel="11월 30일 (월)" label={label} lang="ko" t={text("ko")} />);
+    expect(html).toContain("<h2 id=\"mroute-h\">11월 30일 (월)</h2>");
+    expect(html).toContain("이 날짜에는 담은 일정이 없습니다.");
+    expect(html).not.toContain("rlist");
+    expect(renderToStaticMarkup(<RoutePanel route={null} dayLabel="Mon" label={label} lang="en" t={text("en")} />)).toContain("Nothing in your agenda on this day.");
+  });
+});
+
+describe("RouteEmpty", () => {
+  it("asks for pins and links to the session list", () => {
+    const ko = renderToStaticMarkup(<RouteEmpty lang="ko" t={text("ko")} />);
+    expect(ko).toContain("담은 세션이 없습니다. 세션 목록에서 세션을 담으면 동선이 그려집니다.");
+    expect(ko).toContain(`href="${listHref("ko", 2026)}"`);
+    expect(ko).toContain(">세션 찾기</a>");
+    const en = renderToStaticMarkup(<RouteEmpty lang="en" t={text("en")} />);
+    expect(en).toContain("No pinned sessions yet. Pin sessions in the list to see your route.");
+    expect(en).toContain(`href="${listHref("en", 2026)}"`);
+  });
+});
+
+describe("route on the map", () => {
+  const overlap = (a: Box, b: Box) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
+  const legsSvg = (day: AgendaDay) => renderToStaticMarkup(<svg><RouteLegs route={dayRoute(day)} t={text("ko")} /></svg>);
+
+  it("puts the order numbers of the stops at each venue in one badge", () => {
+    expect(routeBadges(dayRoute(TUESDAY)).map((badge) => [badge.id, badge.label])).toEqual([["venetian", "1, 3"], ["mgm-grand", "2"]]);
+    const html = renderToStaticMarkup(<svg><RouteBadges route={dayRoute(TUESDAY)} /></svg>);
+    expect(html).toContain('<g aria-hidden="true">');
+    expect(html.match(/<g class="vm-badge">/g)).toHaveLength(2);
+    expect(html).toContain(">1, 3</text>");
+  });
+
+  it("draws one line with an arrowhead per leg, the tight one dashed and thicker with a title", () => {
+    const html = legsSvg(TUESDAY);
+    expect(html).toContain('<g class="vm-route" aria-hidden="true">');
+    expect(html.match(/<line /g)).toHaveLength(2);
+    expect(html.match(/<path d="M[^"]*Z"/g)).toHaveLength(2);
+    expect(html.match(/<g class="vm-leg tight">/g)).toHaveLength(1);
+    expect(html.match(/<g class="vm-leg">/g)).toHaveLength(1);
+    expect(html).toContain('<g class="vm-leg tight"><title>빠듯함: Venetian에서 MGM Grand로</title><line ');
+  });
+
+  it("keeps two legs between the same venues in opposite directions apart, ending outside the marks", () => {
+    const [there, back] = legLines(dayRoute(TUESDAY));
+    expect([there.from.id, there.to.id, back.from.id, back.to.id]).toEqual(["venetian", "mgm-grand", "mgm-grand", "venetian"]);
+    // Parallel, on either side of the line between the two centres.
+    const a = project(36.1217, -115.1693), b = project(36.1046, -115.165);
+    const side = (p: { x: number; y: number }) => (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x);
+    expect(Math.sign(side(there.start))).toBe(-Math.sign(side(back.start)));
+    const apart = Math.abs(side(there.start) - side(back.start)) / Math.hypot(b.x - a.x, b.y - a.y);
+    expect(apart).toBeGreaterThanOrEqual(4);
+    for (const line of [there, back]) {
+      for (const venue of [line.from, line.to]) {
+        const centre = project(venue.lat, venue.lon);
+        for (const point of [line.start, ...line.head]) expect(Math.hypot(point.x - centre.x, point.y - centre.y)).toBeGreaterThan(13.5);
+      }
+    }
+    // A leg without its opposite runs on the line between the centres.
+    const [alone] = legLines(dayRoute(OVERLAP));
+    const p = project(36.1217, -115.1693), q = project(36.119, -115.1662);
+    expect(Math.abs((q.x - p.x) * (alone.start.y - p.y) - (q.y - p.y) * (alone.start.x - p.x))).toBeLessThan(1e-6);
+  });
+
+  it("draws a leg once per direction, tight when any of its legs is", () => {
+    const zigzag: AgendaDay = {
+      date: "2026-12-01",
+      items: [
+        item("C1", at("2026-12-01", "09:00", "10:00", "venetian")),
+        item("C2", at("2026-12-01", "10:05", "11:00", "caesars-forum")),
+        item("C3", at("2026-12-01", "12:00", "13:00", "venetian")),
+        item("C4", at("2026-12-01", "14:00", "15:00", "caesars-forum")),
+      ],
+    };
+    const lines = legLines(dayRoute(zigzag));
+    expect(lines.map((line) => [line.from.id, line.to.id, line.tight])).toEqual([["venetian", "caesars-forum", true], ["caesars-forum", "venetian", false]]);
+  });
+
+  for (const lang of ["ko", "en"] as const) {
+    it(`keeps a badge of three numbers clear of the other names and marks, inside the map (${lang})`, () => {
+      const badges = VENUES.map((venue) => badgeAt(venue.id, "1, 3, 5"));
+      for (const badge of badges) {
+        for (const other of labelBoxes(lang)) if (other.id !== `venue:${badge.id}`) expect(overlap(badge.box, other), `${badge.id} / ${other.id}`).toBe(false);
+        for (const mark of markerBoxes()) expect(overlap(badge.box, mark), `${badge.id} / marker ${mark.id}`).toBe(false);
+        for (const another of badges) if (another !== badge) expect(overlap(badge.box, another.box)).toBe(false);
+        expect(badge.box.left).toBeGreaterThanOrEqual(0);
+        expect(badge.box.right).toBeLessThanOrEqual(MAP_SIZE.width);
+        expect(badge.box.bottom).toBeLessThanOrEqual(MAP_SIZE.height);
+        // Under the venue's own name: below the descenders of its 13 px letters, 15 units over the count line.
+        expect(badge.box.top).toBeGreaterThan(venueCountSpot(badge.id).y - 15 + 0.25 * 13);
+      }
+    });
+  }
+});
+
+// Pinned sessions over two days, with room to travel, and one that a preference recommends.
+const SESSIONS = [
+  session("P1", { times: [at("2026-12-01", "09:00", "10:00", "venetian")] }),
+  session("P2", { times: [at("2026-12-01", "11:00", "12:00", "mgm-grand")] }),
+  session("P3", { times: [at("2026-12-02", "10:00", "11:00", "caesars-forum")] }),
+  session("R1", { times: [at("2026-12-01", "14:00", "15:00", "mgm-grand")], topics: ["ai"] }),
+];
+const INDEX: IndexFile = { year: 2026, lang: "ko", generatedAt: "2026-11-19T00:00:00+00:00", sessions: SESSIONS, facets: FACETS };
+const NONE: MapQuery = { view: "venues", day: "", venue: "" };
+const body = (query: Partial<MapQuery> = {}, lang: "ko" | "en" = "ko") =>
+  unescape(renderToStaticMarkup(<MapBody index={INDEX} query={{ ...NONE, ...query }} onChange={() => {}} lang={lang} />));
+const svgOf = (html: string) => html.slice(html.indexOf("<svg"), html.indexOf("</svg>") + 6);
+const chips = (html: string) => [...html.matchAll(/<button type="button" class="chip" aria-pressed="(true|false)">([^<]*)<\/button>/g)].map((match) => [match[2], match[1]]);
+
+beforeEach(() => {
+  hook.state = { status: "loading" };
+  stored.pins = new Set(["2026-P1", "2026-P2", "2026-P3"]);
+  stored.prefs = EMPTY_PREFS;
+  stored.fill = false;
+});
+
+describe("MapBody in the route view", () => {
+  it("shows the first day of the agenda when no day is chosen, with day chips but no chip for the whole week", () => {
+    const html = body({ view: "route" });
+    expect(chips(html)).toEqual([
+      ["11월 29일 (일)", "false"], ["11월 30일 (월)", "false"], ["12월 1일 (화)", "true"],
+      ["12월 2일 (수)", "false"], ["12월 3일 (목)", "false"], ["12월 4일 (금)", "false"],
+    ]);
+    expect(html).toContain('<h2 id="mroute-h">12월 1일 (화)</h2>');
+    expect(html).toContain("Venetian에서 MGM Grand로 · 여유 60분, 필요 약 35분 · 모노레일과 걷기, 또는 셔틀");
+    expect(html).not.toContain('class="vrow"');
+  });
+
+  it("draws the legs under the venues and the badges over them, without the session counts", () => {
+    const svg = svgOf(body({ view: "route" }));
+    const firstVenue = svg.indexOf('role="button"');
+    expect(svg.indexOf('class="vm-route"')).toBeGreaterThan(svg.indexOf('class="vm-strip"'));
+    expect(svg.indexOf('class="vm-route"')).toBeLessThan(svg.indexOf('class="vm-rail"'));
+    expect(svg.indexOf('class="vm-route"')).toBeLessThan(firstVenue);
+    expect(svg.indexOf('class="vm-badge"')).toBeGreaterThan(svg.lastIndexOf('role="button"'));
+    expect(svg).not.toContain("세션");
+    expect(svg).not.toContain('class="vm-dot"');
+  });
+
+  it("shows the chosen day, and one line for a day without stops", () => {
+    const wednesday = body({ view: "route", day: "2026-12-02" });
+    expect(wednesday).toContain("Title P3");
+    expect(wednesday).not.toContain("Title P1");
+    expect(wednesday).toContain("행사장 이동 0번, 이동 시간 약 0분, 빠듯한 이동 0번");
+    const monday = body({ view: "route", day: "2026-11-30" });
+    expect(monday).toContain("이 날짜에는 담은 일정이 없습니다.");
+    expect(chips(monday).filter(([, pressed]) => pressed === "true")).toEqual([["11월 30일 (월)", "true"]]);
+    expect(svgOf(monday)).not.toContain('class="vm-route"');
+  });
+
+  it("asks for pins when the agenda is empty", () => {
+    stored.pins = new Set();
+    const html = body({ view: "route" });
+    expect(html).toContain("담은 세션이 없습니다. 세션 목록에서 세션을 담으면 동선이 그려집니다.");
+    expect(html).toContain(`href="${listHref("ko", 2026)}"`);
+    expect(chips(html)).toHaveLength(6);
+  });
+
+  it("follows the fill setting, as the agenda does", () => {
+    stored.prefs = { ...EMPTY_PREFS, topics: ["ai"] };
+    expect(body({ view: "route" })).not.toContain("Title R1");
+    stored.fill = true;
+    const filled = body({ view: "route" });
+    expect(filled).toContain("Title R1");
+    expect(filled).toContain("행사장 이동 1번");
+  });
+
+  it("leaves the venue view as it was", () => {
+    const html = body();
+    expect(html.match(/class="vrow"/g)).toHaveLength(6);
+    expect(html).toContain('<button type="button" class="chip" aria-pressed="true">전체</button>');
+    expect(html).not.toContain("vm-route");
+    expect(html).not.toContain("vm-badge");
+  });
+});
+
+describe("agenda page", () => {
+  const page = (lang: "ko" | "en") => unescape(renderToStaticMarkup(<AgendaView lang={lang} year={2026} />));
+
+  it("links each day to its route on the map", () => {
+    hook.state = { status: "ready", data: INDEX } satisfies Loaded<IndexFile>;
+    const ko = page("ko");
+    const links = [...ko.matchAll(/<a href="([^"]*)">지도에서 동선 보기<\/a>/g)].map((match) => match[1]);
+    expect(links).toEqual(["/ko/2026/map?view=route&day=2026-12-01", "/ko/2026/map?view=route&day=2026-12-02"]);
+    expect(parseMapQuery(links[0].slice(links[0].indexOf("?")))).toEqual({ view: "route", day: "2026-12-01", venue: "" });
+    expect(page("en")).toContain('<a href="/en/2026/map?view=route&day=2026-12-01">See the route on the map</a>');
+  });
+
+  it("shows the same days and sessions as the route view", () => {
+    hook.state = { status: "ready", data: INDEX } satisfies Loaded<IndexFile>;
+    stored.prefs = { ...EMPTY_PREFS, topics: ["ai"] };
+    stored.fill = true;
+    const agenda = page("ko");
+    const route = body({ view: "route", day: "2026-12-01" });
+    for (const code of ["P1", "P2", "R1"]) {
+      expect(agenda).toContain(`Title ${code}`);
+      expect(route).toContain(`Title ${code}`);
+    }
+  });
+});

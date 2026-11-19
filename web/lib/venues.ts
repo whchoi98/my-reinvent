@@ -4,6 +4,8 @@
  * the bottom is the one place where pairs, minutes and modes are kept.
  */
 
+import type { Text } from "./text";
+
 export type Mode = "walk" | "walk-or-shuttle" | "shuttle" | "monorail" | "monorail-walk-or-shuttle";
 export type Venue = { id: string; name: string; lat: number; lon: number; station: string | null };
 export type Point = { x: number; y: number };
@@ -101,6 +103,17 @@ export function travelBetween(from: string | null, to: string | null): { minutes
 /** The suggested way to get from one venue to another, null when no move is needed. */
 export function travelMode(from: string | null, to: string | null): Mode | null {
   return travelBetween(from, to)?.mode ?? null;
+}
+
+/** The words for a way to travel, as the map, the route and the assistant write it. */
+export function modeName(mode: Mode, t: Text): string {
+  switch (mode) {
+    case "walk": return t.modeWalk;
+    case "walk-or-shuttle": return t.modeWalkOrShuttle;
+    case "shuttle": return t.modeShuttle;
+    case "monorail": return t.modeMonorail;
+    case "monorail-walk-or-shuttle": return t.modeMonorailWalkOrShuttle;
+  }
 }
 
 const coord = (venue: Venue) => `${venue.lat.toFixed(4)}%2C${venue.lon.toFixed(4)}`;

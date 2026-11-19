@@ -141,6 +141,19 @@ export const ko = {
   modeMonorailWalkOrShuttle: "모노레일과 걷기, 또는 셔틀",
   mapOnline2025: "2025년은 온라인 영상으로 제공됩니다.",
   mapTo2026: "2026 지도 보기",
+  // My route on the map
+  routeSummary: (moves: number, minutes: number, tight: number) => `행사장 이동 ${moves}번, 이동 시간 약 ${minutes}분, 빠듯한 이동 ${tight}번`,
+  // "으로" after a name that ends in the sound of ㄴ or ㅁ (Venetian, Caesars Forum, Allegiant Stadium), "로" otherwise.
+  routeFromTo: (from: string, to: string) => `${from}에서 ${to}${/[mn]$/i.test(to) ? "으로" : "로"}`,
+  routeFree: (n: number) => `여유 ${n}분`,
+  routeOverlap: (n: number) => `겹침 ${n}분`,
+  routeNeed: (n: number) => `필요 약 ${n}분`,
+  routeTight: "빠듯함",
+  routeWay: "Google 지도에서 길 보기",
+  routeNoVenue: "장소 미정",
+  routeEmpty: "담은 세션이 없습니다. 세션 목록에서 세션을 담으면 동선이 그려집니다.",
+  routeNoDay: "이 날짜에는 담은 일정이 없습니다.",
+  routeOnMap: "지도에서 동선 보기",
   // AI assistant
   chatOpen: "AI 도우미 열기", chatName: "AI 도우미", chatSub: "re:Invent와 AWS 질문에 답합니다",
   chatClose: "닫기", chatEnlarge: "확대", chatRestore: "원래 크기", chatNew: "새 대화",
