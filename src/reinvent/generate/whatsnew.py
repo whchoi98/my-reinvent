@@ -59,7 +59,11 @@ def work_key(year: int) -> str:
 
 
 def public_id(entry: dict) -> str:
-    return entry["id"].split("#")[-1]
+    """The id an announcement has on the site: a file name and part of an address, so lower case.
+
+    The feed's ids are lower case with a few exceptions ("launch-e4he9rY1WJhUQPJNQ2KCHj", 15 in 2025).
+    """
+    return entry["id"].split("#")[-1].lower()
 
 
 def body_text(entry: dict) -> str:

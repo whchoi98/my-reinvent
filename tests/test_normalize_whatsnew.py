@@ -202,7 +202,7 @@ def test_republish_removes_files_of_gone_items_and_empty_months(tmp_path):
     assert store.read_json("public/data/whatsnew/2026.json") == {"keep": True}
 
 
-UNUSABLE = ("../escape", "Upper", "a/b", "", "x" * 161, "dot.name", "space name", "line-end\n")
+UNUSABLE = ("../escape", "a/b", "", "x" * 161, "dot.name", "space name", "line-end\n")
 
 
 def test_an_announcement_with_an_unusable_id_is_left_out_of_every_file(tmp_path):
@@ -244,3 +244,25 @@ def test_an_unusable_id_never_becomes_part_of_a_key(tmp_path):
     assert unusable_ids(raw) == list(UNUSABLE)
     assert unusable_ids(RAW) == []
     assert build_whatsnew(raw) == build_whatsnew({**RAW, "items": [raw_item("fine")]})
+
+
+def test_a_mixed_case_id_is_published_in_lower_case(tmp_path):
+    # Fifteen announcements of 2025 have ids such as "launch-e4he9rY1WJhUQPJNQ2KCHj".
+    from reinvent.generate.whatsnew import public_id
+    from reinvent.normalize.whatsnew import build_whatsnew_files, unusable_ids
+
+    mixed = {**raw_item("fine"), "id": "whats-new-v2#launch-e4he9rY1WJhUQPJNQ2KCHj"}
+    assert public_id(mixed) == "launch-e4he9ry1wjhuqpjnq2kchj"
+    raw = {**RAW, "items": [mixed]}
+    assert unusable_ids(raw) == []
+    files = build_whatsnew_files(raw, {}, {})
+    assert any(key.endswith("/items/launch-e4he9ry1wjhuqpjnq2kchj.json") for key in files)
+
+
+def test_a_second_announcement_with_the_same_id_in_lower_case_is_left_out(tmp_path):
+    from reinvent.normalize.whatsnew import build_whatsnew_files, unusable_ids
+
+    raw = {**RAW, "items": [{**raw_item("fine"), "id": "whats-new-v2#AbC"}, {**raw_item("fine"), "id": "whats-new-v2#aBc"}]}
+    assert unusable_ids(raw) == ["abc"]
+    files = build_whatsnew_files(raw, {}, {})
+    assert sum(1 for key in files if "/items/" in key) == 1

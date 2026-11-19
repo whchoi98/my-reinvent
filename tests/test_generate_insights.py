@@ -465,7 +465,7 @@ def test_the_particle_man_after_a_number_is_not_a_unit():
 def test_an_announcement_with_an_unusable_id_is_never_paid_for(tmp_path):
     store = LocalStore(tmp_path)
     model = Scripted()
-    result, logs = run(store, [entry("a"), entry("x/../y"), entry("B")], model)
+    result, logs = run(store, [entry("a"), entry("x/../y"), entry("dot.name")], model)
     assert (result.written, result.failed) == (1, [])
     assert len(model.prompts) == 1
     assert store.list("work/insights/2026") == ["work/insights/2026/a.json"]
@@ -548,3 +548,10 @@ def test_the_queue_keeps_its_order_within_each_group_and_the_limit_comes_after(t
     model = Scripted()
     run(store, [entry(name) for name in "abcde"], model, concurrency=1, limit=4)
     assert titles_of(model.prompts) == ["Introducing b", "Introducing d", "Introducing e", "Introducing a"]
+
+
+def test_a_mixed_case_id_is_written_under_its_lower_case_form(tmp_path):
+    store = LocalStore(tmp_path)
+    result, _ = run(store, [entry("launch-AbC")], Scripted())
+    assert (result.written, result.failed) == (1, [])
+    assert store.list("work/insights/2026") == ["work/insights/2026/launch-abc.json"]

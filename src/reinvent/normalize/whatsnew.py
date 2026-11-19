@@ -59,18 +59,35 @@ PUBLIC_ID = re.compile(r"^[a-z0-9-]{1,160}$")
 LATEST = 8
 
 
-def _usable(raw: dict) -> list[dict]:
-    """The entries whose public id can be a file name; the others are left out of every published file."""
+def _split(raw: dict) -> tuple[list[dict], list[str]]:
+    """(entries that are published, public ids that are not), both in feed order.
+
+    An id is left out when it cannot be a file name (a-z, 0-9, '-', up to 160 characters) or when an
+    earlier entry already has it (two feed ids that differ only in case).
+    """
     from reinvent.generate.whatsnew import public_id
 
-    return [entry for entry in raw["items"] if PUBLIC_ID.fullmatch(public_id(entry))]
+    usable: list[dict] = []
+    left_out: list[str] = []
+    seen: set[str] = set()
+    for entry in raw["items"]:
+        public = public_id(entry)
+        if PUBLIC_ID.fullmatch(public) and public not in seen:
+            seen.add(public)
+            usable.append(entry)
+        else:
+            left_out.append(public)
+    return usable, left_out
+
+
+def _usable(raw: dict) -> list[dict]:
+    """The entries that are published; the others are left out of every published file."""
+    return _split(raw)[0]
 
 
 def unusable_ids(raw: dict) -> list[str]:
-    """Public ids that cannot be a file name (a-z, 0-9, '-', up to 160 characters), in feed order."""
-    from reinvent.generate.whatsnew import public_id
-
-    return [public_id(entry) for entry in raw["items"] if not PUBLIC_ID.fullmatch(public_id(entry))]
+    """Public ids that are left out of the published files, in feed order."""
+    return _split(raw)[1]
 
 
 def build_whatsnew(raw: dict, generated: dict[str, dict] | None = None, insights: dict[str, dict] | None = None) -> dict:

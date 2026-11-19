@@ -84,6 +84,7 @@ def test_batches_and_limit(tmp_path):
 
 def test_body_is_cut_and_public_id_drops_the_namespace():
     assert public_id(entry("launch-a")) == "launch-a"
+    assert public_id(entry("launch-AbC")) == "launch-abc"  # the id is a file name and part of an address
     long_entry = entry("launch-a", body="<p>" + "word " * 1000 + "</p>")
     assert len(body_text(long_entry)) == BODY_LIMIT
     first = entry("launch-a", body="<p>" + "a" * BODY_LIMIT + "x</p>")

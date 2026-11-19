@@ -353,7 +353,10 @@ def generate_insights(
     """
     year = raw["year"]
     # An id that cannot be a file name is never published (see normalize.whatsnew), so it is not paid for either.
-    by_id = {public_id(entry): entry for entry in raw["items"] if PUBLIC_ID.fullmatch(public_id(entry))}
+    by_id: dict[str, dict] = {}
+    for entry in raw["items"]:
+        if PUBLIC_ID.fullmatch(public_id(entry)):
+            by_id.setdefault(public_id(entry), entry)  # the first one, as in the published files
     unusable = len(raw["items"]) - len(by_id)
     if unusable:
         log(f"left out {unusable} announcement(s) with an unusable id")
