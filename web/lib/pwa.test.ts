@@ -2,7 +2,38 @@ import { describe, expect, it } from "vitest";
 
 import manifest from "@/app/manifest";
 
-import { warmUrls } from "./pwa";
+import { warmMonthUrls, warmUrls } from "./pwa";
+
+describe("warmMonthUrls", () => {
+  const months = (...ids: unknown[]) => ids.map((id) => ({ id, count: 1 }));
+
+  it("names the month files of the three newest months, which the default list reads", () => {
+    expect(warmMonthUrls({ year: 2026, months: months("2026-12", "2026-11", "2026-10", "2026-09") })).toEqual([
+      "/data/whatsnew/2026/months/2026-12.json",
+      "/data/whatsnew/2026/months/2026-11.json",
+      "/data/whatsnew/2026/months/2026-10.json",
+    ]);
+  });
+
+  it("names fewer when the index has fewer months", () => {
+    expect(warmMonthUrls({ year: 2025, months: months("2025-12") })).toEqual(["/data/whatsnew/2025/months/2025-12.json"]);
+    expect(warmMonthUrls({ year: 2025, months: [] })).toEqual([]);
+  });
+
+  it("names none for an index without a months array or without a known year", () => {
+    for (const index of [null, "x", [], {}, { year: 2026 }, { year: 2026, months: "2026-11" }, { year: 2027, months: months("2027-01") },
+      { year: "2026", months: months("2026-11") }]) {
+      expect(warmMonthUrls(index)).toEqual([]);
+    }
+  });
+
+  it("leaves out an id that is not YYYY-MM", () => {
+    expect(warmMonthUrls({ year: 2026, months: [...months("2026-11", "../../x", 202610), null] })).toEqual([
+      "/data/whatsnew/2026/months/2026-11.json",
+    ]);
+    expect(warmMonthUrls({ year: 2026, months: months("2026-13", "2026-1", "2026-11?x", "2026-10") })).toEqual([]);
+  });
+});
 
 describe("warmUrls", () => {
   it("lists the main screens and the list data of the language", () => {

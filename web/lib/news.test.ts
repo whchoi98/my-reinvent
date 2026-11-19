@@ -25,6 +25,33 @@ describe("news", () => {
     expect(filterNews([A, B, C], { q: "m8g", category: "analytics", lang: "ko" })).toEqual([B]);
   });
 
+  it("keeps the order of the items inside a date", () => {
+    const D = item("d", "2026-11-16", ["compute"], "D", "D");
+    const E = item("e", "2026-11-17", ["compute"], "E", "E");
+    expect(groupNews([B, C, A, D, E], "date", CATEGORIES)).toEqual([
+      { id: "2026-11-17", items: [B, A, E] }, { id: "2026-11-16", items: [C, D] },
+    ]);
+  });
+
+  it("builds the search text of a list once per language, however often it is filtered", () => {
+    let reads = 0;
+    const counted = (base: NewsItem): NewsItem => {
+      const copy = { ...base };
+      Object.defineProperty(copy, "title", { get: () => { reads += 1; return base.title; } });
+      return copy;
+    };
+    const list = [counted(A), counted(B), counted(C)];
+    for (const q of ["l", "la", "lam", "lambda"]) filterNews(list, { q, category: "", lang: "ko" });
+    expect(reads).toBe(6); // two reads of the title per item, once
+    expect(filterNews(list, { q: "lambda", category: "", lang: "ko" }).map((found) => found.id)).toEqual(["c"]);
+    filterNews(list, { q: "summary", category: "", lang: "en" });
+    expect(reads).toBe(12);
+    expect(filterNews(list, { q: "summary", category: "", lang: "en" }).map((found) => found.id)).toEqual(["a", "b", "c"]);
+    // A list that was changed in place gets new search text.
+    list.push(counted(item("d", "2026-11-15", [], "Lambda 새 기능", "Lambda feature")));
+    expect(filterNews(list, { q: "lambda", category: "", lang: "ko" }).map((found) => found.id)).toEqual(["c", "d"]);
+  });
+
   it("groups by date, newest first", () => {
     expect(groupNews([A, B, C], "date", CATEGORIES)).toEqual([
       { id: "2026-11-17", items: [A, B] }, { id: "2026-11-16", items: [C] },

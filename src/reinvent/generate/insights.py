@@ -12,11 +12,12 @@ from reinvent.generate.batch import GenerateResult
 from reinvent.generate.bedrock import JsonModel, Usage
 from reinvent.generate.sessions import _attempt
 from reinvent.generate.style import has_hangul
+from reinvent.normalize.whatsnew import PUBLIC_ID
 from reinvent.generate.whatsnew import public_id
 from reinvent.store import LocalStore
 from reinvent.text import clean_text
 
-INSIGHT_VERSION = "insight-1"
+INSIGHT_VERSION = "insight-2"  # insight-1 records were written before the prompt gained its line about 리전
 SOURCE_LIMIT = 6000
 MAX_TOKENS = 6000  # an answer is about 1,500 tokens in two languages; thinking counts toward this
 RETRY_REASON_LIMIT = 400
@@ -126,7 +127,7 @@ def load_insights(store: LocalStore, year: int) -> dict[str, dict]:
 # --- checks -------------------------------------------------------------------------------------
 
 _NUMBER = re.compile(r"\d[\d,.]*\d")
-_MARKS = ("!", "—", "→", "·", "http")
+_MARKS = ("!", "—", "→", "->", "·", "ㆍ", "•", "∙", "http")
 LENGTHS = {  # field: (shortest, longest) per language
     "headline": {"ko": (4, 90), "en": (4, 140)},
     "benefit": {"ko": (2, 50), "en": (2, 90)},
@@ -144,7 +145,11 @@ def _emoji(char: str) -> bool:
 
 
 # Korean counts in units of ten thousand: "two billion" is written "20억", so such a number has no match in the source.
-_KOREAN_UNIT = re.compile(r"\d[\d,.]*\s?[만억조]")
+# 억 and 조 after a number are always such a unit. 만 is also the particle "only" ("17만 지원합니다" is "only 17"), so it
+# counts as a unit only before the end of the text, a punctuation mark or a counter.
+_MAN_FOLLOWERS = ("개", "명", "건", "원", "달러", "회", "번", "배", "대", "행", "곳", "장", "초", "분", "시간", "일",
+                  "토큰", "요청", "이상", "이하", "이내")
+_KOREAN_UNIT = re.compile(r"\d[\d,.]*\s?(?:[억조]|만(?=\s*(?:$|[^\w\s]|" + "|".join(_MAN_FOLLOWERS) + ")))")
 
 
 def _numbers(text: str, lang: str = "en") -> set[str]:
@@ -289,10 +294,15 @@ def generate_insights(
     """Write a Korean and an English insight for every announcement that has no current one.
 
     One model call per announcement, a second one when the answer breaks a rule. A run stops starting
-    announcements after `stop_after_failures` failures in a row; the ones already running finish.
+    announcements after `stop_after_failures` failures in a row; the ones already running finish, and
+    the result is marked `stopped` when announcements were left unstarted.
     """
     year = raw["year"]
-    by_id = {public_id(entry): entry for entry in raw["items"]}
+    # An id that cannot be a file name is never published (see normalize.whatsnew), so it is not paid for either.
+    by_id = {public_id(entry): entry for entry in raw["items"] if PUBLIC_ID.fullmatch(public_id(entry))}
+    unusable = len(raw["items"]) - len(by_id)
+    if unusable:
+        log(f"left out {unusable} announcement(s) with an unusable id")
     result = GenerateResult()
     if keys is None:
         chosen = list(by_id.values())
@@ -345,6 +355,7 @@ def generate_insights(
             for future in as_completed(futures):
                 public, failure, usage, retried, started = future.result()
                 if not started:
+                    result.stopped = True  # announcements were left unstarted, so the run is not complete
                     continue
                 done += 1
                 result.usage.add(usage)

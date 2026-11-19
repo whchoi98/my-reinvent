@@ -117,7 +117,7 @@ def test_korean_text_needs_hangul_and_english_text_must_have_none():
     assert "en.features[0].title: has Korean" in problems(changed(("en", "features", 0, "title"), "엔드포인트 연결"))
 
 
-@pytest.mark.parametrize("mark", ["!", "🎉", "1️⃣", "—", "→", "·", "http://example.com", "☀", "✅"])
+@pytest.mark.parametrize("mark", ["!", "🎉", "1️⃣", "—", "→", "·", "http://example.com", "☀", "✅", "ㆍ", "•", "∙", "->"])
 def test_marks_that_are_not_allowed(mark):
     for lang, field in (("ko", "oneLine"), ("en", "pricing")):
         text = {"ko": "Transit Gateway에서 Endpoint를 쓸 수 있습니다 ", "en": "No separate pricing is stated "}[lang] + mark
@@ -197,6 +197,13 @@ def test_keys_and_currency():
     assert current(None, entry("a")) is None
     assert current({**record, "promptVersion": "insight-0"}, entry("a")) is None
     assert current(record, entry("a", body="<p>Other</p>")) is None
+
+
+def test_records_of_the_pilot_prompt_are_not_current():
+    # The pilot records were written before the prompt gained its line about 리전.
+    assert INSIGHT_VERSION == "insight-2"
+    pilot = {"inputHash": insight_hash(entry("a")), "promptVersion": "insight-1", **GOOD}
+    assert current(pilot, entry("a")) is None
 
 
 class Scripted:
@@ -323,6 +330,17 @@ def test_it_stops_starting_work_after_failures_in_a_row(tmp_path):
     assert result.written == 0 and len(result.failed) == 2
     assert len(model.prompts) == 4  # two announcements, two tries each
     assert any("stopping" in log for log in logs)
+    assert result.stopped is True
+
+
+def test_a_run_that_did_everything_is_not_stopped(tmp_path):
+    # Failures that do not reach the limit, and a limit reached by the last announcements, leave nothing unstarted.
+    result, _ = run(LocalStore(tmp_path), [entry("a"), entry("b")], Scripted(GenerateError("refused"), GenerateError("refused")),
+                    concurrency=1, stop_after_failures=2)
+    assert (result.written, result.failed, result.stopped) == (1, ["a"], False)
+    result, _ = run(LocalStore(tmp_path / "two"), [entry("a")], Scripted(*[GenerateError("refused")] * 2),
+                    concurrency=1, stop_after_failures=1)
+    assert (result.failed, result.stopped) == (["a"], False)
 
 
 def test_load_insights_skips_files_it_cannot_read(tmp_path):
@@ -336,13 +354,32 @@ def test_load_insights_skips_files_it_cannot_read(tmp_path):
     assert load_insights(store, 2025) == {}
 
 
-def test_an_unexpected_error_stops_the_run_without_starting_queued_work(tmp_path):
-    store = LocalStore(tmp_path)
-    model = Scripted(RuntimeError("the network went away"))
-    with pytest.raises(RuntimeError):
+class FullDisk(LocalStore):
+    def write_json(self, key, obj):
+        if key.startswith("work/insights/"):
+            raise OSError("no space left on device")
+        super().write_json(key, obj)
+
+
+def test_an_error_that_is_not_a_generate_error_such_as_a_storage_error_stops_the_run_and_cancels_queued_work(tmp_path):
+    store = FullDisk(tmp_path)
+    model = Scripted()
+    with pytest.raises(OSError):
         run(store, [entry("a"), entry("b"), entry("c")], model, concurrency=1)
     assert len(model.prompts) == 1
     assert store.list("work/insights/2026") == []
+
+
+def test_a_network_failure_from_the_model_fails_that_announcement_and_the_run_goes_on(tmp_path):
+    # BedrockJson turns every failure of the call itself, a lost connection too, into a GenerateError.
+    store = LocalStore(tmp_path)
+    lost = GenerateError("model call failed: EndpointConnectionError: Could not connect to the endpoint URL")
+    model = Scripted(lost, lost)
+    result, logs = run(store, [entry("a"), entry("b"), entry("c")], model, concurrency=1)
+    assert (result.written, result.failed, result.stopped) == (2, ["a"], False)
+    assert len(model.prompts) == 4  # two tries for a, one each for b and c
+    assert store.exists("work/insights/2026/b.json") and store.exists("work/insights/2026/c.json")
+    assert any("a: failed: model call failed: EndpointConnectionError" in log for log in logs)
 
 
 def test_five_points_are_accepted_although_the_prompt_asks_for_four():
@@ -358,3 +395,42 @@ def test_a_korean_number_in_units_of_ten_thousand_is_not_compared_with_the_sourc
     # The English text has no such unit, and a plain number is still checked in Korean.
     assert "en.oneLine: number 20 is not in the source" in problems(changed(("en", "oneLine"), "Stores up to 20 billion vectors per index."))
     assert "ko.oneLine: number 75 is not in the source" in problems(changed(("ko", "oneLine"), "비용을 최대 75% 줄일 수 있습니다."))
+
+
+@pytest.mark.parametrize("text", [
+    "요청을 1,500만 건까지 처리할 수 있습니다.",
+    "인덱스당 최대 20억 개 벡터를 저장할 수 있습니다.",
+    "연간 3조 원 규모의 요청을 처리할 수 있습니다.",
+    "연간 45조 원 규모의 요청을 처리할 수 있습니다.",
+    "동시에 50만 이상의 연결을 처리할 수 있습니다.",
+    "동시에 처리할 수 있는 연결은 최대 50만.",
+    "동시에 처리할 수 있는 연결은 최대 50만",
+    "하루 최대 12만 토큰까지 처리할 수 있습니다.",
+])
+def test_a_number_with_a_korean_unit_is_not_compared_with_the_source(text):
+    assert problems(changed(("ko", "oneLine"), text)) == []
+
+
+def test_the_particle_man_after_a_number_is_not_a_unit():
+    # "17만 지원합니다" means "supports only 17": 17 has to be in the source like any other number.
+    answer = changed(("ko", "oneLine"), "PostgreSQL 17만 지원합니다")
+    assert "ko.oneLine: number 17 is not in the source" in problems(answer)
+    assert insight_problems(answer, SOURCE + " Amazon RDS supports PostgreSQL 17.") == []
+
+
+def test_an_announcement_with_an_unusable_id_is_never_paid_for(tmp_path):
+    store = LocalStore(tmp_path)
+    model = Scripted()
+    result, logs = run(store, [entry("a"), entry("x/../y"), entry("B")], model)
+    assert (result.written, result.failed) == (1, [])
+    assert len(model.prompts) == 1
+    assert store.list("work/insights/2026") == ["work/insights/2026/a.json"]
+    assert any("left out 2 announcement(s) with an unusable id" in line for line in logs)
+
+
+def test_an_unusable_id_named_in_keys_counts_as_a_failure_without_a_call(tmp_path):
+    store = LocalStore(tmp_path)
+    model = Scripted()
+    result, _ = run(store, [entry("a"), entry("x/../y")], model, keys=["x/../y"])
+    assert (result.written, result.failed) == (0, ["x/../y"])
+    assert model.prompts == []

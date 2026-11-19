@@ -62,7 +62,7 @@ def test_build_whatsnew_shapes_items_and_counts_categories():
 def test_publish_whatsnew_writes_the_year_file(tmp_path):
     store = LocalStore(tmp_path)
     counts = publish_whatsnew(store, RAW)
-    assert counts == {"items": 3, "categories": 3, "months": 1, "insights": 0}
+    assert counts == {"items": 3, "categories": 3, "months": 1, "insights": 0, "skipped": 0}
     assert store.read_json("public/data/whatsnew/2025.json") == build_whatsnew(RAW)
     assert len(store.read_json("public/data/whatsnew/2025.json")["items"]) == 3
 
@@ -128,7 +128,7 @@ def test_publish_writes_index_months_and_details(tmp_path):
     raw = two_month_raw()
     seed(store, raw)
     counts = publish_whatsnew(store, raw)
-    assert counts == {"items": 4, "categories": 3, "months": 2, "insights": 2}
+    assert counts == {"items": 4, "categories": 3, "months": 2, "insights": 2, "skipped": 0}
 
     listing = store.read_json("public/data/whatsnew/2025.json")
     assert [item["id"] for item in listing["items"]] == ["dec-b", "dec-a", "nov-b", "nov-a"]
@@ -202,14 +202,45 @@ def test_republish_removes_files_of_gone_items_and_empty_months(tmp_path):
     assert store.read_json("public/data/whatsnew/2026.json") == {"keep": True}
 
 
-def test_a_public_id_that_cannot_be_a_file_name_stops_before_writing(tmp_path):
-    import pytest
+UNUSABLE = ("../escape", "Upper", "a/b", "", "x" * 161, "dot.name", "space name", "line-end\n")
 
-    from reinvent.errors import ReinventError
+
+def test_an_announcement_with_an_unusable_id_is_left_out_of_every_file(tmp_path):
+    from reinvent.generate.insights import insight_key
 
     store = LocalStore(tmp_path)
-    for bad in ("../escape", "Upper", "a/b", "", "x" * 161):
-        raw = {**RAW, "items": [raw_item("fine"), {**raw_item("fine"), "id": f"whats-new-v2#{bad}"}]}
-        with pytest.raises(ReinventError):
-            publish_whatsnew(store, raw)
-    assert store.list("public") == []
+    raw = two_month_raw()
+    # Each bad one sits in its own month so that a month made only of bad entries would show up as a file.
+    raw["items"] += [{**raw_item("bad", date="2025-10-15"), "id": f"whats-new-v2#{bad}"} for bad in UNUSABLE]
+    seed(store, raw)
+    store.write_json(insight_key(2025, "Upper"), insight_record(raw["items"][5], "Upper"))
+    counts = publish_whatsnew(store, raw)
+    assert counts == {"items": 4, "categories": 3, "months": 2, "insights": 2, "skipped": len(UNUSABLE)}
+
+    listing = store.read_json("public/data/whatsnew/2025.json")
+    assert [item["id"] for item in listing["items"]] == ["dec-b", "dec-a", "nov-b", "nov-a"]
+    assert sum(category["count"] for category in listing["categories"]) == 4
+    index = store.read_json("public/data/whatsnew/2025/index.json")
+    assert index["total"] == 4
+    assert [month["id"] for month in index["months"]] == ["2025-12", "2025-11"]
+    assert [item["id"] for item in index["latest"]] == ["dec-b", "dec-a", "nov-b", "nov-a"]
+    assert sorted(store.list("public")) == sorted([
+        "public/data/whatsnew/2025.json",
+        "public/data/whatsnew/2025/index.json",
+        "public/data/whatsnew/2025/months/2025-11.json",
+        "public/data/whatsnew/2025/months/2025-12.json",
+        *(f"public/data/whatsnew/2025/items/{name}.json" for name in ("dec-a", "dec-b", "nov-a", "nov-b")),
+    ])
+    # The detail files still belong to their own announcements.
+    assert store.read_json("public/data/whatsnew/2025/items/dec-b.json")["insight"]["ko"] == insight_of("dec-b ko")
+
+
+def test_an_unusable_id_never_becomes_part_of_a_key(tmp_path):
+    from reinvent.normalize.whatsnew import build_whatsnew_files, unusable_ids
+
+    raw = {**RAW, "items": [raw_item("fine"), *({**raw_item("fine"), "id": f"whats-new-v2#{bad}"} for bad in UNUSABLE)]}
+    files = build_whatsnew_files(raw)
+    assert all(bad not in key for key in files for bad in UNUSABLE if bad)
+    assert unusable_ids(raw) == list(UNUSABLE)
+    assert unusable_ids(RAW) == []
+    assert build_whatsnew(raw) == build_whatsnew({**RAW, "items": [raw_item("fine")]})

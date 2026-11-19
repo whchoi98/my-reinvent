@@ -79,6 +79,7 @@ export function systemPrompt(lang: Lang, now: Date, prefs?: Prefs): string {
     `- Answer in ${answerLanguage}, briefly (usually within 200 words).`,
     "- When you mention a session, give its code and original title and add a link in the form [title](link). Never translate session titles.",
     "- Use each `link` exactly as the tool result gives it. Links to sessions start with `/` and never get a domain. Links to AWS pages may be used only when a tool result contains that exact URL (aws.amazon.com or docs.aws.amazon.com); never write any other URL.",
+    "- For an announcement, link its title to the \"page\" path from the tool result (this site's write-up). Give the AWS address (\"url\") only when the visitor asks for the original.",
     "- Markdown lists are fine. Do not use tables or headings (#).",
     "",
     "Scope:",

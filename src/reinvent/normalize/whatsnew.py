@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import re
 
-from reinvent.errors import ReinventError
 from reinvent.store import LocalStore
 from reinvent.text import clean_text, lead
 
@@ -60,6 +59,20 @@ PUBLIC_ID = re.compile(r"^[a-z0-9-]{1,160}$")
 LATEST = 8
 
 
+def _usable(raw: dict) -> list[dict]:
+    """The entries whose public id can be a file name; the others are left out of every published file."""
+    from reinvent.generate.whatsnew import public_id
+
+    return [entry for entry in raw["items"] if PUBLIC_ID.fullmatch(public_id(entry))]
+
+
+def unusable_ids(raw: dict) -> list[str]:
+    """Public ids that cannot be a file name (a-z, 0-9, '-', up to 160 characters), in feed order."""
+    from reinvent.generate.whatsnew import public_id
+
+    return [public_id(entry) for entry in raw["items"] if not PUBLIC_ID.fullmatch(public_id(entry))]
+
+
 def build_whatsnew(raw: dict, generated: dict[str, dict] | None = None, insights: dict[str, dict] | None = None) -> dict:
     """The full What's New list: items by category, without session mapping yet."""
     from reinvent.generate.insights import current
@@ -69,7 +82,7 @@ def build_whatsnew(raw: dict, generated: dict[str, dict] | None = None, insights
     insights = insights or {}
     counts: dict[str, int] = {}
     items: list[dict] = []
-    for entry in raw["items"]:
+    for entry in _usable(raw):
         written = generated.get(public_id(entry))
         if written and written.get("inputHash") != item_hash(entry):
             written = None
@@ -103,19 +116,15 @@ def build_whatsnew(raw: dict, generated: dict[str, dict] | None = None, insights
 def build_whatsnew_files(raw: dict, generated: dict[str, dict] | None = None, insights: dict[str, dict] | None = None) -> dict[str, dict]:
     """Every published What's New file of one year: public key -> content."""
     from reinvent.generate.insights import current
-    from reinvent.generate.whatsnew import public_id
 
     insights = insights or {}
     year = raw["year"]
-    for entry in raw["items"]:
-        if not PUBLIC_ID.match(public_id(entry)):
-            raise ReinventError(f"what's new id {public_id(entry)!r} is not a safe file name (a-z, 0-9, '-', up to 160 characters)")
-
+    entries = _usable(raw)  # the same entries, in the same order, as the items of the full list
     full = build_whatsnew(raw, generated, insights)
     base = f"public/data/whatsnew/{year}"
     files: dict[str, dict] = {f"{base}.json": full}
 
-    posted = {item["id"]: entry["postedAt"] for item, entry in zip(full["items"], raw["items"])}
+    posted = {item["id"]: entry["postedAt"] for item, entry in zip(full["items"], entries)}
     by_month: dict[str, list[dict]] = {}
     for item in full["items"]:
         by_month.setdefault(item["date"][:7], []).append(item)
@@ -134,7 +143,7 @@ def build_whatsnew_files(raw: dict, generated: dict[str, dict] | None = None, in
         "latest": full["items"][:LATEST],
     }
 
-    for item, entry in zip(full["items"], raw["items"]):
+    for item, entry in zip(full["items"], entries):
         files[f"{base}/items/{item['id']}.json"] = {
             "id": item["id"],
             "year": year,
@@ -151,6 +160,10 @@ def build_whatsnew_files(raw: dict, generated: dict[str, dict] | None = None, in
 
 
 def publish_whatsnew(store: LocalStore, raw: dict) -> dict:
+    """Write every What's New file of a year and remove the ones it no longer has; returns counts.
+
+    `skipped` counts the announcements left out because their id cannot be a file name.
+    """
     from reinvent.generate.insights import load_insights
     from reinvent.generate.whatsnew import load_generated
 
@@ -167,4 +180,5 @@ def publish_whatsnew(store: LocalStore, raw: dict) -> dict:
         "categories": len(full["categories"]),
         "months": sum(1 for key in files if "/months/" in key),
         "insights": sum(1 for item in full["items"] if item["insight"]),
+        "skipped": len(unusable_ids(raw)),
     }
