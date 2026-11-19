@@ -172,7 +172,7 @@ export const ko = {
   routeNoDay: "이 날짜에는 담은 일정이 없습니다.",
   routeOnMap: "지도에서 동선 보기",
   // AI assistant
-  chatOpen: "AI 도우미 열기", chatName: "AI 도우미", chatSub: "re:Invent와 AWS 질문에 답합니다",
+  chatOpen: "AI Chatbot 열기", chatName: "AI Chatbot", chatLabel: "AI Chatbot", chatSub: "re:Invent와 AWS 질문에 답합니다",
   chatClose: "닫기", chatEnlarge: "확대", chatRestore: "원래 크기", chatNew: "새 대화",
   chatNotice: "AI가 만든 답이라 틀릴 수 있습니다. 대화는 저장하지 않습니다.",
   chatIntro: "re:Invent 세션과 AWS 서비스를 물어보세요.",
@@ -188,7 +188,7 @@ export const ko = {
   chatErrOffline: "연결이 끊겼습니다. 연결되면 다시 시도해 주세요.",
   chatErrFailed: "답을 만들지 못했습니다. 다시 시도해 주세요.",
   chatArrived: "답변이 도착했습니다.",
-  chatLoadFailed: "도우미를 불러오지 못했습니다. 연결을 확인하고 다시 시도해 주세요.",
+  chatLoadFailed: "AI Chatbot을 불러오지 못했습니다. 연결을 확인하고 다시 시도해 주세요.",
 };
 
 export type Text = typeof ko;

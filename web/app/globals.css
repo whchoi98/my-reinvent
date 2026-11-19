@@ -453,8 +453,11 @@ details.filters[open] > summary::after, .filters details[open] > summary::after 
 }
 
 /* AI assistant: a launcher and a window that can be moved, resized and enlarged */
-.chat-fab { position: fixed; z-index: 40; right: max(16px, env(safe-area-inset-right)); bottom: max(16px, env(safe-area-inset-bottom)); display: inline-flex; align-items: center; justify-content: center; width: 56px; height: 56px; padding: 0; border: 1px solid var(--navy-line); border-radius: 50%; background: var(--navy); color: var(--navy-text); box-shadow: 0 2px 8px rgba(22, 29, 38, 0.3); cursor: pointer; }
-.chat-fab:hover { background: var(--navy-line); }
+/* The launcher sits over navy bands (hero, footer) as well as white pages: the accent fill, the navy edge and the white ring keep it apart from both. */
+.chat-fab { position: fixed; z-index: 40; right: max(24px, env(safe-area-inset-right)); bottom: max(24px, env(safe-area-inset-bottom)); display: inline-flex; align-items: center; gap: 8px; height: 52px; padding: 0 20px 0 16px; border: 2px solid var(--navy); border-radius: 26px; background: var(--accent); color: var(--on-accent); font: inherit; font-size: 16px; font-weight: 700; line-height: 1; white-space: nowrap; box-shadow: 0 0 0 3px #ffffff, 0 8px 20px rgba(22, 29, 38, 0.4); cursor: pointer; }
+.chat-fab:hover { background: var(--accent-hover); }
+.chat-fab:focus-visible { outline: 3px solid var(--on-accent); outline-offset: 5px; }
+@media (max-width: 600px) { .chat-fab { right: max(16px, env(safe-area-inset-right)); bottom: max(16px, env(safe-area-inset-bottom)); height: 48px; padding: 0 16px 0 12px; font-size: 15px; } }
 .chat-win { position: fixed; z-index: 40; left: var(--cx); top: var(--cy); width: var(--cw); height: var(--ch); display: flex; flex-direction: column; overflow: hidden; background: var(--surface); color: var(--text); border: 1px solid var(--line); border-radius: var(--r-box); box-shadow: 0 8px 24px rgba(22, 29, 38, 0.22); }
 .chat-head { display: flex; align-items: stretch; flex: none; background: var(--navy); color: var(--navy-text); border-bottom: 1px solid var(--navy-line); }
 .chat-head :focus-visible { outline-color: var(--accent); }
