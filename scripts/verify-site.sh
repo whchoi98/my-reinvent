@@ -120,6 +120,32 @@ for path in /data/2026/index.ko.json /data/2026/index.en.json /data/2025/index.k
   check "type of $path" "$(curl -s -o /dev/null -w '%{content_type}' "$BASE$path")" "application/json"
 done
 
+# Written by the refresh job, so absent until it has run once: 403 or 404 is skipped, anything but 200 fails.
+status_code="$(curl -s -o /dev/null -w '%{http_code}' "$BASE/data/status.json")"
+# The site shows the time only for a full timestamp (date, time and offset), so the check asks for the same shape.
+if [ "$status_code" = "200" ]; then
+  check "refresh time in /data/status.json" "$(curl -s --compressed "$BASE/data/status.json" | python3 -c '
+import json, re, sys
+value = json.load(sys.stdin).get("updatedAt")
+shape = r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})"
+print("a full timestamp" if isinstance(value, str) and re.fullmatch(shape, value, re.ASCII) else "not a full timestamp")' 2>/dev/null || echo "not json")" "a full timestamp"
+elif [ "$status_code" = "403" ] || [ "$status_code" = "404" ]; then
+  echo "skip  /data/status.json is not there yet ($status_code)"
+else
+  echo "FAIL  /data/status.json answered $status_code"
+  exit 1
+fi
+captions_code="$(curl -s -o /dev/null -w '%{http_code}' "$BASE/data/2026/captions-needed.txt")"
+if [ "$captions_code" = "200" ]; then
+  check "lines of /data/2026/captions-needed.txt that are not video addresses" "$(curl -s --compressed "$BASE/data/2026/captions-needed.txt" | tr -d '\r' \
+    | grep -v '^$' | grep -v -c -E '^https://www\.youtube\.com/watch\?v=[A-Za-z0-9_-]{11}$' || true)" "0"
+elif [ "$captions_code" = "403" ] || [ "$captions_code" = "404" ]; then
+  echo "skip  /data/2026/captions-needed.txt is not there yet ($captions_code)"
+else
+  echo "FAIL  /data/2026/captions-needed.txt answered $captions_code"
+  exit 1
+fi
+
 # What's New: for each year the index, the first month file, the detail file of the first latest item with
 # its write-up, and its page. The month and the id go into addresses, so anything else than their own
 # shapes counts as missing.

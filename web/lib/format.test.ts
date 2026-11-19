@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  addDays, clock, count, dateParts, dayList, eventPhase, eventToday, longDate, longMonthDay, monthDay, monthLabel, shortDate, toMinutes,
+  addDays, clock, formatUpdated, count, dateParts, dayList, eventPhase, eventToday, longDate, longMonthDay, monthDay, monthLabel, shortDate, toMinutes,
 } from "./format";
 
 describe("format", () => {
@@ -52,5 +52,31 @@ describe("format", () => {
     expect(monthLabel("2025-12", "ko")).toBe("12월");
     expect(monthLabel("2025-12", "en")).toBe("Dec");
     expect(monthLabel("2026-01", "en")).toBe("Jan");
+  });
+
+  it("writes when the data was refreshed in the given time zone", () => {
+    const iso = "2026-11-19T00:05:41+00:00";
+    expect(formatUpdated(iso, "ko", "Asia/Seoul")).toBe("11월 19일 09:05");
+    expect(formatUpdated(iso, "en", "Asia/Seoul")).toBe("Nov 19, 09:05");
+    expect(formatUpdated(iso, "en", "America/Los_Angeles")).toBe("Nov 18, 16:05");
+    expect(formatUpdated("2026-11-19T15:00:00Z", "ko", "Asia/Seoul")).toBe("11월 20일 00:00");
+    expect(formatUpdated("2026-03-02T01:07:00Z", "en", "UTC")).toBe("Mar 2, 01:07");
+  });
+
+  it("gives nothing for a date that does not parse", () => {
+    expect(formatUpdated("", "ko", "UTC")).toBeNull();
+    expect(formatUpdated("not a date", "en", "UTC")).toBeNull();
+  });
+
+  it("gives nothing for text that a Date would read but that is not a full timestamp", () => {
+    for (const text of ["42", "2026", "2026-11-19", "2026-11-19T10:00", "2026-11-19 10:00:00Z", " 2026-11-19T10:00Z"]) {
+      expect(formatUpdated(text, "ko", "UTC"), text).toBeNull();
+    }
+  });
+
+  it("takes every full timestamp shape: seconds and fractions optional, Z or an offset with or without a colon", () => {
+    expect(formatUpdated("2026-11-19T10:00Z", "en", "UTC")).toBe("Nov 19, 10:00");
+    expect(formatUpdated("2026-11-19T10:00:00.123+09:00", "en", "UTC")).toBe("Nov 19, 01:00");
+    expect(formatUpdated("2026-11-19T10:00:00+0900", "en", "UTC")).toBe("Nov 19, 01:00");
   });
 });

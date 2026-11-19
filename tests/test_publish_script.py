@@ -1,7 +1,5 @@
-import fnmatch
 import json
 import os
-import shlex
 import shutil
 import stat
 import subprocess
@@ -9,152 +7,202 @@ from pathlib import Path
 
 import pytest
 
-SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "publish-data.sh"
-BUCKET = "fake-content-bucket"
+SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
 
-pytestmark = pytest.mark.skipif(shutil.which("bash") is None, reason="needs bash")
+pytestmark = pytest.mark.skipif(shutil.which("bash") is None or shutil.which("python3") is None, reason="needs bash and python3")
 
-FAKE_TERRAFORM = f"""#!/usr/bin/env bash
-echo "{BUCKET}"
-"""
-
-# Logs every call; `s3 cp s3://<bucket>/<key> -` prints the object from $FAKE_BUCKET.
+# Logs every call. The bucket holds the files of $FAKE_BUCKET (a folder). A key it lacks fails with the 404 text of
+# the real CLI; with FAKE_LOOKUP_FAILS set every lookup fails the way expired credentials do.
 FAKE_AWS = """#!/usr/bin/env bash
-printf '%q ' "$@" >> "$AWS_LOG"
-printf '\\n' >> "$AWS_LOG"
-if [ "$1 $2" = "s3 cp" ]; then
-  if [ -n "${FAKE_AWS_FAIL:-}" ]; then
-    echo "Could not connect to the endpoint URL: \\"https://${3#s3://}\\"" >&2
-    exit 255
-  fi
-  key="${3#s3://*/}"
-  if [ -f "$FAKE_BUCKET/$key" ]; then
-    cat "$FAKE_BUCKET/$key"
-  else
-    echo "fatal error: An error occurred (404) when calling the HeadObject operation: Key \\"$key\\" does not exist" >&2
-    exit 1
-  fi
-fi
+echo "aws $*" >> "$FAKE_LOG"
+lookup_fails() { echo "An error occurred (ExpiredToken) when calling the operation for test-bucket" >&2; exit 255; }
+case "$1 $2" in
+  "s3 cp")
+    key="${3#s3://*/}"
+    [ -n "${FAKE_LOOKUP_FAILS:-}" ] && lookup_fails
+    if [ -f "$FAKE_BUCKET/$key" ]; then cp "$FAKE_BUCKET/$key" "$4"; exit 0; fi
+    echo "fatal error: An error occurred (404) when calling the HeadObject operation: Key does not exist" >&2; exit 1;;
+  "s3api head-object")
+    while [ $# -gt 0 ]; do [ "$1" = "--key" ] && key="$2"; shift; done
+    [ -n "${FAKE_LOOKUP_FAILS:-}" ] && lookup_fails
+    [ -f "$FAKE_BUCKET/$key" ] && exit 0
+    echo "An error occurred (404) when calling the HeadObject operation: Not Found" >&2; exit 254;;
+esac
+exit 0
 """
+FAKE_TERRAFORM = "#!/usr/bin/env bash\necho test-bucket\n"
+
+LOCAL_STATUS = {"updatedAt": "2026-11-19T00:05:41+00:00", "steps": {}}
 
 
-def news(count, insights):
-    return {"items": [{"id": f"n-{n}", "title": {"ko": "새 기능 출시", "en": "Launch"}, "insight": n < insights}
-                      for n in range(count)]}
-
-
-def write(path, content):
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(content, ensure_ascii=False), encoding="utf-8")
+def executable(path, text):
+    path.write_text(text)
+    path.chmod(path.stat().st_mode | stat.S_IEXEC)
 
 
 @pytest.fixture
-def publish(tmp_path):
-    data, bucket, bin_dir = tmp_path / "data", tmp_path / "bucket", tmp_path / "bin"
-    public = data / "public" / "data"
-    for year in (2025, 2026):
-        for lang in ("ko", "en"):
-            write(public / f"{year}/index.{lang}.json", {"sessions": [{"key": "k", "oneLine": "한 줄 소개"}]})
-            write(public / f"{year}/labels.{lang}.json", {})
-        write(public / f"whatsnew/{year}.json", news(10, 10))
-        write(public / f"whatsnew/{year}/index.json", {"months": []})
-        write(bucket / f"public/data/whatsnew/{year}.json", news(10, 10))
+def env(tmp_path):
+    data = tmp_path / "data"
+    for required in (
+        "2026/index.ko.json", "2026/index.en.json", "2025/index.ko.json", "2025/index.en.json",
+        "2026/labels.ko.json", "2026/labels.en.json", "2025/labels.ko.json", "2025/labels.en.json",
+        "whatsnew/2026.json", "whatsnew/2025.json", "whatsnew/2026/index.json", "whatsnew/2025/index.json",
+    ):
+        target = data / "public/data" / required
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text("{}")
+    bucket = tmp_path / "bucket"
+    (bucket / "public/data/whatsnew").mkdir(parents=True)
+    bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
-    for name, body in (("aws", FAKE_AWS), ("terraform", FAKE_TERRAFORM)):
-        (bin_dir / name).write_text(body)
-        (bin_dir / name).chmod(0o755 | stat.S_IEXEC)
+    executable(bin_dir / "aws", FAKE_AWS)
+    executable(bin_dir / "terraform", FAKE_TERRAFORM)
     log = tmp_path / "aws.log"
+    log.write_text("")
+    values = {
+        **os.environ, "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}", "DATA_DIR": str(data),
+        "FAKE_LOG": str(log), "FAKE_BUCKET": str(bucket), "ALLOW_ENGLISH_ONLY": "1",
+    }
+    values.pop("ALLOW_STALE", None)
 
-    def run(**env):
-        log.write_text("")
-        result = subprocess.run(
-            ["bash", str(SCRIPT)], capture_output=True, text=True, encoding="utf-8",
-            env={**os.environ, "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}", "DATA_DIR": str(data),
-                 "FAKE_BUCKET": str(bucket), "AWS_LOG": str(log), **env},
+    def run(script, **extra):
+        return subprocess.run(
+            ["bash", str(SCRIPTS / script)], env={**values, **extra}, capture_output=True, text=True, encoding="utf-8"
         )
-        calls = [shlex.split(line) for line in log.read_text().splitlines()]
-        return result, calls
 
-    return public, bucket, run
+    return data, bucket, log, run
 
 
-def syncs(calls):
-    return [call for call in calls if call[:2] == ["s3", "sync"]]
+def set_status(folder, updated_at):
+    path = folder / "public/data/status.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"updatedAt": updated_at, "steps": {}}))
 
 
-def test_equal_numbers_publish(publish):
-    _, _, run = publish
-    result, calls = run()
+def uploads(log):
+    return [line for line in log.read_text().splitlines() if line.startswith("aws s3 sync")]
+
+
+def test_publishes_when_neither_side_has_a_status_file(env):
+    data, bucket, log, run = env
+    result = run("publish-data.sh")
     assert result.returncode == 0, result.stderr
-    assert [call[:3] for call in calls[:2]] == [["s3", "cp", f"s3://{BUCKET}/public/data/whatsnew/2025.json"],
-                                                ["s3", "cp", f"s3://{BUCKET}/public/data/whatsnew/2026.json"]]
-    assert syncs(calls)
+    assert uploads(log)
 
 
-@pytest.mark.parametrize("local, ok", [
-    (news(9, 9), True),  # 90% is still fine
-    (news(8, 8), False),  # fewer items
-    (news(10, 8), False),  # as many items, fewer insights
-])
-def test_a_smaller_local_whats_new_stops_before_any_upload(publish, local, ok):
-    public, _, run = publish
-    write(public / "whatsnew/2026.json", local)
-    result, calls = run()
-    if ok:
-        assert result.returncode == 0, result.stderr
-        return
+def test_publishes_when_only_the_bucket_has_none(env):
+    data, bucket, log, run = env
+    set_status(data, "2026-11-19T00:05:41+00:00")
+    assert run("publish-data.sh").returncode == 0
+    assert uploads(log)
+
+
+def test_stops_when_only_the_bucket_has_a_status_file(env):
+    data, bucket, log, run = env
+    set_status(bucket, "2026-11-19T06:05:41+00:00")
+    result = run("publish-data.sh")
     assert result.returncode == 1
-    count, insights = len(local["items"]), sum(item["insight"] for item in local["items"])
-    assert f"local {count} items, {insights} with an insight; published 10 items, 10 with an insight" in result.stderr
-    assert "ALLOW_SHRINK=1" in result.stderr
-    assert syncs(calls) == []
+    assert "scripts/pull-data.sh" in result.stderr and uploads(log) == []
+    assert run("publish-data.sh", ALLOW_STALE="1").returncode == 0
 
 
-def test_allow_shrink_publishes_anyway(publish):
-    public, _, run = publish
-    write(public / "whatsnew/2026.json", news(2, 0))
-    result, calls = run(ALLOW_SHRINK="1")
-    assert result.returncode == 0, result.stderr
-    assert syncs(calls)
-
-
-def test_nothing_in_the_bucket_publishes(publish):
-    _, bucket, run = publish
-    shutil.rmtree(bucket)
-    result, calls = run()
-    assert result.returncode == 0, result.stderr
-    assert syncs(calls)
-
-
-def test_a_failing_lookup_stops_without_naming_the_bucket(publish):
-    _, _, run = publish
-    result, calls = run(FAKE_AWS_FAIL="1")
+def test_a_failed_lookup_is_not_taken_for_a_missing_file(env):
+    data, bucket, log, run = env
+    result = run("publish-data.sh", FAKE_LOOKUP_FAILS="1")
     assert result.returncode == 1
-    assert "could not read the published" in result.stderr
-    assert BUCKET not in result.stdout + result.stderr
-    assert syncs(calls) == []
+    assert "조회가 실패했다" in result.stderr and "test-bucket" not in result.stderr
+    assert uploads(log) == []
+    # ALLOW_STALE skips this guard only: the comparison of What's New still needs the bucket and stops the script.
+    forced = run("publish-data.sh", FAKE_LOOKUP_FAILS="1", ALLOW_STALE="1")
+    assert forced.returncode == 1
+    assert "조회가 실패했다" not in forced.stderr and "could not read the published What's New list" in forced.stderr
+    assert "test-bucket" not in forced.stderr and uploads(log) == []
 
 
-def test_details_go_up_before_the_lists_that_point_at_them(publish):
-    _, _, run = publish
-    result, calls = run()
+def test_the_files_the_cluster_owns_are_never_uploaded_or_deleted(env):
+    data, bucket, log, run = env
+    assert run("publish-data.sh").returncode == 0
+    public = [line for line in uploads(log) if "s3://test-bucket/public/ " in line + " " and "public/img" not in line]
+    # Two uploads of public/: the files lists point to, then everything with --delete. Neither touches the cluster's files.
+    assert len(public) == 2
+    for line in public:
+        assert "--exclude data/status.json" in line and "--exclude data/2026/captions-needed.txt" in line
+    assert "--delete" not in public[0] and "--delete" in public[1]
+
+
+def test_both_guards_look_at_the_bucket_before_anything_is_uploaded(env):
+    data, bucket, log, run = env
+    assert run("publish-data.sh").returncode == 0
+    calls = log.read_text().splitlines()
+    first_upload = next(index for index, line in enumerate(calls) if line.startswith("aws s3 sync"))
+    lookups = [line.split()[3].split("/public/data/")[1] for line in calls[:first_upload] if line.startswith("aws s3 cp")]
+    assert lookups == ["status.json", "whatsnew/2025.json", "whatsnew/2026.json"]
+
+
+def test_publishes_when_the_mirror_is_as_new_or_newer(env):
+    data, bucket, log, run = env
+    set_status(data, "2026-11-19T06:05:41+00:00")
+    set_status(bucket, "2026-11-19T06:05:41+00:00")
+    assert run("publish-data.sh").returncode == 0
+    set_status(bucket, "2026-11-18T06:05:41+00:00")
+    assert run("publish-data.sh").returncode == 0
+
+
+def test_stops_when_the_bucket_holds_newer_data_and_uploads_nothing(env):
+    data, bucket, log, run = env
+    set_status(data, "2026-11-19T00:05:41+00:00")
+    set_status(bucket, "2026-11-19T06:05:41+00:00")
+    result = run("publish-data.sh")
+    assert result.returncode == 1
+    assert "scripts/pull-data.sh" in result.stderr and "클러스터가 더 새 자료" in result.stderr
+    assert uploads(log) == []
+
+
+def test_allow_stale_goes_ahead_anyway(env):
+    data, bucket, log, run = env
+    set_status(data, "2026-11-19T00:05:41+00:00")
+    set_status(bucket, "2026-11-19T06:05:41+00:00")
+    assert run("publish-data.sh", ALLOW_STALE="1").returncode == 0
+    assert uploads(log)
+
+
+def test_times_in_other_offsets_are_compared_as_instants(env):
+    data, bucket, log, run = env
+    set_status(data, "2026-11-19T09:00:00+09:00")  # 00:00 UTC
+    set_status(bucket, "2026-11-19T00:30:00+00:00")
+    assert run("publish-data.sh").returncode == 1
+
+
+def test_pull_downloads_the_2026_folders_and_files_the_cluster_writes(env):
+    data, bucket, log, run = env
+    (bucket / "public/data/whatsnew/2026.json").write_text("{}")
+    set_status(bucket, "2026-11-19T06:05:41+00:00")
+    result = run("pull-data.sh")
     assert result.returncode == 0, result.stderr
-    public_syncs = [call for call in syncs(calls) if call[3] == f"s3://{BUCKET}/public/"]
-    assert len(public_syncs) == 2
-    first, second = public_syncs
-    assert "--delete" not in first and "--delete" in second
-    for call in public_syncs:
-        assert call[call.index("--cache-control") + 1] == "public, max-age=300"
-        assert "img/*" in [call[n + 1] for n, arg in enumerate(call) if arg == "--exclude"]
-    # The CLI matches a pattern against the whole path and its * crosses "/", as fnmatch does.
-    held_back = [first[n + 1] for n, arg in enumerate(first) if arg == "--exclude"]
+    lines = log.read_text()
+    assert "s3://test-bucket/public/data/2026/" in lines
+    assert "s3://test-bucket/public/data/whatsnew/2026/" in lines
+    assert (data / "public/data/status.json").is_file() and (data / "public/data/whatsnew/2026.json").is_file()
 
-    def excluded(path):
-        return any(fnmatch.fnmatch(path, pattern) for pattern in held_back)
 
-    for listing in ("data/2026/index.ko.json", "data/2025/index.en.json", "data/whatsnew/2026.json",
-                    "data/whatsnew/2025/index.json", "data/whatsnew/2025/months/2025-12.json"):
-        assert excluded(listing), listing
-    for detail in ("data/whatsnew/2025/items/launch-a.json", "data/2026/sessions/2026-KEY002.json",
-                   "data/2026/labels.ko.json", "index.html"):
-        assert not excluded(detail), detail
+def test_only_the_two_2026_public_folders_are_mirrored_with_delete(env):
+    data, bucket, log, run = env
+    assert run("pull-data.sh").returncode == 0
+    syncs = uploads(log)
+    deleting = [line for line in syncs if "--delete" in line]
+    assert len(syncs) == 5 and len(deleting) == 2
+    assert all(("s3://test-bucket/public/data/2026/" in line) or ("s3://test-bucket/public/data/whatsnew/2026/" in line) for line in deleting)
+
+
+def test_pull_stops_when_a_lookup_fails_instead_of_skipping(env):
+    data, bucket, log, run = env
+    result = run("pull-data.sh", FAKE_LOOKUP_FAILS="1")
+    assert result.returncode == 1 and "조회가 실패했다" in result.stderr
+
+
+def test_pull_works_when_the_bucket_has_no_status_file_yet(env):
+    data, bucket, log, run = env
+    result = run("pull-data.sh")
+    assert result.returncode == 0, result.stderr
+    assert "not in the bucket yet" in result.stdout
+    assert not (data / "public/data/status.json").exists()

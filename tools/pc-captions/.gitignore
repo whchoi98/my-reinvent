@@ -1,0 +1,12 @@
+# files the PC kit writes or the owner adds next to it
+site.txt
+bucket.txt
+video-urls-2026.txt
+video-urls-2026.txt.tmp
+captions/
+captions-*/
+captions-*.zip
+captions-*.tar.gz
+collect.log
+yt-dlp
+yt-dlp.exe

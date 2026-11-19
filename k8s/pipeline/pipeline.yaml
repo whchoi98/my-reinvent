@@ -1,0 +1,93 @@
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: pipeline
+  namespace: reinvent
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: refresh
+  namespace: reinvent
+spec:
+  # 09:05, 15:05, 21:05 and 03:05 in Korea.
+  schedule: "5 0,6,12,18 * * *"
+  timeZone: "Etc/UTC"
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 3600
+  successfulJobsHistoryLimit: 4
+  failedJobsHistoryLimit: 4
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      activeDeadlineSeconds: 5400
+      ttlSecondsAfterFinished: 172800
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: refresh
+          annotations:
+            # A refresh that Karpenter evicts mid-run only wastes the model calls it made.
+            karpenter.sh/do-not-disrupt: "true"
+            # The CloudWatch observability add-on must not inject its auto-instrumentation.
+            instrumentation.opentelemetry.io/inject-python: "false"
+            instrumentation.opentelemetry.io/inject-java: "false"
+            instrumentation.opentelemetry.io/inject-nodejs: "false"
+            instrumentation.opentelemetry.io/inject-dotnet: "false"
+        spec:
+          restartPolicy: Never
+          serviceAccountName: pipeline
+          nodeSelector:
+            karpenter.sh/nodepool: reinvent
+          tolerations:
+            - key: my-reinvent/web
+              operator: Exists
+              effect: NoSchedule
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: refresh
+              image: ${PIPELINE_IMAGE}
+              env:
+                - name: CONTENT_BUCKET
+                  value: ${CONTENT_BUCKET}
+                - name: PIPELINE_SECRET
+                  value: ${PIPELINE_SECRET}
+                - name: AWS_REGION
+                  value: ap-northeast-2
+                - name: AWS_DEFAULT_REGION
+                  value: ap-northeast-2
+                - name: HOME
+                  value: /tmp
+                - name: DATA_DIR
+                  value: /data
+                - name: REFRESH_YEAR
+                  value: "2026"
+              resources:
+                requests:
+                  cpu: 500m
+                  memory: 1Gi
+                  ephemeral-storage: 5Gi
+                limits:
+                  cpu: "1"
+                  memory: 2Gi
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: ["ALL"]
+              volumeMounts:
+                - name: data
+                  mountPath: /data
+                - name: tmp
+                  mountPath: /tmp
+          volumes:
+            - name: data
+              emptyDir:
+                sizeLimit: 4Gi
+            - name: tmp
+              emptyDir:
+                sizeLimit: 1Gi

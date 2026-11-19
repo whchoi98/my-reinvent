@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { KEY_PATTERN, YEARS, indexUrl, isLang, labelsUrl, sessionUrl, newsIndexUrl, newsItemUrl, newsMonthUrl, NEWS_ID, toYear } from "./site";
+import { KEY_PATTERN, YEARS, indexUrl, isLang, labelsUrl, sessionUrl, newsIndexUrl, newsItemUrl, newsMonthUrl, NEWS_ID, statusUrl, toYear } from "./site";
 
 describe("site", () => {
   it("accepts only the two site languages", () => {
@@ -38,5 +38,9 @@ describe("site", () => {
     expect(NEWS_ID.test("a".repeat(161))).toBe(false);
     expect(KEY_PATTERN.test("2025-yt-Sh0Ro00_rpA")).toBe(true);
     expect(KEY_PATTERN.test("../etc")).toBe(false);
+  });
+
+  it("builds the path of the refresh status file", () => {
+    expect(statusUrl()).toBe("/data/status.json");
   });
 });

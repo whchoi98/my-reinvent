@@ -8,6 +8,8 @@
 |---|---|
 | `infra/terraform/base` | 이미지 저장소(ECR), 콘텐츠 버킷(S3), 내부 ALB의 보안 그룹 |
 | `infra/terraform/chat` | AI 도우미의 DynamoDB 테이블, `web` Pod의 IAM 역할, 역할을 `reinvent` 네임스페이스의 `web` 서비스 계정에 잇는 Pod Identity 연결 |
+| `infra/terraform/pipeline` | 자동 갱신 작업의 이미지 저장소(ECR), 비밀 하나(Secrets Manager, 값 없이 생성), `pipeline` 서비스 계정의 IAM 역할과 Pod Identity 연결 |
+| `k8s/pipeline` | 자동 갱신 CronJob `refresh`와 서비스 계정 `pipeline`, 설치 스크립트 |
 | `k8s/web` | 전용 NodePool, 웹 Deployment와 Service, 내부 ALB를 만드는 Ingress |
 | `infra/terraform/edge` | CloudFront 배포, VPC origin, WAF(공통 규칙, 전체 속도 제한, `/api/chat` 속도 제한), 버킷 정책, 보안 응답 헤더, 요청 로그 버킷 |
 | `scripts/` | 이미지 빌드, 데이터 올리기, 배포 확인, 로컬 미리보기 |
@@ -131,21 +133,130 @@ scripts/verify-site.sh
 - 테이블은 요청 수(방문자와 날짜를 해시한 값만 쓴다), 하루 사용액, 답 캐시를 담고 `expiresAt`이 지나면 지운다. 대화 내용은 저장하지 않는다.
 - Pod의 권한은 Haiku 5.5 호출, 이 테이블의 읽기와 쓰기, 콘텐츠 버킷 `public/`의 읽기뿐이다.
 
-## 내리기
+## 자동 갱신 켜기
 
-만든 순서의 반대로 지운다. 버킷에는 내용이 있으므로 Terraform이 지우지 못한다. 버킷을 지우려면 먼저 내용을 직접 비운다.
+`reinvent refresh --year 2026`을 하루 네 번(UTC 00:05, 06:05, 12:05, 18:05, 한국 시각 09:05, 15:05, 21:05, 03:05) 클러스터의 CronJob `refresh`로 돌린다. 먼저 AI 도우미와 같은 `base`와 `k8s/web`이 적용돼 있어야 한다(버킷과 `reinvent` 네임스페이스를 쓴다).
+
+### 켜기 전에 할 일
+
+PC에서 2026 생성을 끝내고 `scripts/publish-data.sh`로 올린다. 작업은 한 번에 제목과 요약 300건, 정리 150건까지만 만든다. PC가 만든 작업 기록이 버킷에 없으면 작업이 처음 며칠 동안 쌓인 항목을 다시 사게 된다. 올린 뒤 버킷에 작업 기록이 있는지 확인한다. 두 명령 모두 버킷 이름을 화면에 쓰지 않는다.
 
 ```bash
+bucket="$(terraform -chdir=infra/terraform/base output -raw content_bucket)"
+aws s3 ls "s3://$bucket/work/whatsnew/2026.json" >/dev/null 2>&1 && echo "제목과 요약 기록: 있음" || echo "제목과 요약 기록: 없음"
+echo "정리 기록: $(aws s3 ls "s3://$bucket/work/insights/2026/" 2>/dev/null | wc -l)개"
+```
+
+제목과 요약 기록이 없거나 정리 기록이 0개이면 작업을 켜지 않고 PC에서 먼저 올린다.
+
+### 켜는 순서
+
+```bash
+# 1. 이미지 저장소, 비밀(값 없음), 역할, Pod Identity 연결
+terraform -chdir=infra/terraform/pipeline init
+terraform -chdir=infra/terraform/pipeline apply
+
+# 2. 비밀 값 넣기: ~/.config/my-reinvent의 youtube_api_key와 catalog.json(2026)을 읽는다
+k8s/pipeline/install.sh put-secret
+
+# 3. 이미지
+scripts/build-pipeline.sh
+
+# 4. 매니페스트. 적용한 바로 뒤에 CronJob을 멈춰 둔다
+k8s/pipeline/install.sh diff
+k8s/pipeline/install.sh apply
+kubectl --kubeconfig .kubeconfig -n reinvent patch cronjob refresh -p '{"spec":{"suspend":true}}'
+
+# 5. 한 번 돌려 보기
+k8s/pipeline/install.sh run-now
+kubectl --kubeconfig .kubeconfig -n reinvent get jobs
+kubectl --kubeconfig .kubeconfig -n reinvent logs job/<방금 만든 작업 이름>
+
+# 6. 확인이 끝나면 CronJob을 다시 켠다
+kubectl --kubeconfig .kubeconfig -n reinvent patch cronjob refresh -p '{"spec":{"suspend":false}}'
+```
+
+- 2번은 값을 화면, 파일, 명령줄에 쓰지 않는다. 파일이 없거나 값이 비면 무엇이 없는지만 알리고 멈춘다. 비밀은 Terraform이 값 없이 만들므로 값은 상태 파일에 들어가지 않는다.
+- 4번의 `diff`는 처음에는 모든 객체가 새로 생긴다고 나온다. `apply`는 `reinvent` 네임스페이스가 없으면 `k8s/web/install.sh apply`를 먼저 하라고 알리고 멈춘다.
+- 5번의 `run-now`는 다음 예약 시각까지 90분이 넘게 남았을 때만 쓴다. 그보다 가까우면 스크립트가 다음 예약 시각과 다시 실행할 수 있는 시각을 알리고 멈춘다. 갱신이 이미 돌고 있을 때(`refresh-`로 시작하는 작업이 실행 중일 때)도 그 작업 이름을 알리고 멈춘다. 작업은 `refresh-manual-<시각>`이라는 이름으로 생기고 2일 뒤에 지워진다. 예약 실행의 작업도 최근 4개씩 남는다.
+- 이미지를 바꾸면 3번부터 다시 한다. 태그가 바뀌지 않는 덮어쓰기는 저장소가 막는다.
+
+### 첫 실행에서 보여야 하는 것
+
+PC의 작업 기록이 버킷에 있으면 첫 실행은 PC가 생성한 뒤에 나온 공지만 만든다.
+
+| 볼 곳 | 보여야 하는 값 |
+|---|---|
+| 로그의 `titles: written N`과 `insights: written N` | PC에서 생성한 뒤 새로 나온 공지의 수(수십 건) |
+| 로그의 `abstracts: written N` | 0에 가까운 수 |
+| 로그의 `videos` | `ok`. 상태 파일의 `note`는 재생목록이 아직 없다는 `no playlist yet`(재생목록은 있고 영상이 없으면 `no video yet`) |
+| `kubectl --kubeconfig .kubeconfig -n reinvent get jobs` | 방금 만든 작업이 완료(Complete, `1/1`) |
+| 사이트의 `/data/status.json` | 5분 안에 `updatedAt`이 방금 시각이고 세 단계 모두 `ok`가 `true` |
+
+로그에 `titles: written 300`이나 `insights: written 150`이 나오면 PC의 작업 기록이 버킷에 없는 것이다. CronJob을 멈춘 채로 두고 PC에서 생성과 `scripts/publish-data.sh`를 마친 뒤 다시 확인한다. 사이트 주소는 `terraform -chdir=infra/terraform/edge output -raw site_domain`으로 본다.
+
+새로 만들 글이 없던 실행은 모델 권한을 확인한 것이 아니다. 새 공지가 있는 다음 실행의 로그에서 `tokens in`이 0보다 크고 `failed`가 0인지 본다.
+
+### 상태 파일의 `failed`와 `stopped`, exit code 1
+
+- `failed`는 그 갱신에서 만들지 못한 글의 수다. 다음 갱신이 다시 시도한다. 계속 실패하는 공지 정리는 대기열의 뒤로 가므로 새 공지를 막지 않는다.
+- `"stopped": true`는 생성이 연속 실패로 멈췄다는 뜻이다. 이때 작업은 exit code 1로 끝난다. 모델 장애나 권한 문제일 때가 많으므로 작업 로그에서 `stopped after too many failures in a row` 줄과 그 앞의 실패 이유를 본다. 단계의 `ok`가 `true`이면 그때까지 만든 글은 공개됐고 나머지는 다음 갱신이 한다.
+- 단계가 실패해도(`ok`가 `false`) 건수 확인을 통과한 뒤 만든 작업 기록은 버킷에 올린다. 다음 갱신이 같은 글을 다시 사지 않기 위해서다. 원본과 공개 파일은 올리지 않으므로 사이트는 그대로다.
+
+### 작업을 켜고 끄기
+
+끄려면 CronJob을 멈춘다. 이미 돌고 있는 작업은 끝까지 간다.
+
+```bash
+kubectl --kubeconfig .kubeconfig -n reinvent patch cronjob refresh -p '{"spec":{"suspend":true}}'
+# 다시 켜기
+kubectl --kubeconfig .kubeconfig -n reinvent patch cronjob refresh -p '{"spec":{"suspend":false}}'
+```
+
+### 작업이 켜져 있는 동안 지킬 규칙
+
+- 손으로 시작한 실행과 예약 실행이 겹치면 안 된다. CronJob의 `concurrencyPolicy: Forbid`는 손으로 만든 작업을 보지 못하므로 `run-now`가 예약 시각 전 90분 안에는 시작하지 않는다. `FORCE=1`은 겹치지 않는다고 확신할 때만 붙인다.
+- 작업은 `raw/`, `work/`, `public/data/` 중 2026 자료를 버킷에 직접 쓴다. 작업을 켠 뒤에는 PC에서 2026 자료를 만지기 전에 항상 `scripts/pull-data.sh`를 먼저 돌려 최신 상태를 받는다. 받지 않고 `publish-data.sh`로 올리면 작업이 만든 내용을 덮어쓰게 된다.
+- 예약 실행이 도는 시각(UTC 00:05, 06:05, 12:05, 18:05에 시작해 길면 90분)에는 PC에서 받거나 올리지 않는다.
+- `ALLOW_STALE=1`은 습관처럼 쓰지 않는다. 버킷이 더 새 자료를 가졌다는 경고를 건너뛰고 작업의 결과를 덮어쓴다.
+- 공지 정리의 프롬프트 버전을 바꿀 때는 새 버전의 이미지를 배포하기 전에 PC에서 전체 생성을 돌려 올린다. 작업은 정리가 있는 공지의 수가 직전 갱신의 90%보다 적으면 공개 파일을 올리지 않는다. 그동안 옛 이미지의 작업이 돌면 새 버전의 기록을 옛 버전으로 다시 만들어 덮어쓰므로 PC에서 생성을 시작하기 전에 CronJob을 멈추고 새 이미지를 적용한 뒤에 다시 켠다.
+- 작업은 2025 자료(`public/data/2025/`, `public/data/whatsnew/2025*`)와 `public/img/`를 지우거나 덮어쓰지 않는다. 역할은 2026 경로에만 쓰기를 허용하고 삭제는 `public/data/2026/`과 `public/data/whatsnew/2026/` 안에서만 된다.
+- 자막은 이 작업이 받지 않는다. PC에서 받아 `inbox/captions/2026/`에 올린 파일을 작업이 가져가고 아직 필요한 영상의 주소는 `public/data/2026/captions-needed.txt`에 쓴다.
+
+### 한 번에 만드는 수와 비용
+
+한 번의 갱신에서 만드는 글에는 상한이 있다. 넘은 것은 다음 갱신이 이어서 한다. 상한은 호출 수가 아니라 항목 수다.
+
+| 대상 | 한 번에 만드는 수 | 모델 호출 |
+|---|---|---|
+| 공지의 제목과 요약 | 300건 | 15건씩 묶어 20번 |
+| 공지 정리(insights) | 150건 | 한 건에 한 번, 150번 |
+| 세션 초록 요약 | 400건 | 20건씩 묶어 20번 |
+
+상한을 모두 채우면 한 번의 갱신에서 모델 호출은 190번 안팎이고 답이 규칙에 맞지 않아 다시 묻는 호출까지 더하면 많아야 그 두 배다. 공지 정리 한 건은 공개 단가로 약 0.022달러라 정리만으로 한 번에 약 3.3달러, 하루 네 번이면 13.2달러다. 제목과 초록 요약까지 더한 하루의 상한은 대략 18달러에서 21달러로 추정한다(측정이 아니라 위쪽 경계다). 평소에는 새로 생긴 공지와 세션만 만들므로 하루 몇 달러에 머문다. 상한은 CronJob의 환경 변수 `REFRESH_MAX_TITLES`, `REFRESH_MAX_INSIGHTS`, `REFRESH_MAX_ABSTRACTS`로 바꾼다. 값을 바꾸려면 `k8s/pipeline/pipeline.yaml`의 `env`에 줄을 더하고 `k8s/pipeline/install.sh apply`를 실행한다.
+
+원본의 건수가 직전 갱신의 90%보다 적으면 그 단계는 실패로 끝나고 아무것도 올리지 않는다. 한 단계가 실패해도 다른 단계는 계속하고 공개된 내용은 그대로 남는다.
+
+## 내리기
+
+만든 순서의 반대로 지운다. 자동 갱신의 CronJob은 `edge`보다 먼저 지운다. 버킷에는 내용이 있으므로 Terraform이 지우지 못한다. 버킷을 지우려면 먼저 내용을 직접 비운다.
+
+```bash
+k8s/pipeline/install.sh render | kubectl --kubeconfig .kubeconfig delete -f -   # CronJob과 서비스 계정
 terraform -chdir=infra/terraform/edge destroy
+terraform -chdir=infra/terraform/pipeline destroy   # 비밀은 7일 동안 삭제 대기 상태로 남는다
 k8s/web/install.sh render | kubectl --kubeconfig .kubeconfig delete -f -
 kubectl --kubeconfig .kubeconfig -n reinvent delete secret web-chat   # install.sh apply가 만든 Secret
 terraform -chdir=infra/terraform/chat destroy
 terraform -chdir=infra/terraform/base destroy
 ```
 
+- `k8s/pipeline/.image`나 Terraform 출력이 없어 `render`가 멈추면 `kubectl --kubeconfig .kubeconfig -n reinvent delete cronjob/refresh serviceaccount/pipeline`으로 지운다.
+- `pipeline`을 destroy한 뒤 7일 동안은 비밀 이름이 예약돼 있어 같은 이름으로 다시 만들 수 없다.
+
 ## 주의
 
-- `work/`는 한 곳에서만 쓴다. 지금은 이 저장소의 `data/work/`이고, 생성 작업을 클러스터로 옮기면 그쪽이 쓰고 로컬은 `pull-data.sh`로 받기만 한다.
+- 자동 갱신을 켜면 2026 자료의 기준은 버킷이다. 작업이 `raw/`와 `work/`를 쓰므로 PC는 2026 자료를 만지기 전에 `scripts/pull-data.sh`로 먼저 받고, 로컬의 `data/work/`를 기준으로 삼지 않는다. 2025 자료는 지금처럼 로컬에서 만든다.
 - 클러스터 `ow-on-gpu`는 다른 실습과 함께 쓴다. `reinvent` 네임스페이스와 `reinvent` NodePool 밖의 자원은 건드리지 않는다.
 - `infra/terraform/edge`는 Ingress가 만든 ALB를 태그로 찾는다. Ingress를 지우고 다시 만들면 ALB가 바뀌므로 `edge`를 다시 적용한다.
 - WAF는 IP 하나가 5분에 10,000번 넘게 요청하면 막는다. 행사장처럼 여러 사람이 같은 IP로 접속하는 환경을 고려해 높게 잡았다. 값은 `waf_rate_limit` 변수로 바꾼다. `/api/chat`만 따로 세는 규칙은 5분에 100번이고 `waf_chat_rate_limit` 변수로 바꾼다.

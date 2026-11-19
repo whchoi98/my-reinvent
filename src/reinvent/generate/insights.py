@@ -21,6 +21,7 @@ INSIGHT_VERSION = "insight-2"  # insight-1 records were written before the promp
 SOURCE_LIMIT = 6000
 MAX_TOKENS = 6000  # an answer is about 1,500 tokens in two languages; thinking counts toward this
 RETRY_REASON_LIMIT = 400
+FAILED_REASON_LIMIT = 200
 
 _TEXT = {"type": "string"}
 _PARAGRAPHS = {"type": "array", "items": _TEXT}
@@ -78,6 +79,11 @@ RETRY = """
 
 def insight_key(year: int, public: str) -> str:
     return f"work/insights/{year}/{public}.json"
+
+
+def rejected_key(year: int, public: str) -> str:
+    """The last rejected answer of an announcement, or the reason it failed when there was no answer."""
+    return f"work/rejected/insights/{year}/{public}.json"
 
 
 def source_text(entry: dict) -> str:
@@ -259,6 +265,7 @@ def write_insight(
 ) -> None:
     public = public_id(entry)
     source = f"{entry['title']}\n{source_text(entry)}"
+    kept: list[bool] = []
 
     def step(why: str | None) -> tuple[dict, Usage]:
         answer, spent = model.complete(build_prompt(entry, why), SCHEMA, MAX_TOKENS)
@@ -267,16 +274,22 @@ def write_insight(
             raise GenerateError("; ".join(problems), usage=spent, answer=answer)
         return answer, spent
 
-    answer = _attempt(
-        step, usage, retried,
-        keep=lambda rejected: store.write_json(f"work/rejected/insights/{year}/{public}.json", rejected),
-    )
+    def keep(rejected: dict) -> None:
+        store.write_json(rejected_key(year, public), rejected)
+        kept.append(True)
+
+    try:
+        answer = _attempt(step, usage, retried, keep=keep)
+    except GenerateError as error:
+        if not kept:  # the file also puts the announcement at the back of the next queue
+            store.write_json(rejected_key(year, public), {"failed": str(error)[:FAILED_REASON_LIMIT]})
+        raise
     store.write_json(insight_key(year, public), {
         "inputHash": insight_hash(entry), "promptVersion": INSIGHT_VERSION,
         "model": model.model, "at": clock(), "ko": answer["ko"], "en": answer["en"],
     })
     # A first try that was rejected is of no use once the second one is stored.
-    store.delete(f"work/rejected/insights/{year}/{public}.json")
+    store.delete(rejected_key(year, public))
 
 
 def generate_insights(
@@ -295,7 +308,9 @@ def generate_insights(
 
     One model call per announcement, a second one when the answer breaks a rule. A run stops starting
     announcements after `stop_after_failures` failures in a row; the ones already running finish, and
-    the result is marked `stopped` when announcements were left unstarted.
+    the result is marked `stopped` when announcements were left unstarted. A failure leaves a file under
+    work/rejected/insights/<year>/ (the rejected answer, or the reason when there was none), and the
+    announcements that have one are queued after the others.
     """
     year = raw["year"]
     # An id that cannot be a file name is never published (see normalize.whatsnew), so it is not paid for either.
@@ -315,12 +330,17 @@ def generate_insights(
                 result.failed.append(key)
                 log(f"{key}: failed: no such announcement")
     todo: list[dict] = []
+    failed_before: list[dict] = []
     for entry in chosen:
         fresh = current(read_record(store, insight_key(year, public_id(entry))), entry)
         if fresh is not None:
             result.skipped += 1
+        elif store.exists(rejected_key(year, public_id(entry))):
+            failed_before.append(entry)
         else:
             todo.append(entry)
+    # The ones that failed before go last, so a few that always fail cannot hold back the new ones.
+    todo += failed_before
     if limit is not None:
         todo = todo[:limit]
 

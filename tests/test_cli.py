@@ -456,3 +456,176 @@ def test_generate_insights_refuses_bad_options(tmp_path, monkeypatch, capsys, op
     monkeypatch.setattr(cli, "sonnet", lambda: (_ for _ in ()).throw(AssertionError("no model call")))
     assert run(tmp_path, "generate-insights", "--year", "2025", option, value) == 1
     assert message in capsys.readouterr().err
+
+
+def collect_catalog_with(tmp_path, monkeypatch, total):
+    monkeypatch.setattr("reinvent.cli.config.catalog_ids", lambda year: ("profile", "widget"))
+    monkeypatch.setattr("reinvent.cli.collect_sessions", lambda client, profile, widget: {"total": total, "items": []})
+
+
+def test_collect_catalog_refresh_overwrites_todays_file(tmp_path, capsys, monkeypatch):
+    today = datetime.now(timezone.utc).date().isoformat()
+    store = LocalStore(tmp_path)
+    key = f"raw/catalog/2026/sessions-{today}.json"
+    store.write_json(key, {"total": 1, "items": [CATALOG_ITEM]})
+    collect_catalog_with(tmp_path, monkeypatch, 7)
+    assert run(tmp_path, "collect-catalog", "--year", "2026", "--refresh") == 0
+    assert "catalog sessions: 7" in capsys.readouterr().out
+    assert store.read_json(key)["total"] == 7
+
+
+def test_collect_catalog_without_refresh_keeps_todays_file(tmp_path, capsys, monkeypatch):
+    today = datetime.now(timezone.utc).date().isoformat()
+    store = LocalStore(tmp_path)
+    key = f"raw/catalog/2026/sessions-{today}.json"
+    store.write_json(key, {"total": 1, "items": [CATALOG_ITEM]})
+    collect_catalog_with(tmp_path, monkeypatch, 7)
+    assert run(tmp_path, "collect-catalog", "--year", "2026") == 0
+    assert "already collected today" in capsys.readouterr().out
+    assert store.read_json(key)["total"] == 1
+
+
+def test_refresh_is_only_a_collect_catalog_option(tmp_path, capsys):
+    with pytest.raises(SystemExit):
+        run(tmp_path, "collect-youtube", "--year", "2026", "--refresh")
+    assert "unrecognized arguments: --refresh" in capsys.readouterr().err
+
+
+def test_collect_youtube_without_a_playlist_ends_with_an_error_line(tmp_path, capsys, monkeypatch):
+    from reinvent.errors import NothingYet
+
+    def nothing_yet(*args, **options):
+        raise NothingYet("no re:Invent 2026 playlist found on channel X")
+
+    monkeypatch.setattr("reinvent.cli.config.youtube_api_key", lambda: "KEY")
+    monkeypatch.setattr("reinvent.cli.collect_videos", nothing_yet)
+    assert run(tmp_path, "collect-youtube", "--year", "2026") == 1
+    assert capsys.readouterr().err.startswith("error: no re:Invent 2026 playlist")
+
+
+def stored_videos(tmp_path, ids, with_captions):
+    store = LocalStore(tmp_path)
+    store.write_json("raw/youtube/2026/videos.json", {"videos": [{"id": video_id} for video_id in ids]})
+    for video_id in with_captions:
+        store.write_bytes(f"raw/youtube/2026/captions/{video_id}.json3", b"{}")
+    return store
+
+
+def test_pending_captions_lists_videos_without_a_caption_in_list_order(tmp_path, capsys):
+    store = stored_videos(tmp_path, ["c", "a", "b", "d"], ["a", "d"])
+    assert run(tmp_path, "pending-captions", "--year", "2026") == 0
+    assert capsys.readouterr().out == "pending captions: 2 of 4 videos\n"
+    assert store.read_bytes("public/data/2026/captions-needed.txt") == (
+        b"https://www.youtube.com/watch?v=c\nhttps://www.youtube.com/watch?v=b\n"
+    )
+
+
+def test_pending_captions_is_empty_when_every_video_has_one(tmp_path, capsys):
+    store = stored_videos(tmp_path, ["a"], ["a"])
+    assert run(tmp_path, "pending-captions", "--year", "2026") == 0
+    assert capsys.readouterr().out == "pending captions: 0 of 1 videos\n"
+    assert store.read_bytes("public/data/2026/captions-needed.txt") == b""
+
+
+def test_pending_captions_without_a_video_list_writes_an_empty_file(tmp_path, capsys):
+    assert run(tmp_path, "pending-captions", "--year", "2026") == 0
+    assert capsys.readouterr().out == "pending captions: 0 of 0 videos\n"
+    assert LocalStore(tmp_path).read_bytes("public/data/2026/captions-needed.txt") == b""
+
+
+def test_pending_captions_replaces_a_stale_list(tmp_path):
+    store = stored_videos(tmp_path, ["a"], [])
+    store.write_bytes("public/data/2026/captions-needed.txt", b"https://www.youtube.com/watch?v=old\n")
+    assert run(tmp_path, "pending-captions", "--year", "2026") == 0
+    assert store.read_bytes("public/data/2026/captions-needed.txt") == b"https://www.youtube.com/watch?v=a\n"
+
+
+def test_pending_videos_returns_ids_and_the_total(tmp_path):
+    from reinvent.cli import pending_videos
+
+    store = stored_videos(tmp_path, ["a", "b"], ["b"])
+    assert pending_videos(store, 2026) == (["a"], 2)
+    assert pending_videos(LocalStore(tmp_path / "empty"), 2026) == ([], 0)
+
+
+def test_refresh_needs_the_bucket_name(tmp_path, capsys, monkeypatch):
+    monkeypatch.delenv("CONTENT_BUCKET", raising=False)
+    assert run(tmp_path, "refresh", "--year", "2026") == 1
+    assert "CONTENT_BUCKET" in capsys.readouterr().err
+
+
+def test_refresh_passes_its_options_on_and_returns_the_exit_code_of_the_steps(tmp_path, monkeypatch):
+    from reinvent import refresh
+
+    monkeypatch.setenv("CONTENT_BUCKET", "some-bucket")
+    monkeypatch.setenv("REFRESH_MAX_TITLES", "12")
+    seen = {}
+
+    def fake(store, mirror, year, **kwargs):
+        seen.update(year=year, mirror=mirror, **kwargs)
+        return {"updatedAt": "x", "steps": {"whatsnew": {"ok": True}, "catalog": {"ok": False}}}
+
+    monkeypatch.setattr(refresh, "run_refresh", fake)
+    assert run(tmp_path, "refresh", "--year", "2026", "--steps", "whatsnew, catalog", "--no-push") == 1
+    assert seen["year"] == 2026 and seen["steps"] == ["whatsnew", "catalog"] and seen["push"] is False
+    assert seen["limits"] == {"titles": 12, "insights": 150, "abstracts": 400}
+    assert run(tmp_path, "refresh", "--year", "2026", "--steps", "whatsnew") == 0
+    assert seen["steps"] == ["whatsnew"] and seen["push"] is True
+
+
+def test_refresh_refuses_an_unknown_step_without_touching_the_bucket(tmp_path, capsys, monkeypatch):
+    monkeypatch.setenv("CONTENT_BUCKET", "some-bucket")
+    from reinvent import cli
+    from reinvent.mirror import AwsCliMirror
+
+    def no_aws(command, **kwargs):
+        raise AssertionError("aws was called")
+
+    monkeypatch.setattr(cli, "AwsCliMirror", lambda bucket, root: AwsCliMirror(bucket, root, run=no_aws))
+    assert run(tmp_path, "refresh", "--year", "2026", "--steps", "nope") == 1
+    assert "unknown step" in capsys.readouterr().err
+
+
+def test_refresh_refuses_a_year_other_than_the_event_year(tmp_path, capsys, monkeypatch):
+    from reinvent import cli
+    from reinvent.mirror import AwsCliMirror
+
+    def no_aws(command, **kwargs):
+        raise AssertionError("aws was called")
+
+    monkeypatch.setenv("CONTENT_BUCKET", "some-bucket")
+    monkeypatch.setattr(cli, "AwsCliMirror", lambda bucket, root: AwsCliMirror(bucket, root, run=no_aws))
+    assert run(tmp_path, "refresh", "--year", "2025") == 1
+    assert "2026" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("error", [
+    "reinvent",
+    "http",
+])
+def test_the_fatal_error_line_of_refresh_hides_what_must_not_be_printed(tmp_path, capsys, monkeypatch, error):
+    from reinvent import refresh
+    from reinvent.errors import ReinventError
+
+    monkeypatch.setenv("CONTENT_BUCKET", "very-private-bucket")
+    monkeypatch.setenv("YOUTUBE_API_KEY", "AIzaFATALKEY")
+    monkeypatch.setenv("CATALOG_API_PROFILE_ID", "PROFILE-FATAL-1")
+    monkeypatch.setenv("CATALOG_WIDGET_ID", "WIDGET-FATAL-2")
+    message = ("aws s3 cp failed (exit 1): User: arn:aws:sts::123456789012:assumed-role/job-role/s1 cannot read "
+               "s3://very-private-bucket/public/data/status.json (account 123456789012) AIzaFATALKEY PROFILE-FATAL-1 WIDGET-FATAL-2")
+
+    def broken(store, mirror, year, **kwargs):
+        raise ReinventError(message) if error == "reinvent" else httpx.ConnectError(message)
+
+    monkeypatch.setattr(refresh, "run_refresh", broken)
+    assert run(tmp_path, "refresh", "--year", "2026") == 1
+    err = capsys.readouterr().err
+    assert err.startswith("error: ") and "cannot read" in err and "arn:***" in err
+    for value in ("123456789012", "assumed-role", "very-private-bucket", "AIzaFATALKEY", "PROFILE-FATAL-1", "WIDGET-FATAL-2"):
+        assert value not in err
+
+
+def test_the_error_line_of_other_commands_is_left_as_it_is(tmp_path, capsys, monkeypatch):
+    monkeypatch.setenv("CONTENT_BUCKET", "bucket-name-shown")
+    assert run(tmp_path, "build", "--year", "2026") == 1
+    assert "no raw data for 2026" in capsys.readouterr().err

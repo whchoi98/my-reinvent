@@ -20,6 +20,8 @@ class Event:
     whatsnew_to: date  # last day of the What's New window (may lie in the future)
 
 
+REFRESH_YEARS = (2026,)  # the unattended refresh touches the event year only
+
 EVENTS: dict[int, Event] = {
     2025: Event(2025, date(2025, 12, 1), date(2025, 12, 5), date(2025, 1, 1), date(2025, 12, 31)),
     2026: Event(2026, date(2026, 11, 30), date(2026, 12, 4), date(2026, 10, 1), date(2026, 12, 31)),

@@ -57,11 +57,54 @@ fi
 BUCKET="$(terraform -chdir="$ROOT/infra/terraform/base" output -raw content_bucket)"
 TEMP_EXCLUDES=(--exclude "*.tmp-*" --exclude ".tmp-*")
 
-# What's New must not shrink by accident: a mirror with fewer announcements or fewer write-ups than the
-# published one (a partial collection, a generation not pulled yet) would take them off the site.
+# Temporary files of the two guards below; one trap removes them all.
+REMOTE_STATUS="$(mktemp)"
 published="$(mktemp)"
 lookup_errors="$(mktemp)"
-trap 'rm -f "$published" "$lookup_errors"' EXIT
+trap 'rm -f "$REMOTE_STATUS" "$published" "$lookup_errors"' EXIT
+
+# The cluster refreshes the 2026 data and writes public/data/status.json last. A bucket copy that is newer than this
+# mirror's (or one that this mirror lacks) means the mirror is behind, and publishing it would roll the cluster's work
+# back. A bucket without the file passes. Any other failure of the lookup stops the script.
+if [ "${ALLOW_STALE:-}" != "1" ]; then
+  if LOOKUP_ERROR="$(aws s3 cp "s3://$BUCKET/public/data/status.json" "$REMOTE_STATUS" --only-show-errors 2>&1 >/dev/null)"; then
+    REMOTE_HAS_STATUS=1
+  elif printf '%s' "$LOOKUP_ERROR" | grep -qE '\(404\)|NoSuchKey|Not Found'; then
+    REMOTE_HAS_STATUS=0
+  else
+    echo "버킷의 public/data/status.json을 확인하지 못했다(없는 것이 아니라 조회가 실패했다). 자격 증명과 네트워크를 확인하라." >&2
+    echo "확인 없이 올리려면 ALLOW_STALE=1을 붙인다." >&2
+    exit 1
+  fi
+  if [ "$REMOTE_HAS_STATUS" = "1" ]; then
+    python3 - "$DATA/public/data/status.json" "$REMOTE_STATUS" <<'PY' || {
+import json, os, sys
+from datetime import datetime
+
+
+def stamp(path):
+    try:
+        with open(path, encoding="utf-8") as handle:
+            return datetime.fromisoformat(json.load(handle)["updatedAt"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+local, remote = sys.argv[1], sys.argv[2]
+if not os.path.isfile(local):
+    sys.exit(1)  # the bucket has a status file and this mirror has none
+mine, theirs = stamp(local), stamp(remote)
+sys.exit(1 if mine is None or (theirs and theirs > mine) else 0)
+PY
+      echo "클러스터가 더 새 자료를 올렸다: 버킷의 public/data/status.json이 이 PC의 것보다 새롭거나 이 PC에 없다." >&2
+      echo "scripts/pull-data.sh를 먼저 돌려 받은 뒤 올려라. 그래도 올리려면 ALLOW_STALE=1을 붙인다." >&2
+      exit 1
+    }
+  fi
+fi
+
+# What's New must not shrink by accident: a mirror with fewer announcements or fewer write-ups than the
+# published one (a partial collection, a generation not pulled yet) would take them off the site.
 shrunk=0
 for local_list in "$DATA"/public/data/whatsnew/[0-9][0-9][0-9][0-9].json; do
   [ -f "$local_list" ] || continue
@@ -116,6 +159,8 @@ if [ -d "$DATA/public/img" ]; then
   aws s3 sync "$DATA/public/img/" "s3://$BUCKET/public/img/" "${TEMP_EXCLUDES[@]}" \
     --delete --cache-control "public, max-age=86400" --only-show-errors
 fi
+# status.json and the caption list belong to the cluster: a PC never uploads or deletes them.
+CLUSTER_OWNED=(--exclude "data/status.json" --exclude "data/2026/captions-needed.txt")
 # Then the files the lists point to, and the lists last, so that a list never names a file that is not there yet.
 # The CLI matches a pattern against the whole path and its * also crosses "/", hence the year digits.
 LISTS=(--exclude "data/[0-9][0-9][0-9][0-9]/index.*.json"
@@ -123,9 +168,9 @@ LISTS=(--exclude "data/[0-9][0-9][0-9][0-9]/index.*.json"
   --exclude "data/whatsnew/[0-9][0-9][0-9][0-9]/index.json"
   --exclude "data/whatsnew/[0-9][0-9][0-9][0-9]/months/*")
 aws s3 sync "$DATA/public/" "s3://$BUCKET/public/" "${TEMP_EXCLUDES[@]}" \
-  --exclude "img/*" "${LISTS[@]}" --cache-control "public, max-age=300" --only-show-errors
+  --exclude "img/*" "${CLUSTER_OWNED[@]}" "${LISTS[@]}" --cache-control "public, max-age=300" --only-show-errors
 aws s3 sync "$DATA/public/" "s3://$BUCKET/public/" "${TEMP_EXCLUDES[@]}" \
-  --exclude "img/*" --delete --cache-control "public, max-age=300" --only-show-errors
+  --exclude "img/*" "${CLUSTER_OWNED[@]}" --delete --cache-control "public, max-age=300" --only-show-errors
 for private in raw work; do
   if [ -d "$DATA/$private" ]; then
     aws s3 sync "$DATA/$private/" "s3://$BUCKET/$private/" "${TEMP_EXCLUDES[@]}" --only-show-errors

@@ -434,3 +434,73 @@ def test_an_unusable_id_named_in_keys_counts_as_a_failure_without_a_call(tmp_pat
     result, _ = run(store, [entry("a"), entry("x/../y")], model, keys=["x/../y"])
     assert (result.written, result.failed) == (0, ["x/../y"])
     assert model.prompts == []
+
+
+# ---- a failed announcement goes to the back of the queue --------------------------------------
+
+
+class ByTitle(Scripted):
+    """Refuses the announcements whose title is in `refused`, answers the others."""
+
+    def __init__(self, refused):
+        super().__init__()
+        self.refused = set(refused)
+
+    def complete(self, prompt, schema, max_tokens, system=None):
+        self.prompts.append(prompt)
+        title = prompt.split("공지 제목: ", 1)[1].split("\n", 1)[0]
+        if title in self.refused:
+            raise GenerateError("model call failed: ThrottlingException: rate exceeded")
+        return GOOD, self.usage
+
+
+def titles_of(prompts):
+    return [prompt.split("공지 제목: ", 1)[1].split("\n", 1)[0] for prompt in prompts]
+
+
+def test_a_failure_without_a_kept_answer_leaves_its_reason(tmp_path):
+    store = LocalStore(tmp_path)
+    result, _ = run(store, [entry("a")], Scripted(GenerateError("refused " + "x" * 300), GenerateError("refused " + "y" * 300)))
+    assert result.failed == ["a"]
+    mark = store.read_json("work/rejected/insights/2026/a.json")
+    assert list(mark) == ["failed"] and mark["failed"].startswith("refused yyy") and len(mark["failed"]) == 200
+
+
+def test_a_kept_rejected_answer_is_not_replaced_by_the_reason(tmp_path):
+    store = LocalStore(tmp_path)
+    last = changed(("en", "oneLine"), "Up to 90% fewer steps")
+    run(store, [entry("a")], Scripted(GenerateError("refused"), last))
+    assert store.read_json("work/rejected/insights/2026/a.json") == last
+
+
+def test_a_success_removes_the_mark(tmp_path):
+    store = LocalStore(tmp_path)
+    store.write_json("work/rejected/insights/2026/a.json", {"failed": "earlier"})
+    result, _ = run(store, [entry("a")], Scripted())
+    assert result.written == 1 and not store.exists("work/rejected/insights/2026/a.json")
+
+
+def test_announcements_that_failed_before_go_after_the_others_and_no_longer_block_them(tmp_path):
+    store = LocalStore(tmp_path)
+    failing = [entry(f"bad-{n}") for n in range(10)]
+    fresh = [entry(f"new-{n}") for n in range(5)]
+    model = ByTitle({item["title"] for item in failing})
+
+    result, _ = run(store, failing + fresh, model, concurrency=1, stop_after_failures=10)
+    assert (result.written, len(result.failed), result.stopped) == (0, 10, True)
+    assert all(store.exists(f"work/rejected/insights/2026/bad-{n}.json") for n in range(10))
+
+    model.prompts.clear()
+    result, _ = run(store, failing + fresh, model, concurrency=1, stop_after_failures=10)
+    assert result.written == 5
+    assert titles_of(model.prompts[:5]) == [item["title"] for item in fresh]
+    assert all(store.exists(f"work/insights/2026/new-{n}.json") for n in range(5))
+
+
+def test_the_queue_keeps_its_order_within_each_group_and_the_limit_comes_after(tmp_path):
+    store = LocalStore(tmp_path)
+    for name in ("a", "c"):
+        store.write_json(f"work/rejected/insights/2026/{name}.json", {"failed": "earlier"})
+    model = Scripted()
+    run(store, [entry(name) for name in "abcde"], model, concurrency=1, limit=4)
+    assert titles_of(model.prompts) == ["Introducing b", "Introducing d", "Introducing e", "Introducing a"]

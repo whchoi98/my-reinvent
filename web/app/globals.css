@@ -392,6 +392,7 @@ details.filters[open] > summary::after, .filters details[open] > summary::after 
 /* Footer */
 .foot { border-top: 1px solid var(--line); padding: 22px 0 calc(36px + env(safe-area-inset-bottom)); font-size: 14px; color: var(--text-2); }
 .foot p { margin: 0 0 6px; max-width: 60em; }
+.foot .foot-updated { margin: 0 0 6px; font-size: 13px; }
 .foot ul { display: flex; flex-wrap: wrap; gap: 6px 20px; margin: 10px 0 0; padding: 0; list-style: none; }
 
 @media (max-width: 980px) {

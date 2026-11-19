@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -8,7 +9,7 @@ from pathlib import Path
 import httpx
 
 from reinvent import config
-from reinvent.captions import import_captions
+from reinvent.captions import captions_prefix, import_captions
 from reinvent.collectors.catalog import collect_sessions
 from reinvent.collectors.thumbnails import collect_thumbnails
 from reinvent.collectors.whatsnew import collect_whatsnew
@@ -19,6 +20,7 @@ from reinvent.generate.bedrock import BedrockJson
 from reinvent.generate.insights import generate_insights
 from reinvent.generate.sessions import generate_sessions
 from reinvent.generate.whatsnew import generate_whatsnew
+from reinvent.mirror import AwsCliMirror
 from reinvent.normalize.catalog import normalize_catalog
 from reinvent.normalize.model import Normalized
 from reinvent.normalize.publish import publish_sessions
@@ -49,14 +51,39 @@ def collect_youtube(store: LocalStore, args: argparse.Namespace) -> None:
 def collect_catalog(store: LocalStore, args: argparse.Namespace) -> None:
     today = datetime.now(timezone.utc).date().isoformat()
     key = f"{catalog_prefix(args.year)}/sessions-{today}.json"
-    if store.exists(key):
-        print(f"catalog sessions: already collected today ({key}); the catalog is fetched once a day")
+    if store.exists(key) and not args.refresh:
+        print(f"catalog sessions: already collected today ({key}); the catalog is fetched once a day unless --refresh is given")
         return
     profile, widget = config.catalog_ids(args.year)
     with httpx.Client(timeout=40) as client:
         raw = collect_sessions(client, profile, widget)
     store.write_json(key, raw)
     print(f"catalog sessions: {raw['total']}")
+
+
+def captions_needed_key(year: int) -> str:
+    return f"public/data/{year}/captions-needed.txt"
+
+
+def pending_videos(store: LocalStore, year: int) -> tuple[list[str], int]:
+    """Ids of the videos without a stored caption (in list order) and the number of videos."""
+    key = videos_key(year)
+    if not store.exists(key):
+        return [], 0
+    ids = [video["id"] for video in store.read_json(key)["videos"]]
+    prefix = captions_prefix(year)
+    return [video_id for video_id in ids if not store.exists(f"{prefix}/{video_id}.json3")], len(ids)
+
+
+def write_captions_needed(store: LocalStore, year: int, pending: list[str]) -> None:
+    text = "".join(f"https://www.youtube.com/watch?v={video_id}\n" for video_id in pending)
+    store.write_bytes(captions_needed_key(year), text.encode("utf-8"))
+
+
+def pending_captions(store: LocalStore, args: argparse.Namespace) -> None:
+    pending, total = pending_videos(store, args.year)
+    write_captions_needed(store, args.year, pending)
+    print(f"pending captions: {len(pending)} of {total} videos")
 
 
 def collect_whats_new(store: LocalStore, args: argparse.Namespace) -> None:
@@ -242,11 +269,28 @@ def collect_thumbs(store: LocalStore, args: argparse.Namespace) -> None:
     print(f"thumbnails saved: {result.saved}  kept: {result.kept}  missing: {len(result.missing)}")
 
 
+def refresh_data(store: LocalStore, args: argparse.Namespace) -> int:
+    from reinvent import refresh  # imported here: refresh uses the helpers above
+
+    bucket = os.environ.get("CONTENT_BUCKET", "").strip()
+    if not bucket:
+        raise ReinventError("CONTENT_BUCKET is not set: name the content bucket in that environment variable")
+    steps = [name.strip() for name in args.steps.split(",") if name.strip()] if args.steps else list(refresh.ORDER)
+    if not steps:
+        raise ReinventError("--steps was given but names no step")
+    status = refresh.run_refresh(
+        store, AwsCliMirror(bucket, store.root), args.year,
+        steps=steps, model_factory=sonnet, limits=refresh.limits_from_env(), push=not args.no_push,
+    )
+    return refresh.exit_code(status, steps)
+
+
 COMMANDS = {
     "collect-youtube": collect_youtube,
     "collect-catalog": collect_catalog,
     "collect-whatsnew": collect_whats_new,
     "import-captions": import_caption_bundle,
+    "pending-captions": pending_captions,
     "build": build,
     "build-whatsnew": build_whats_new,
     "generate-abstracts": generate_abstract_summaries,
@@ -254,6 +298,7 @@ COMMANDS = {
     "generate-sessions": generate_session_writeups,
     "generate-insights": generate_whats_new_insights,
     "collect-thumbnails": collect_thumbs,
+    "refresh": refresh_data,
 }
 
 
@@ -274,19 +319,32 @@ def main(argv: list[str] | None = None) -> int:
             command.add_argument("--stop-after-failures", type=int, default=10,
                                  help="stop starting items after this many failures in a row (default: 10)")
             command.add_argument("--keys", default=None, help="comma-separated keys (default: every session with a caption, every announcement)")
+        if name == "collect-catalog":
+            command.add_argument("--refresh", action="store_true", help="collect again even if today's file exists")
+        if name == "refresh":
+            command.add_argument("--steps", default=None, help="comma-separated: whatsnew, catalog, videos (default: all)")
+            command.add_argument("--no-push", action="store_true", help="download and build, upload nothing")
         if name == "import-captions":
             command.add_argument("source", help="a folder, .zip or .tar.gz of caption files")
         command.set_defaults(handler=handler)
     args = parser.parse_args(argv)
+
+    def shown(text: str) -> str:
+        if args.command != "refresh":
+            return text
+        from reinvent.refresh import scrub  # the job's log must not hold what its status file hides
+
+        return scrub(text)
+
     try:
-        args.handler(LocalStore(args.data_dir), args)
+        code = args.handler(LocalStore(args.data_dir), args)
     except ReinventError as error:
-        print(f"error: {error}", file=sys.stderr)
+        print(f"error: {shown(str(error))}", file=sys.stderr)
         return 1
     except httpx.HTTPError as error:
-        print(f"error: {type(error).__name__}: {error}", file=sys.stderr)
+        print(f"error: {type(error).__name__}: {shown(str(error))}", file=sys.stderr)
         return 1
-    return 0
+    return code if isinstance(code, int) else 0
 
 
 if __name__ == "__main__":

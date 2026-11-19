@@ -54,3 +54,8 @@ export function newsMonthUrl(year: Year, month: string): string {
 export function newsItemUrl(year: Year, id: string): string {
   return `/data/whatsnew/${year}/items/${id}.json`;
 }
+
+/** Written last by the refresh job; the footer shows when it ran. Missing until the job has run once. */
+export function statusUrl(): string {
+  return "/data/status.json";
+}

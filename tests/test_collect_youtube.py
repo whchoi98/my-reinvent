@@ -5,7 +5,7 @@ import httpx
 import pytest
 
 from reinvent.collectors.youtube import collect_videos, is_event_playlist, parse_duration
-from reinvent.errors import CollectError
+from reinvent.errors import CollectError, NothingYet, NoVideoYet
 
 NOW = datetime(2026, 11, 18, 3, 0, tzinfo=timezone.utc)
 
@@ -131,8 +131,12 @@ def test_no_matching_playlist_is_an_error():
     def empty(request):
         return httpx.Response(200, json={"items": [{"id": "PLX", "snippet": {"title": "AWS Summit 2025"}}]})
 
-    with pytest.raises(CollectError, match="no re:Invent 2025 playlist"):
+    with pytest.raises(NothingYet, match="no re:Invent 2025 playlist"):
         collect_videos(client_for(empty), "KEY", "CHANNEL", 2025)
+
+
+def test_nothing_yet_is_a_collect_error():
+    assert issubclass(NothingYet, CollectError)
 
 
 def test_api_key_never_reaches_the_logs(caplog):
@@ -153,12 +157,22 @@ def test_videos_answer_without_items_is_an_error():
         collect_videos(client_for(handler), "KEY", "CHANNEL", 2025)
 
 
-def test_playlists_without_any_video_are_an_error():
+def test_playlists_without_any_video_are_nothing_yet():
     def handler(request):
         resource = request.url.path.rsplit("/", 1)[-1]
         if resource == "playlistItems":
             return httpx.Response(200, json={"items": []})
         return api(request)
 
-    with pytest.raises(CollectError, match="no video found in the re:Invent 2025 playlists"):
+    with pytest.raises(NoVideoYet, match="the re:Invent 2025 playlists have no videos yet") as raised:
         collect_videos(client_for(handler), "KEY", "CHANNEL", 2025)
+    assert isinstance(raised.value, NothingYet)
+
+
+def test_no_playlist_is_not_the_empty_playlist_case():
+    def empty(request):
+        return httpx.Response(200, json={"items": []})
+
+    with pytest.raises(NothingYet) as raised:
+        collect_videos(client_for(empty), "KEY", "CHANNEL", 2025)
+    assert not isinstance(raised.value, NoVideoYet)

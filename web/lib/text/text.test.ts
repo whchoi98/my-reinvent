@@ -11,6 +11,11 @@ describe("text", () => {
     }
   });
 
+  it("labels the refresh time in both languages", () => {
+    expect(ko.updatedAt).toBe("자료 갱신");
+    expect(en.updatedAt).toBe("Data updated");
+  });
+
   it("reads correctly for one in English", () => {
     expect(en.qNew("1")).toBe("1 new launch");
     expect(en.qNew("12")).toBe("12 new launches");
