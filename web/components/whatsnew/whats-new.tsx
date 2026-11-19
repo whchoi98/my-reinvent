@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import { DataState } from "@/components/data-state";
 import { useLoad, useLoadAll } from "@/lib/data";
@@ -79,9 +79,19 @@ export function NewsBody({ index, query, onChange, lang, year, read = false, tod
     [query, monthIds, now],
   );
   const active = activePeriod(query, monthIds);
+  // "Search all dates" disappears when pressed; the focus then goes to the period chip it pressed.
+  const periodGroup = useRef<HTMLDivElement>(null);
+  const focusPeriod = useRef(false);
+  useEffect(() => {
+    if (!focusPeriod.current || active !== "all") return;
+    focusPeriod.current = false;
+    periodGroup.current?.querySelector<HTMLButtonElement>('button[aria-pressed="true"]')?.focus();
+  }, [active]);
   const urls = useMemo(() => span.months.map((month) => newsMonthUrl(year, month)), [span.months, year]);
   const loaded = useLoadAll<NewsMonthFile>(urls);
-  const state = now ? loaded.state : ({ status: "loading" } as const);
+  // A month the index lists is there or about to be (the lists go up after their files), so a missing one
+  // gets the retry of a failure, not the "not there" notice.
+  const state = !now ? ({ status: "loading" } as const) : loaded.state.status === "missing" ? ({ status: "failed" } as const) : loaded.state;
   const items = useMemo(() => (state.status === "ready" ? state.data.flatMap((month) => month.items) : []), [state]);
   const inSpan = useMemo(() => filterNews(items, { q: "", category: "", lang, from: span.from, to: span.to }), [items, lang, span.from, span.to]);
   // A category the index does not have (an old address) shows everything.
@@ -146,7 +156,7 @@ export function NewsBody({ index, query, onChange, lang, year, read = false, tod
         </div>
       </div>
       <div className="period">
-        <div className="chips pchips" role="group" aria-label={t.periodLabel}>
+        <div ref={periodGroup} className="chips pchips" role="group" aria-label={t.periodLabel}>
           {chip("default", t.periodDefault, () => setPeriod(""))}
           {recent && chip("7d", t.period7d, () => setPeriod("7d"))}
           {index.months.map((month) => chip(month.id, <>{monthLabel(month.id, lang)} <span className="mono">{count(month.count)}</span></>, () => setPeriod(month.id)))}
@@ -181,7 +191,11 @@ export function NewsBody({ index, query, onChange, lang, year, read = false, tod
             {total === 0 && (
               <div className="empty">
                 <b>{t.newsEmptyTitle}</b>{t.newsEmptyBody}
-                {active !== "all" && <p><button type="button" className="btn" onClick={() => setPeriod("all")}>{t.periodWiden}</button></p>}
+                {active !== "all" && (
+                  <p>
+                    <button type="button" className="btn" onClick={() => { focusPeriod.current = true; setPeriod("all"); }}>{t.periodWiden}</button>
+                  </p>
+                )}
               </div>
             )}
             {shown.map((group) => (

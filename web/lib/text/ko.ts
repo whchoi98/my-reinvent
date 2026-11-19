@@ -108,7 +108,6 @@ export const ko = {
   allCategories: "전체", categoryLabel: "분류",
   linkedSessions: "연결된 세션",
   newsEmptyTitle: "조건에 맞는 공지가 없습니다", newsEmptyBody: "검색어나 분류를 바꿔 보세요.",
-  openOriginal: "AWS 원문 보기",
   newsBack: "What's New 목록으로", newsDate: "발표일", newsFeatures: "주요 특징", newsRegions: "지원 리전", newsPricing: "가격",
   newsOneLine: "한 줄 요약", newsTakeaway: "핵심", newsOriginal: "AWS 원문 보기",
   newsNote: "AI가 공지 원문을 바탕으로 정리했습니다. 정확한 내용은 원문을 확인하세요.",

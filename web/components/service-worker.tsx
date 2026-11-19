@@ -2,12 +2,15 @@
 
 import { useEffect } from "react";
 
-import { warmUrls } from "@/lib/pwa";
-import type { Lang } from "@/lib/site";
+import { warmMonthUrls, warmUrls } from "@/lib/pwa";
+import { type Lang, YEARS, newsIndexUrl } from "@/lib/site";
 
 const WARMED = "ri.warm";
 
-/** Registers the service worker and asks it, once per tab, to store the main screens. Renders nothing. */
+/**
+ * Registers the service worker and asks it, once per tab, to store the main screens, and then the month files
+ * of the default What's New list, which only each year's index names. Renders nothing.
+ */
 export function ServiceWorker({ lang }: { lang: Lang }) {
   useEffect(() => {
     if (process.env.NODE_ENV !== "production" || !("serviceWorker" in navigator)) return;
@@ -22,13 +25,24 @@ export function ServiceWorker({ lang }: { lang: Lang }) {
         } catch {
           // Storage blocked: warm up on every visit instead.
         }
-        if (warmed || !registration.active) return;
-        registration.active.postMessage({ type: "warm", urls: warmUrls(lang) });
+        const worker = registration.active;
+        if (warmed || !worker) return;
+        worker.postMessage({ type: "warm", urls: warmUrls(lang) });
         try {
           sessionStorage.setItem(WARMED, "1");
         } catch {
           // Storage blocked: nothing to remember.
         }
+        const months = await Promise.all(YEARS.map(async (year) => {
+          try {
+            const response = await fetch(newsIndexUrl(year));
+            return response.ok ? warmMonthUrls(await response.json()) : [];
+          } catch {
+            return []; // An index that did not come names no month; a later tab tries again.
+          }
+        }));
+        const urls = months.flat();
+        if (urls.length > 0) worker.postMessage({ type: "warm", urls });
       } catch {
         // The site works without the service worker.
       }

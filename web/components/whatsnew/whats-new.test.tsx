@@ -126,6 +126,23 @@ describe("NewsBody", () => {
     expect(html).toContain('type="search"');
   });
 
+  it("offers a retry for a month file the index lists but the server does not have yet", () => {
+    const html = body({ status: "missing" });
+    expect(html).toContain('role="alert"');
+    expect(html).toContain('<button type="button" class="btn">다시 시도</button>');
+    expect(html).toContain("데이터를 불러오지 못했습니다");
+    expect(html).not.toContain("찾는 내용이 없습니다");
+  });
+
+  it("presses the all-dates chip, where the focus goes, once all dates are searched from the empty result", () => {
+    const html = body([news("a", "2026-11-17", ["analytics"])], { q: "nothing here", period: "all" });
+    expect(html).toContain('<button type="button" class="chip" aria-pressed="true">전체 기간</button>');
+    expect(html.match(/aria-pressed="true">[^<]*<\/button>/g)?.filter((chip) => chip.includes("기간") || chip.includes("최근"))).toEqual([
+      'aria-pressed="true">전체 기간</button>',
+    ]);
+    expect(html).not.toContain("전체 기간에서 찾기");
+  });
+
   it("draws the period row: chips for the default, 7 days, each month and all dates, and two date inputs", () => {
     const html = body([]);
     expect(html).toContain('<div class="chips pchips" role="group" aria-label="기간">');

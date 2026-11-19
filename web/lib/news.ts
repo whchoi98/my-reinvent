@@ -10,11 +10,31 @@ export type GroupBy = "date" | "category";
 export type NewsQuery = { q: string; category: string; group: GroupBy; period: string; from: string; to: string };
 
 const CATEGORY_ID = /^[a-z0-9-]{1,64}$/;
-const MONTH_ID = /^\d{4}-(0[1-9]|1[0-2])$/;
+/** A month of the index, "2026-11". */
+export const MONTH_ID = /^\d{4}-(0[1-9]|1[0-2])$/;
 const cut = (q: string): string => cutText(q, MAX_QUERY);
 
 function haystack(item: NewsItem, lang: Lang): string {
   return [item.title.ko, item.title.en, item.summary[lang], item.products.join(" ").replaceAll("-", " ")].join(" ").toLowerCase();
+}
+
+// The search text of every item of a list, made once per list and language: each keystroke filters the
+// same list again, and a whole year holds thousands of announcements. A list is not changed after it is
+// made; one whose length changed anyway gets its text made again.
+const haystacks = new WeakMap<NewsItem[], Partial<Record<Lang, string[]>>>();
+
+function haystacksOf(items: NewsItem[], lang: Lang): string[] {
+  let byLang = haystacks.get(items);
+  if (!byLang) {
+    byLang = {};
+    haystacks.set(items, byLang);
+  }
+  let made = byLang[lang];
+  if (!made || made.length !== items.length) {
+    made = items.map((item) => haystack(item, lang));
+    byLang[lang] = made;
+  }
+  return made;
 }
 
 /** A real calendar date as "YYYY-MM-DD". */
@@ -30,21 +50,27 @@ function cleanRange(from: string, to: string): { from: string; to: string } {
 
 export function filterNews(items: NewsItem[], options: { q: string; category: string; lang: Lang; from?: string; to?: string }): NewsItem[] {
   const words = options.q.toLowerCase().split(/\s+/).filter(Boolean).slice(0, 8);
-  return items.filter((item) => {
+  const targets = words.length ? haystacksOf(items, options.lang) : null;
+  return items.filter((item, position) => {
     if (options.from && item.date < options.from) return false;
     if (options.to && item.date > options.to) return false;
     if (options.category && !item.categories.includes(options.category)) return false;
-    if (!words.length) return true;
-    const target = haystack(item, options.lang);
-    return words.every((word) => target.includes(word));
+    if (!targets) return true;
+    return words.every((word) => targets[position].includes(word));
   });
 }
 
 /** Groups in display order: dates newest first, or categories in the order of the file. Empty groups are left out. */
 export function groupNews(items: NewsItem[], by: GroupBy, categories: WhatsNewFile["categories"]): NewsGroup[] {
   if (by === "date") {
-    const dates = [...new Set(items.map((item) => item.date))].sort().reverse();
-    return dates.map((date) => ({ id: date, items: items.filter((item) => item.date === date) }));
+    // One pass: the items of a date keep their order.
+    const byDate = new Map<string, NewsItem[]>();
+    for (const item of items) {
+      const group = byDate.get(item.date);
+      if (group) group.push(item);
+      else byDate.set(item.date, [item]);
+    }
+    return [...byDate].sort(([a], [b]) => (a < b ? 1 : a > b ? -1 : 0)).map(([id, grouped]) => ({ id, items: grouped }));
   }
   return categories
     .map((category) => ({ id: category.id, items: items.filter((item) => item.categories.includes(category.id)) }))
