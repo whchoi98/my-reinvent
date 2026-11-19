@@ -53,6 +53,14 @@ export function toMapSearch(query: MapQuery): string {
   return parts.length ? `?${parts.join("&")}` : "";
 }
 
+/**
+ * A venue pressed on the map of the route view: the venue view with that venue chosen, on the day the route
+ * showed (which may be the first day of the agenda rather than a day in the address).
+ */
+export function venueFromRoute(current: MapQuery, id: string, routeDay: string): MapQuery {
+  return { ...current, view: "venues", venue: id, day: routeDay };
+}
+
 /** Sessions per venue of the map, on one day or ("") the whole week. A session counts once per venue. */
 export function venueCounts(sessions: IndexSession[], day: string): Map<string, number> {
   const counts = new Map<string, number>();
@@ -180,10 +188,9 @@ export function MapBody({ index, query, onChange, lang }: BodyProps) {
     focusNext.current = query.venue;
     onChange((current) => ({ ...current, venue: "" }));
   };
-  // In the route view a venue on the map opens the venue view with that venue chosen.
   const open = (id: string) => {
     focusNext.current = TO_PANEL;
-    onChange((current) => ({ ...current, view: "venues", venue: id }));
+    onChange((current) => venueFromRoute(current, id, routeDay));
   };
   const chosenDay = routeView ? routeDay : query.day;
 

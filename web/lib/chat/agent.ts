@@ -75,7 +75,8 @@ export function travelBlock(lang: Lang): string {
     return travel ? [`${a.name} to ${b.name} ${travel.minutes} min (${modeName(travel.mode, en).toLowerCase()})`] : [];
   }));
   return [
-    "Venues and travel at re:Invent 2026:",
+    // The rules above take facts and links only from tool results; this block is the exception.
+    "Venues and travel at re:Invent 2026 (no tool needed: use these facts and the map link as they are):",
     `- The six venues, north to south, with the nearest monorail station: ${venues.join("; ")}.`,
     `- Door-to-door minutes and the suggested way, either direction: ${pairs.join("; ")}.`,
     "- All times are estimates. AWS advises allowing 30 to 45 minutes between venues; shuttles and the monorail are free with a badge, and live shuttle times are in the official app. Never invent shuttle routes or times.",

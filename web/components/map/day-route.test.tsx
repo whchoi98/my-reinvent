@@ -14,9 +14,9 @@ import { text } from "@/lib/text";
 import type { IndexFile, Slot } from "@/lib/types";
 import { MAP_SIZE, VENUES, mapWalkHref, project, venueById } from "@/lib/venues";
 
-import { RouteBadges, RouteEmpty, RouteLegs, RoutePanel, badgeAt, legLines, routeBadges } from "./day-route";
-import { type Box, labelBoxes, markerBoxes, venueCountSpot } from "./strip-map";
-import { type MapQuery, MapBody, parseMapQuery } from "./venue-map";
+import { type Badge, RouteBadges, RouteEmpty, RouteLegs, RoutePanel, badgeAt, badgeText, legLines, routeBadges, stopRuns } from "./day-route";
+import { type Box, countRoom, labelBoxes, markerBoxes, textWidth, venueCountSpot } from "./strip-map";
+import { type MapQuery, MapBody, parseMapQuery, toMapSearch, venueFromRoute } from "./venue-map";
 
 vi.mock("next/link", () => ({ default: ({ href, children, prefetch: _, ...rest }: { href: string; prefetch?: boolean; children: React.ReactNode }) => <a href={href} {...rest}>{children}</a> }));
 
@@ -43,7 +43,7 @@ const TUESDAY: AgendaDay = {
   date: "2026-12-01",
   items: [
     item("A1", at("2026-12-01", "09:00", "10:00", "venetian", "Venetian | Level 2 | Lando 4201")),
-    item("A2", at("2026-12-01", "10:25", "11:25", "mgm-grand")),
+    item("A2", at("2026-12-01", "10:25", "11:25", "mgm-grand", "TAP Sports Bar (located in MGM Grand)")),
     item("A3", at("2026-12-01", "13:00", "14:00", "venetian")),
     item("A4", at("2026-12-01", "14:30", "15:00", null)),
     item("A5", at("2026-12-01", "15:30", "16:00", "various-locations")),
@@ -73,6 +73,27 @@ describe("RoutePanel", () => {
     expect(panel(one, "en")).toContain("1 venue change, about 35 minutes of travel, 0 tight");
   });
 
+  it("states under the summary when a leg counts as tight, with the numbers of route.ts", () => {
+    expect(panel(TUESDAY)).toContain(
+      '빠듯한 이동 1번</p><p class="meta">이동에 쓸 수 있는 시간이 30분보다 짧거나 추정 이동 시간에 10분을 더한 것보다 짧으면 빠듯함으로 표시합니다.</p>',
+    );
+    expect(panel(TUESDAY, "en")).toContain(
+      "1 tight</p><p class=\"meta\">A leg is marked tight when the time between sessions is under 30 minutes or under the estimated travel time plus 10 minutes.</p>",
+    );
+    expect(text("ko").routeRule(45, 5)).toBe("이동에 쓸 수 있는 시간이 45분보다 짧거나 추정 이동 시간에 5분을 더한 것보다 짧으면 빠듯함으로 표시합니다.");
+    expect(text("en").routeRule(45, 5)).toBe("A leg is marked tight when the time between sessions is under 45 minutes or under the estimated travel time plus 5 minutes.");
+  });
+
+  it("writes the Korean particle after each venue name by its last sound", () => {
+    const ko = text("ko");
+    const table: [string, string][] = [
+      ["Wynn/Encore", "Wynn/Encore로"], ["Venetian", "Venetian으로"], ["Caesars Forum", "Caesars Forum으로"],
+      ["Caesars Palace", "Caesars Palace로"], ["MGM Grand", "MGM Grand로"], ["Allegiant Stadium", "Allegiant Stadium으로"],
+    ];
+    expect(table.map(([name]) => name)).toEqual(VENUES.map((venue) => venue.name));
+    for (const [name, to] of table) expect(ko.routeFromTo("Venetian", name)).toBe(`Venetian에서 ${to}`);
+  });
+
   it("lists the stops in order with the time, the code and title linked to the session, the venue and the room", () => {
     const html = panel(TUESDAY);
     const stops = [...html.matchAll(/<div class="rstop">(.*?)<\/div><\/div>/g)].map((match) => match[1]);
@@ -80,8 +101,10 @@ describe("RoutePanel", () => {
     expect(stops[0]).toContain('<span class="rnum">1</span>');
     expect(stops[0]).toContain(">09:00 – 10:00</time>");
     expect(stops[0]).toContain('<a href="/ko/2026/sessions/2026-A1"><span class="mono">A1</span> Title A1</a>');
-    expect(stops[0]).toContain('<p class="rplace">Venetian<small>Venetian | Level 2 | Lando 4201</small></p>');
-    expect(stops[1]).toContain('<p class="rplace">MGM Grand</p>');
+    // A room that starts with the venue's name stands alone; another one follows the name.
+    expect(stops[0]).toContain('<p class="rplace">Venetian | Level 2 | Lando 4201</p>');
+    expect(stops[1]).toContain('<p class="rplace">MGM Grand<small>TAP Sports Bar (located in MGM Grand)</small></p>');
+    expect(stops[2]).toContain('<p class="rplace">Venetian</p>');
     expect(stops[3]).toContain('<p class="rplace">장소 미정</p>');
     // A venue the map does not know keeps the name the session list gives it.
     expect(stops[4]).toContain('<p class="rplace">여러 장소</p>');
@@ -89,19 +112,21 @@ describe("RoutePanel", () => {
     expect(panel(TUESDAY, "en")).toContain('<a href="/en/2026/sessions/2026-A2">');
   });
 
-  it("puts a leg row between two stops at different venues, with the free and the needed time and the way", () => {
+  it("puts a leg row between two stops at different venues, with the free and the needed time, the way and the link", () => {
+    const rows = (html: string) => [...html.matchAll(/<p class="rleg[^"]*">(.*?)<\/p>/g)].map((match) => match[1].replace(/<a [^>]*>(.*?)<\/a>/, "[$1]"));
     const html = panel(TUESDAY);
-    const legs = [...html.matchAll(/<p class="rleg[^"]*">(.*?)<\/p>/g)].map((match) => match[1].replace(/<a [^>]*>.*?<\/a>/, "").trim());
-    expect(legs).toEqual([
-      '<span class="rtag">빠듯함</span> Venetian에서 MGM Grand로 · 여유 25분, 필요 약 35분 · 모노레일과 걷기, 또는 셔틀',
-      "MGM Grand에서 Venetian으로 · 여유 95분, 필요 약 35분 · 모노레일과 걷기, 또는 셔틀",
+    // The link is one more part of the row, after the same separator as the others.
+    expect(rows(html)).toEqual([
+      '<span class="rtag">빠듯함</span> Venetian에서 MGM Grand로 · 여유 25분, 필요 약 35분 · 모노레일과 걷기, 또는 셔틀 · [Google 지도에서 길 보기]',
+      "MGM Grand에서 Venetian으로 · 여유 95분, 필요 약 35분 · 모노레일과 걷기, 또는 셔틀 · [Google 지도에서 길 보기]",
     ]);
     // The leg row sits in the list item of the stop it leads to.
     expect(html.indexOf("Venetian에서 MGM Grand로")).toBeGreaterThan(html.indexOf("Title A1"));
     expect(html.indexOf("Venetian에서 MGM Grand로")).toBeLessThan(html.indexOf("Title A2"));
-    const en = [...panel(TUESDAY, "en").matchAll(/<p class="rleg[^"]*">(.*?)<\/p>/g)].map((match) => match[1].replace(/<a [^>]*>.*?<\/a>/, "").trim());
-    expect(en[0]).toBe('<span class="rtag">Tight</span> Venetian to MGM Grand · 25 min free, about 35 min needed · Monorail and a walk, or shuttle');
-    expect(en[1]).toBe("MGM Grand to Venetian · 95 min free, about 35 min needed · Monorail and a walk, or shuttle");
+    expect(rows(panel(TUESDAY, "en"))).toEqual([
+      '<span class="rtag">Tight</span> Venetian to MGM Grand · 25 min free, about 35 min needed · Monorail and a walk, or shuttle · [See the way in Google Maps]',
+      "MGM Grand to Venetian · 95 min free, about 35 min needed · Monorail and a walk, or shuttle · [See the way in Google Maps]",
+    ]);
   });
 
   it("marks a tight leg with a visible word, not with colour alone", () => {
@@ -202,21 +227,72 @@ describe("route on the map", () => {
     expect(lines.map((line) => [line.from.id, line.to.id, line.tight])).toEqual([["venetian", "caesars-forum", true], ["caesars-forum", "venetian", false]]);
   });
 
+  const expectClear = (badges: Badge[], lang: "ko" | "en", what: string) => {
+    for (const badge of badges) {
+      const name = `${what}: ${badge.id} "${badge.label}"`;
+      for (const other of labelBoxes(lang)) if (other.id !== `venue:${badge.id}`) expect(overlap(badge.box, other), `${name} / ${other.id}`).toBe(false);
+      for (const mark of markerBoxes()) expect(overlap(badge.box, mark), `${name} / marker ${mark.id}`).toBe(false);
+      for (const another of badges) if (another !== badge) expect(overlap(badge.box, another.box), name).toBe(false);
+      expect(badge.box.left, name).toBeGreaterThanOrEqual(0);
+      expect(badge.box.right, name).toBeLessThanOrEqual(MAP_SIZE.width);
+      expect(badge.box.bottom, name).toBeLessThanOrEqual(MAP_SIZE.height);
+      // Under the venue's own name: below the descenders of its 13 px letters, 15 units over the count line.
+      expect(badge.box.top, name).toBeGreaterThan(venueCountSpot(badge.id).y - 15 + 0.25 * 13);
+    }
+  };
+  const hour = (h: number) => String(h).padStart(2, "0");
+  // Six stops at one venue: in a row, or every other stop with another venue between them.
+  const sixAt = (id: string, between: string | null): AgendaDay => {
+    const venues = between ? Array.from({ length: 11 }, (_, i) => (i % 2 === 0 ? id : between)) : Array.from({ length: 6 }, () => id);
+    return { date: "2026-12-01", items: venues.map((venue, i) => item(`S${i}`, at("2026-12-01", `${hour(7 + i)}:00`, `${hour(7 + i)}:30`, venue))) };
+  };
+
   for (const lang of ["ko", "en"] as const) {
     it(`keeps a badge of three numbers clear of the other names and marks, inside the map (${lang})`, () => {
-      const badges = VENUES.map((venue) => badgeAt(venue.id, "1, 3, 5"));
-      for (const badge of badges) {
-        for (const other of labelBoxes(lang)) if (other.id !== `venue:${badge.id}`) expect(overlap(badge.box, other), `${badge.id} / ${other.id}`).toBe(false);
-        for (const mark of markerBoxes()) expect(overlap(badge.box, mark), `${badge.id} / marker ${mark.id}`).toBe(false);
-        for (const another of badges) if (another !== badge) expect(overlap(badge.box, another.box)).toBe(false);
-        expect(badge.box.left).toBeGreaterThanOrEqual(0);
-        expect(badge.box.right).toBeLessThanOrEqual(MAP_SIZE.width);
-        expect(badge.box.bottom).toBeLessThanOrEqual(MAP_SIZE.height);
-        // Under the venue's own name: below the descenders of its 13 px letters, 15 units over the count line.
-        expect(badge.box.top).toBeGreaterThan(venueCountSpot(badge.id).y - 15 + 0.25 * 13);
-      }
+      expectClear(VENUES.map((venue) => badgeAt(venue.id, "1, 3, 5")), lang, "three numbers");
+    });
+
+    it(`keeps the badges of a day with six stops at one venue clear, for each venue in turn (${lang})`, () => {
+      VENUES.forEach((venue, i) => {
+        const between = VENUES[(i + 1) % VENUES.length];
+        const inRow = routeBadges(dayRoute(sixAt(venue.id, null)));
+        expect(inRow.map((badge) => badge.label)).toEqual(["1–6"]);
+        expectClear(inRow, lang, `six in a row at ${venue.id}`);
+        const apart = routeBadges(dayRoute(sixAt(venue.id, between.id)));
+        expect(apart.map((badge) => [badge.id, badge.label])).toEqual([[venue.id, "1…11"], [between.id, "2…10"]]);
+        expectClear(apart, lang, `six apart at ${venue.id}`);
+      });
     });
   }
+
+  it("joins runs of consecutive numbers with an en dash and keeps the other numbers apart", () => {
+    const cases: [number[], string][] = [
+      [[1], "1"], [[1, 3], "1, 3"], [[1, 2], "1–2"], [[1, 2, 3, 4], "1–4"], [[1, 2, 3, 5], "1–3, 5"], [[2, 4, 6], "2, 4, 6"],
+      [[1, 3, 4, 5, 7], "1, 3–5, 7"], [[1, 2, 3, 4, 5, 6, 7, 8, 9], "1–9"], [[9, 10, 11], "9–11"], [[1, 3, 5, 7, 9, 11], "1, 3, 5, 7, 9, 11"],
+    ];
+    for (const [numbers, runs] of cases) expect(stopRuns(numbers), numbers.join(",")).toBe(runs);
+  });
+
+  it("writes the first and the last number when the runs are wider than the room under a name", () => {
+    expect(badgeText([1, 3, 4, 5, 7])).toBe("1, 3–5, 7");
+    expect(badgeText([2, 4, 6])).toBe("2, 4, 6");
+    expect(badgeText([1, 3, 5, 7])).toBe("1…7");
+    expect(badgeText([1, 3, 5, 7, 9, 11])).toBe("1…11");
+    expect(badgeText([2, 4, 6, 8, 10, 12])).toBe("2…12");
+    for (const numbers of [[1], [1, 3, 4, 5, 7], [1, 2, 3, 4, 5, 6, 7, 8, 9], [1, 3, 5, 7, 9, 11], [10, 12, 14]]) {
+      const box = badgeAt("venetian", badgeText(numbers)).box;
+      expect(box.right - box.left, numbers.join(",")).toBeLessThanOrEqual(countRoom());
+    }
+  });
+
+  it("assumes no badge text narrower than Chromium draws it in bold Pretendard", () => {
+    // [text, width measured at 12 px, weight 700 (getComputedTextLength)]. A lone digit can be drawn up to
+    // 0.4 wider than assumed; the padding of the badge takes that.
+    const measured: [string, number][] = [
+      ["1, 3", 19], ["1–4", 20], ["1–3, 5", 32], ["2, 4, 6", 36], ["1, 3, 5", 32], ["1, 3–5, 7", 46], ["1…9", 24], ["1…11", 27], ["10…12", 37],
+    ];
+    for (const [value, width] of measured) expect(textWidth(value, 12), value).toBeGreaterThanOrEqual(width);
+  });
 });
 
 // Pinned sessions over two days, with room to travel, and one that a preference recommends.
@@ -289,6 +365,13 @@ describe("MapBody in the route view", () => {
     const filled = body({ view: "route" });
     expect(filled).toContain("Title R1");
     expect(filled).toContain("행사장 이동 1번");
+  });
+
+  it("opens the venue view on the day of the route when a venue on the map is pressed", () => {
+    const next = venueFromRoute({ view: "route", day: "", venue: "" }, "venetian", "2026-12-01");
+    expect(parseMapQuery(toMapSearch(next))).toEqual({ view: "venues", day: "2026-12-01", venue: "venetian" });
+    // An empty agenda has no day to carry: the venue view then shows the whole week.
+    expect(parseMapQuery(toMapSearch(venueFromRoute({ view: "route", day: "", venue: "mgm-grand" }, "venetian", "")))).toEqual({ view: "venues", day: "", venue: "venetian" });
   });
 
   it("leaves the venue view as it was", () => {

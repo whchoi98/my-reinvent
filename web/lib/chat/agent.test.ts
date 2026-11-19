@@ -336,6 +336,13 @@ describe("systemPrompt venues and travel", () => {
     }
   });
 
+  it("lets the facts and the map link of the block be used without a tool result", () => {
+    // The rules above take facts and links only from tool results; the block says it is the exception.
+    const prompt = systemPrompt("en", NOW);
+    expect(prompt.indexOf("Take facts only from tool results")).toBeLessThan(prompt.indexOf(travelBlock("en")));
+    expect(travelBlock("en").split("\n")[0]).toBe("Venues and travel at re:Invent 2026 (no tool needed: use these facts and the map link as they are):");
+  });
+
   it("follows the travel table of venues.ts", () => {
     const block = travelBlock("en");
     for (const row of TRAVEL) {

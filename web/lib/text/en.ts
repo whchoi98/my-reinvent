@@ -152,6 +152,8 @@ export const en: Text = {
   routeOverlap: (n: number) => `overlaps by ${n} min`,
   routeNeed: (n: number) => `about ${n} min needed`,
   routeTight: "Tight",
+  routeRule: (advised: number, margin: number) =>
+    `A leg is marked tight when the time between sessions is under ${advised} minutes or under the estimated travel time plus ${margin} minutes.`,
   routeWay: "See the way in Google Maps",
   routeNoVenue: "Venue to be announced",
   routeEmpty: "No pinned sessions yet. Pin sessions in the list to see your route.",

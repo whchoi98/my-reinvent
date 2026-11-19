@@ -5,13 +5,13 @@ import Link from "next/link";
 import type { Labels } from "@/lib/labels";
 import { listHref } from "@/lib/links";
 import { sessionHref } from "@/lib/nav";
-import type { DayRoute, Leg, Stop } from "@/lib/route";
+import { ADVISED_MIN, type DayRoute, type Leg, MARGIN_MIN, type Stop } from "@/lib/route";
 import { MAP_HOSTS, outsideHref } from "@/lib/safe-url";
 import type { Lang, Year } from "@/lib/site";
 import type { Text } from "@/lib/text";
 import { type Point, type Venue, mapWalkHref, modeName, project } from "@/lib/venues";
 
-import { type Box, textWidth, venueCountSpot } from "./strip-map";
+import { type Box, countRoom, textWidth, venueCountSpot } from "./strip-map";
 
 /** The one year whose venues the map knows. */
 const YEAR: Year = 2026;
@@ -71,11 +71,33 @@ export function badgeAt(id: string, label: string): Badge {
   return { id, label, x: left + width / 2, y: baseline, box: { id: `badge:${id}`, left, right: left + width, top, bottom } };
 }
 
-/** "1, 3" beside a venue visited first and third, for each venue with a stop, in the order of the first visit. */
+/** Rising order numbers with runs of consecutive ones joined by an en dash: "1–4", "1–3, 5", "2, 4, 6", "1, 3–5, 7". */
+export function stopRuns(numbers: number[]): string {
+  const runs: string[] = [];
+  for (let i = 0; i < numbers.length; i++) {
+    let end = i;
+    while (end + 1 < numbers.length && numbers[end + 1] === numbers[end] + 1) end++;
+    runs.push(end > i ? `${numbers[i]}–${numbers[end]}` : String(numbers[i]));
+    i = end;
+  }
+  return runs.join(", ");
+}
+
+/**
+ * The text of a badge: the runs, or the first and the last number ("1…9") when the runs would make the badge
+ * wider than the room under the name. The list beside the map names every stop.
+ */
+export function badgeText(numbers: number[]): string {
+  const runs = stopRuns(numbers);
+  if (textWidth(runs, BADGE_SIZE) + 2 * BADGE_PAD <= countRoom()) return runs;
+  return `${numbers[0]}…${numbers[numbers.length - 1]}`;
+}
+
+/** "1, 3" under a venue visited first and third, for each venue with a stop, in the order of the first visit. */
 export function routeBadges(route: DayRoute): Badge[] {
   const orders = new Map<string, number[]>();
   for (const stop of route.stops) if (stop.venue) orders.set(stop.venue.id, [...(orders.get(stop.venue.id) ?? []), stop.order]);
-  return [...orders].map(([id, numbers]) => badgeAt(id, numbers.join(", ")));
+  return [...orders].map(([id, numbers]) => badgeAt(id, badgeText(numbers)));
 }
 
 /**
@@ -122,7 +144,7 @@ function LegRow({ leg, t }: { leg: Leg; t: Text }) {
     <p className={leg.tight ? "rleg tight" : "rleg"}>
       {leg.tight && <><span className="rtag">{t.routeTight}</span> </>}
       {legText(leg, t)}
-      {way && <> <a href={way} target="_blank" rel="noopener noreferrer">{t.routeWay}</a></>}
+      {way && <> · <a href={way} target="_blank" rel="noopener noreferrer">{t.routeWay}</a></>}
     </p>
   );
 }
@@ -131,6 +153,8 @@ function StopRow({ stop, label, lang, t }: { stop: Stop; label: Labels; lang: La
   const { session, slot } = stop;
   // A venue the map does not know ("various locations") keeps the name the session list gives it.
   const place = stop.venue?.name ?? (slot.venue ? label("venue", slot.venue) : t.routeNoVenue);
+  // The catalog's room usually starts with the venue's name ("Caesars Forum | Level 1 | Academy 409"): then it says both.
+  const where = slot.room?.startsWith(place) ? slot.room : <>{place}{slot.room && <small>{slot.room}</small>}</>;
   return (
     <div className="rstop">
       <span className="rnum">{stop.order}</span>
@@ -141,7 +165,7 @@ function StopRow({ stop, label, lang, t }: { stop: Stop; label: Labels; lang: La
             {session.code && <><span className="mono">{session.code}</span> </>}{session.title}
           </Link>
         </h3>
-        <p className="rplace">{place}{slot.room && <small>{slot.room}</small>}</p>
+        <p className="rplace">{where}</p>
       </div>
     </div>
   );
@@ -162,6 +186,7 @@ export function RoutePanel({ route, dayLabel, label, lang, t }: PanelProps) {
         : (
           <>
             <p className="meta">{t.routeSummary(route.moves, route.travelMin, route.tight)}</p>
+            <p className="meta">{t.routeRule(ADVISED_MIN, MARGIN_MIN)}</p>
             <ol className="rlist">
               {route.stops.map((stop) => {
                 const leg = route.legs.find((candidate) => candidate.to.order === stop.order);

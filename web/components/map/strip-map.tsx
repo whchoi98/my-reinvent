@@ -3,7 +3,7 @@
 import type { ReactNode } from "react";
 
 import { count } from "@/lib/format";
-import type { Lang } from "@/lib/site";
+import { LANGS, type Lang } from "@/lib/site";
 import { text } from "@/lib/text";
 import { MAP_SIZE, MONORAIL, type Point, STATIONS, STRIP, VENUES, project } from "@/lib/venues";
 
@@ -62,10 +62,11 @@ const HALO = 2;
 /**
  * Assumed width of one character, by font size. Hangul and other wide characters count twice; capitals and
  * digits are wider than the average letter (measured in Chromium with Pretendard, capitals run up to about
- * 1.4 times and digits about 1.1 times), so every assumed width stays at or above the drawn one.
+ * 1.4 times and digits about 1.1 times), so every assumed width stays at or above the drawn one. The
+ * ellipsis of the route badges counts as wide too: bold at 12 px it is drawn 10 px wide.
  */
 const CHAR: Record<number, number> = { [NAME]: 7.2, [SMALL]: 6.6 };
-const WIDE = /[\u1100-\u11ff\u3000-\u9fff\uac00-\ud7af\uff00-\uffef]/u;
+const WIDE = /[\u1100-\u11ff\u2026\u3000-\u9fff\uac00-\ud7af\uff00-\uffef]/u;
 const CAPITAL = /[A-Z]/;
 const DIGIT = /[0-9]/;
 /** The largest count a venue's label leaves room for. */
@@ -145,6 +146,14 @@ export function venueLabelBox(id: string, point: Point, name: string, placement:
 export function venueCountSpot(id: string): { x: number; y: number; anchor: Anchor } {
   const label = venueText(VENUE_POINTS.get(id)!, VENUE_LABELS[id]);
   return { x: label.x, y: label.countY, anchor: label.anchor };
+}
+
+/**
+ * How wide a box drawn from the count spot may be and stay inside the room the labels keep for the count:
+ * the widest count in the language that keeps less, and the halo on its far side.
+ */
+export function countRoom(): number {
+  return Math.min(...LANGS.map((lang) => textWidth(text(lang).mapSessions(count(MOST)), SMALL))) + HALO;
 }
 
 type StationText = { x: number; y: number; anchor: Anchor };

@@ -149,6 +149,8 @@ export const ko = {
   routeOverlap: (n: number) => `겹침 ${n}분`,
   routeNeed: (n: number) => `필요 약 ${n}분`,
   routeTight: "빠듯함",
+  routeRule: (advised: number, margin: number) =>
+    `이동에 쓸 수 있는 시간이 ${advised}분보다 짧거나 추정 이동 시간에 ${margin}분을 더한 것보다 짧으면 빠듯함으로 표시합니다.`,
   routeWay: "Google 지도에서 길 보기",
   routeNoVenue: "장소 미정",
   routeEmpty: "담은 세션이 없습니다. 세션 목록에서 세션을 담으면 동선이 그려집니다.",

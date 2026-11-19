@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { AgendaDay, AgendaItem } from "./agenda";
-import { dayRoute } from "./route";
+import { ADVISED_MIN, MARGIN_MIN, dayRoute } from "./route";
 import type { IndexSession, Slot } from "./types";
 
 function item(key: string, venue: string | null, start: string, end: string): AgendaItem {
@@ -48,9 +48,28 @@ describe("dayRoute", () => {
     expect(route.stops.map((s) => s.order)).toEqual([1, 2]);
   });
 
-  it("does not mark a leg tight when the gap equals the travel time", () => {
+  it("marks a leg tight when the gap only equals the travel time", () => {
     const route = dayRoute(day(item("a", "venetian", "09:00", "10:00"), item("b", "caesars-forum", "10:15", "11:00")));
-    expect(route.legs[0].tight).toBe(false);
+    expect(route.legs[0]).toMatchObject({ gapMin: 15, needMin: 15, tight: true });
+  });
+
+  it("marks a leg tight under the official 30 minutes or under the estimate plus 10 minutes", () => {
+    expect([ADVISED_MIN, MARGIN_MIN]).toEqual([30, 10]);
+    const leg = (from: string, to: string, start: string) => dayRoute(day(item("a", from, "09:00", "10:00"), item("b", to, start, "12:00"))).legs[0];
+    // [from, to, next start, gap, travel, tight]
+    const cases: [string, string, string, number, number, boolean][] = [
+      ["mgm-grand", "caesars-forum", "10:30", 30, 30, true], // as long as the trip
+      ["mgm-grand", "caesars-forum", "10:39", 39, 30, true],
+      ["mgm-grand", "caesars-forum", "10:40", 40, 30, false], // the trip and 10 minutes
+      ["venetian", "caesars-forum", "10:25", 25, 15, true], // more than the walk, under the advice
+      ["venetian", "caesars-forum", "10:30", 30, 15, false], // the low end of the advice
+      ["mgm-grand", "wynn-encore", "11:00", 60, 40, false],
+      ["venetian", "mgm-grand", "10:44", 44, 35, true],
+      ["venetian", "mgm-grand", "10:45", 45, 35, false],
+    ];
+    for (const [from, to, start, gapMin, needMin, tight] of cases) {
+      expect(leg(from, to, start), `${from} to ${to} at ${start}`).toMatchObject({ gapMin, needMin, tight });
+    }
   });
 
   it("makes no leg next to a session without a known venue", () => {
