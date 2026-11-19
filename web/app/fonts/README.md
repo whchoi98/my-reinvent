@@ -12,4 +12,6 @@ Notices carried in the font files:
 - This Font Software is licensed under the SIL Open Font License, Version 1.1.
 - http://dev.naver.com/wiki/nanumfont/index.php/OpenFontLicense
 
+The full text of the license is in `OFL-D2Coding.txt` next to the fonts.
+
 The body face, Pretendard, comes unmodified from the npm package `pretendard` (SIL Open Font License 1.1).
