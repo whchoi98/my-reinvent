@@ -113,7 +113,7 @@ export const en: Text = {
   newsEmptyTitle: "No announcements match", newsEmptyBody: "Try other words or another category.",
   openOriginal: "Read on AWS",
   // AI assistant
-  chatOpen: "Open the AI assistant", chatName: "AI assistant", chatSub: "Answers questions about re:Invent and AWS",
+  chatOpen: "Open AI Chatbot", chatName: "AI Chatbot", chatLabel: "AI Chatbot", chatSub: "Answers questions about re:Invent and AWS",
   chatClose: "Close", chatEnlarge: "Enlarge", chatRestore: "Restore size", chatNew: "New chat",
   chatNotice: "Answers are AI-generated and can be wrong. Conversations are not stored.",
   chatIntro: "Ask about re:Invent sessions and AWS services.",
@@ -129,5 +129,5 @@ export const en: Text = {
   chatErrOffline: "The connection was lost. Try again when you are back online.",
   chatErrFailed: "Could not produce an answer. Please try again.",
   chatArrived: "The answer has arrived.",
-  chatLoadFailed: "The assistant could not be loaded. Check your connection and try again.",
+  chatLoadFailed: "AI Chatbot could not be loaded. Check your connection and try again.",
 };

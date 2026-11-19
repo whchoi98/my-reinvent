@@ -25,10 +25,15 @@ describe("ChatWidget closed", () => {
       const html = renderToStaticMarkup(<ChatWidget lang={lang} />);
       expect(html).toContain(`aria-label="${text(lang).chatOpen}"`);
       expect(html).toContain("<svg");
+      // The words on the button are part of its name, so speech control can say what is on screen.
+      expect(html).toContain('<span class="chat-fab-label">AI Chatbot</span>');
+      expect(text(lang).chatOpen).toContain("AI Chatbot");
       expect(html).not.toContain('role="dialog"');
     }
-    expect(text("ko").chatOpen).toBe("AI 도우미 열기");
-    expect(text("en").chatOpen).toBe("Open the AI assistant");
+    expect(text("ko").chatOpen).toBe("AI Chatbot 열기");
+    expect(text("en").chatOpen).toBe("Open AI Chatbot");
+    expect(text("ko").chatName).toBe("AI Chatbot");
+    expect(text("en").chatName).toBe("AI Chatbot");
   });
 });
 
@@ -142,8 +147,8 @@ describe("ChatLoadFailed", () => {
       expect(html).toContain(`>${t.chatRetry}</button>`);
       expect(html).toContain(`>${t.chatClose}</button>`);
     }
-    expect(text("ko").chatLoadFailed).toBe("도우미를 불러오지 못했습니다. 연결을 확인하고 다시 시도해 주세요.");
-    expect(text("en").chatLoadFailed).toBe("The assistant could not be loaded. Check your connection and try again.");
+    expect(text("ko").chatLoadFailed).toBe("AI Chatbot을 불러오지 못했습니다. 연결을 확인하고 다시 시도해 주세요.");
+    expect(text("en").chatLoadFailed).toBe("AI Chatbot could not be loaded. Check your connection and try again.");
   });
 
   it("the widget does not render the fallback or an error before anything is loaded", () => {

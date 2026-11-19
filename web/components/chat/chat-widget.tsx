@@ -92,9 +92,10 @@ export function ChatWidget({ lang }: { lang: Lang }) {
             setOpen(true);
           }}
         >
-          <svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
             <path d="M21 12a8 8 0 0 1-11.6 7.1L4 20.5l1.4-4.6A8 8 0 1 1 21 12z" />
           </svg>
+          <span className="chat-fab-label">{t.chatLabel}</span>
         </button>
       )}
       {loaded && WindowView && <WindowView lang={lang} open={open} onClose={() => setOpen(false)} />}
