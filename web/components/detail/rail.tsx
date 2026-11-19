@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 
-import { useLoadAll } from "@/lib/data";
+import { useLoadSome } from "@/lib/data";
 import type { FacetName } from "@/lib/filters";
 import { clock, longDate, shortDate } from "@/lib/format";
 import type { Labels } from "@/lib/labels";
@@ -98,24 +98,41 @@ function Facts({ session, lang, label, named, t }: Pick<Props, "session" | "lang
   );
 }
 
-function RelatedNews({ session, lang, year, t }: Pick<Props, "session" | "lang" | "year" | "t">) {
-  const links = session.whatsNew.filter((link) => NEWS_ID.test(link.id));
-  // An empty list fetches nothing. The details of the announcements come one file each.
-  const { state } = useLoadAll<NewsDetailFile>(links.map((link) => newsItemUrl(year, link.id)));
-  if (state.status !== "ready" || links.length === 0) return null;
+type NewsLink = SessionDetail["whatsNew"][number];
+
+/** The announcements to draw: each link with its loaded file, in the order of the links, without the files that are missing. */
+export function relatedRows(links: NewsLink[], results: (NewsDetailFile | null)[]): { link: NewsLink; item: NewsDetailFile }[] {
+  return links.flatMap((link, position) => {
+    const item = results[position];
+    return item ? [{ link, item }] : [];
+  });
+}
+
+/** The section of related announcements, or nothing when none of the files came. The address comes from the checked link id. */
+export function RelatedNewsList({ links, results, lang, year, t }: { links: NewsLink[]; results: (NewsDetailFile | null)[] } & Pick<Props, "lang" | "year" | "t">) {
+  const rows = relatedRows(links, results);
+  if (rows.length === 0) return null;
   return (
     <section className="panel">
       <h2>{t.relNews}</h2>
       <ul className="links">
-        {state.data.map((item, position) => (
-          <li key={item.id}>
-            <Link prefetch={false} href={newsHref(lang, year, item.id)}>{item.title[lang]}</Link>
-            <small><time className="mono" dateTime={item.date}>{shortDate(item.date, lang)}</time> · {links[position].relation === "covered" ? t.covered : t.related}</small>
+        {rows.map(({ link, item }) => (
+          <li key={link.id}>
+            <Link prefetch={false} href={newsHref(lang, year, link.id)}>{item.title[lang]}</Link>
+            <small><time className="mono" dateTime={item.date}>{shortDate(item.date, lang)}</time> · {link.relation === "covered" ? t.covered : t.related}</small>
           </li>
         ))}
       </ul>
     </section>
   );
+}
+
+function RelatedNews({ session, lang, year, t }: Pick<Props, "session" | "lang" | "year" | "t">) {
+  const links = session.whatsNew.filter((link) => NEWS_ID.test(link.id));
+  // An empty list fetches nothing. One file per announcement; a missing one only drops its own row.
+  const { state } = useLoadSome<NewsDetailFile>(links.map((link) => newsItemUrl(year, link.id)));
+  if (state.status !== "ready") return null;
+  return <RelatedNewsList links={links} results={state.data} lang={lang} year={year} t={t} />;
 }
 
 function RelatedSessions({ session, index, lang, year, label, t }: Omit<Props, "onSeek" | "named"> & { index: IndexFile }) {

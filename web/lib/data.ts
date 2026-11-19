@@ -81,7 +81,7 @@ export function useLoad<T>(url: string | null): { state: Loaded<T>; retry: () =>
   return { state, retry };
 }
 
-type AllEntry<T> = { key: string; state: Loaded<T[]> };
+type AllEntry<R> = { key: string; state: Loaded<R> };
 
 function arrivedAll<T>(urls: string[]): Loaded<T[]> | null {
   return urls.every((url) => resolved.has(url)) ? { status: "ready", data: urls.map((url) => resolved.get(url) as T) } : null;
@@ -94,21 +94,28 @@ export function settleAll<T>(results: PromiseSettledResult<T>[]): Loaded<T[]> {
   return { status: failed.some((result) => result.reason instanceof NotFoundError) ? "missing" : "failed" };
 }
 
+/** Like settleAll, but an address that is missing or failed is a null entry and the rest stays: always ready. */
+export function settleSome<T>(results: PromiseSettledResult<T>[]): Loaded<(T | null)[]> {
+  return { status: "ready", data: results.map((result) => (result.status === "fulfilled" ? result.value : null)) };
+}
+
 /**
- * The state of several addresses at once, in the order given. It is ready when every address is here,
- * "missing" when one is not there, "failed" when one failed. Like useLoad, a new list of addresses reports
- * "loading" at once, and an empty list is ready with no data.
+ * The shared body of useLoadAll and useLoadSome. `settle` turns the answers into a state; data that already
+ * arrived is a list of values, which both result types accept.
  */
-export function useLoadAll<T>(urls: string[]): { state: Loaded<T[]>; retry: () => void } {
+function useLoadMany<T, R extends (T | null)[]>(
+  urls: string[], settle: (results: PromiseSettledResult<T>[]) => Loaded<R>,
+): { state: Loaded<R>; retry: () => void } {
   const key = urls.join("\n");
-  const [entry, setEntry] = useState<AllEntry<T> | null>(() => {
-    const done = arrivedAll<T>(urls);
+  const arrivedState = (list: string[]) => arrivedAll<T>(list) as Loaded<R> | null;
+  const [entry, setEntry] = useState<AllEntry<R> | null>(() => {
+    const done = arrivedState(urls);
     return done ? { key, state: done } : null;
   });
   const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     const list = key ? key.split("\n") : [];
-    const done = arrivedAll<T>(list);
+    const done = arrivedState(list);
     if (done) {
       setEntry({ key, state: done });
       return;
@@ -117,13 +124,32 @@ export function useLoadAll<T>(urls: string[]): { state: Loaded<T[]>; retry: () =
     setEntry({ key, state: LOADING });
     Promise.allSettled(list.map((url) => load<T>(url))).then((results) => {
       if (cancelled) return;
-      setEntry({ key, state: settleAll(results) });
+      setEntry({ key, state: settle(results) });
     });
     return () => { cancelled = true; };
+    // `settle` is a fixed function of the caller.
   }, [key, attempt]);
   const retry = useCallback(() => setAttempt((value) => value + 1), []);
-  const state = entry?.key === key ? entry.state : (arrivedAll<T>(urls) ?? LOADING);
+  const state = entry?.key === key ? entry.state : (arrivedState(urls) ?? LOADING);
   return { state, retry };
+}
+
+/**
+ * The state of several addresses at once, in the order given. It is ready when every address is here,
+ * "missing" when one is not there, "failed" when one failed. Like useLoad, a new list of addresses reports
+ * "loading" at once, and an empty list is ready with no data.
+ */
+export function useLoadAll<T>(urls: string[]): { state: Loaded<T[]>; retry: () => void } {
+  return useLoadMany<T, T[]>(urls, settleAll);
+}
+
+/**
+ * Like useLoadAll, but an address that is missing or failed is a null entry: ready once all have settled,
+ * never "missing" or "failed".
+ */
+export function useLoadSome<T>(urls: string[]): { state: Loaded<(T | null)[]> } {
+  const { state } = useLoadMany<T, (T | null)[]>(urls, settleSome);
+  return { state };
 }
 
 export type Counted = Option & { count: number };

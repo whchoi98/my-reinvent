@@ -2,7 +2,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { NotFoundError, REQUEST_TIMEOUT_MS, load, settleAll, useLoad, useLoadAll } from "./data";
+import { NotFoundError, REQUEST_TIMEOUT_MS, load, settleAll, settleSome, useLoad, useLoadAll } from "./data";
 
 const answer = (status: number, body: unknown = {}) => Promise.resolve(new Response(JSON.stringify(body), { status }));
 
@@ -111,5 +111,14 @@ describe("useLoadAll", () => {
     expect(settleAll([ok(1), no(new NotFoundError("x"))])).toEqual({ status: "missing" });
     expect(settleAll([no(new Error("500")), ok(1)])).toEqual({ status: "failed" });
     expect(settleAll([no(new Error("500")), no(new NotFoundError("x"))])).toEqual({ status: "missing" });
+  });
+});
+
+describe("settleSome", () => {
+  it("keeps the order and turns a missing or failed address into null", () => {
+    const ok = (n: number): PromiseSettledResult<number> => ({ status: "fulfilled", value: n });
+    const no = (reason: unknown): PromiseSettledResult<number> => ({ status: "rejected", reason });
+    expect(settleSome([ok(1), no(new NotFoundError("x")), ok(3), no(new Error("500"))])).toEqual({ status: "ready", data: [1, null, 3, null] });
+    expect(settleSome([])).toEqual({ status: "ready", data: [] });
   });
 });

@@ -36,4 +36,9 @@ describe("nav", () => {
   it("builds the address of a What's New page", () => {
     expect(newsHref("ko", 2025, "launch-abc")).toBe("/ko/2025/whats-new/launch-abc");
   });
+
+  it("sends an announcement id that does not match the pattern to the list", () => {
+    for (const id of ["../x", "a/b", "a?b", "A", "", "a".repeat(161)]) expect(newsHref("en", 2026, id), id).toBe("/en/2026/whats-new");
+    expect(newsHref("ko", 2025, "a".repeat(160))).toBe(`/ko/2025/whats-new/${"a".repeat(160)}`);
+  });
 });
