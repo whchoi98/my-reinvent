@@ -65,9 +65,9 @@ def env(tmp_path):
     }
     values.pop("ALLOW_STALE", None)
 
-    def run(script, **extra):
+    def run(script, *args, **extra):
         return subprocess.run(
-            ["bash", str(SCRIPTS / script)], env={**values, **extra}, capture_output=True, text=True, encoding="utf-8"
+            ["bash", str(SCRIPTS / script), *args], env={**values, **extra}, capture_output=True, text=True, encoding="utf-8"
         )
 
     return data, bucket, log, run
@@ -215,3 +215,45 @@ def test_pull_works_when_the_bucket_has_no_status_file_yet(env):
     assert result.returncode == 0, result.stderr
     assert "not in the bucket yet" in result.stdout
     assert not (data / "public/data/status.json").exists()
+
+
+CLUSTER_FOLDERS = (
+    "raw/catalog/2026/", "raw/youtube/2026/", "work/insights/2026/", "work/abstract/2026/", "work/rejected/insights/2026/",
+    "public/data/2026/", "public/data/whatsnew/2026/",
+)
+CLUSTER_FILES = ("raw/whatsnew/2026.json", "work/whatsnew/2026.json", "public/data/whatsnew/2026.json", "public/data/status.json")
+
+
+def test_pull_for_the_cluster_takes_only_what_the_job_writes(env):
+    # Before a publish this machine needs the job's latest 2026 files, and nothing else: a plain pull puts the
+    # bucket's older raw/ and work/ files over the 2025 files made here and not published yet.
+    data, bucket, log, run = env
+    for key in CLUSTER_FILES:
+        (bucket / key).parent.mkdir(parents=True, exist_ok=True)
+        (bucket / key).write_text("{}")
+    result = run("pull-data.sh", "--cluster")
+    assert result.returncode == 0, result.stderr
+    syncs = uploads(log)
+    assert len(syncs) == len(CLUSTER_FOLDERS)
+    for folder in CLUSTER_FOLDERS:
+        assert any(f"s3://test-bucket/{folder} " in line for line in syncs), folder
+    assert all("--exact-timestamps" in line for line in syncs)
+    deleting = [line for line in syncs if "--delete" in line]
+    assert len(deleting) == 2 and all("public/data/" in line for line in deleting)
+    for key in CLUSTER_FILES:
+        assert (data / key).is_file(), key
+    assert "2025" not in log.read_text()
+
+
+def test_pull_refuses_an_argument_it_does_not_know(env):
+    data, bucket, log, run = env
+    result = run("pull-data.sh", "--everything")
+    assert result.returncode == 2 and "--cluster" in result.stderr
+    assert log.read_text() == ""
+
+
+def test_the_stale_warning_names_the_pull_that_keeps_local_2025_work(env):
+    data, bucket, log, run = env
+    set_status(bucket, "2026-11-19T06:05:41+00:00")
+    result = run("publish-data.sh")
+    assert result.returncode == 1 and "scripts/pull-data.sh --cluster" in result.stderr

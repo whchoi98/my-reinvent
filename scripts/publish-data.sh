@@ -97,7 +97,7 @@ mine, theirs = stamp(local), stamp(remote)
 sys.exit(1 if mine is None or (theirs and theirs > mine) else 0)
 PY
       echo "클러스터가 더 새 자료를 올렸다: 버킷의 public/data/status.json이 이 PC의 것보다 새롭거나 이 PC에 없다." >&2
-      echo "scripts/pull-data.sh를 먼저 돌려 받은 뒤 올려라. 그래도 올리려면 ALLOW_STALE=1을 붙인다." >&2
+      echo "scripts/pull-data.sh --cluster를 먼저 돌려 받은 뒤 올려라(작업이 쓰는 2026 파일만 받는다). 그래도 올리려면 ALLOW_STALE=1을 붙인다." >&2
       exit 1
     }
   fi
