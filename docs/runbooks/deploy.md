@@ -257,7 +257,7 @@ terraform -chdir=infra/terraform/base destroy
 
 ## 주의
 
-- 자동 갱신을 켜면 2026 자료의 기준은 버킷이다. 작업이 `raw/`와 `work/`를 쓰므로 PC는 2026 자료를 만지기 전에 `scripts/pull-data.sh`로 먼저 받고, 로컬의 `data/work/`를 기준으로 삼지 않는다. 2025 자료는 지금처럼 로컬에서 만든다.
+- 자동 갱신을 켜면 2026 자료의 기준은 버킷이다. 작업이 `raw/`와 `work/`를 쓰므로 PC는 2026 자료를 만지기 전에 `scripts/pull-data.sh --cluster`로 먼저 받고, 로컬의 `data/work/`를 기준으로 삼지 않는다. 2025 자료는 지금처럼 로컬에서 만든다.
 - 클러스터 `ow-on-gpu`는 다른 실습과 함께 쓴다. `reinvent` 네임스페이스와 `reinvent` NodePool 밖의 자원은 건드리지 않는다.
 - `infra/terraform/edge`는 Ingress가 만든 ALB를 태그로 찾는다. Ingress를 지우고 다시 만들면 ALB가 바뀌므로 `edge`를 다시 적용한다.
 - WAF는 IP 하나가 5분에 10,000번 넘게 요청하면 막는다. 행사장처럼 여러 사람이 같은 IP로 접속하는 환경을 고려해 높게 잡았다. 값은 `waf_rate_limit` 변수로 바꾼다. `/api/chat`만 따로 세는 규칙은 5분에 100번이고 `waf_chat_rate_limit` 변수로 바꾼다.
