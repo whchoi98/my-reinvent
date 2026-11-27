@@ -39,10 +39,13 @@ function storable(response) {
 }
 
 // Storing never decides what the visitor gets: a full or blocked cache must not break a good answer.
+// Resolves to whether the answer was stored.
 async function keep(name, key, response) {
+  let kept = false;
   try {
     const cache = await caches.open(name);
     await cache.put(key, response);
+    kept = true;
     const keys = await cache.keys();
     const extra = keys.length - LIMITS[name];
     if (extra > 0) {
@@ -55,6 +58,7 @@ async function keep(name, key, response) {
   } catch {
     // No room or no access: the answer was still delivered.
   }
+  return kept;
 }
 
 // The path and query of a stored address; a warmed address never has a query.
@@ -141,11 +145,30 @@ async function stored(event, name) {
   return response;
 }
 
-// Data: answer from the stored copy at once and refresh it behind the scenes.
+// What tells one file from another: what the server says of it, else its text.
+function mark(response) {
+  const said = response.headers.get("etag") || response.headers.get("last-modified");
+  return said ? Promise.resolve(said) : response.clone().text().catch(() => "");
+}
+
+// Stores the new answer of a data file. When the page was given another file, the open windows are told the
+// address, but only once the new file is stored: a page that read the old copy again would be told again.
+async function renew(request, given, fresh) {
+  const changed = given !== null && (await given) !== (await mark(fresh));
+  if (!(await keep(DATA, request, fresh)) || !changed) return;
+  const windows = await self.clients.matchAll({ type: "window" });
+  for (const client of windows) client.postMessage({ type: "data", path: pathOf(request.url) });
+}
+
+// Data: answer from the stored copy at once and refresh it behind the scenes. A page keeps what it was given
+// for as long as it is open, so when the network then gave another file the page is told and reads it again
+// (keepFresh in lib/data.ts). Without that a visitor who comes back after a week sees the files of that week.
 async function data(event) {
   const hit = await lookup(DATA, event.request);
+  // Of the copy the page gets, not of what the cache holds later: a warm-up may store the new file meanwhile.
+  const given = hit ? mark(hit) : null;
   const update = fetch(event.request).then((response) => {
-    if (storable(response)) event.waitUntil(keep(DATA, event.request, response.clone()));
+    if (storable(response)) event.waitUntil(renew(event.request, given, response.clone()));
     return response;
   });
   if (!hit) return update;

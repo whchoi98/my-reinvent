@@ -2,6 +2,7 @@
 
 import { useEffect } from "react";
 
+import { keepFresh } from "@/lib/data";
 import { warmMonthUrls, warmUrls } from "@/lib/pwa";
 import { type Lang, YEARS, newsIndexUrl } from "@/lib/site";
 
@@ -9,9 +10,14 @@ const WARMED = "ri.warm";
 
 /**
  * Registers the service worker and asks it, once per tab, to store the main screens, and then the month files
- * of the default What's New list, which only each year's index names. Renders nothing.
+ * of the default What's New list, which only each year's index names. It also keeps the data of the open page
+ * current: the worker answers data from its stored copy, so the page reads again what the worker names as
+ * changed (see keepFresh). Renders nothing.
  */
 export function ServiceWorker({ lang }: { lang: Lang }) {
+  // In every build and browser: a page left open reads its files again when it comes back to the front.
+  useEffect(() => keepFresh(), []);
+
   useEffect(() => {
     if (process.env.NODE_ENV !== "production" || !("serviceWorker" in navigator)) return;
 

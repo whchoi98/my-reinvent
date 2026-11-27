@@ -53,6 +53,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - Publish session titles in the original language only
+- Show newly published data to a returning visitor without a reload: the service worker names a data file whose stored copy is out of date, and an open page reads it again, also when it comes back to the front after five minutes or when a deploy replaces the worker
 - Reject malformed caption files instead of aborting the import, and choose the hand-made caption track by its structure
 - Collect What's New posts that carry no year tag, and walk the list twice so that posts published in the same minute are not skipped
 - Publish an announcement whose feed id has capital letters under the lower-case id
@@ -127,6 +128,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - 세션 제목을 원문으로만 공개하도록 수정
+- 다시 방문한 사람에게 새로 게시된 자료가 새로 고침 없이 보이도록 수정: 서비스 워커가 저장본이 오래된 데이터 파일을 알리고 열려 있는 페이지가 그 파일을 다시 읽으며, 5분 넘게 뒤에 있다가 앞으로 돌아올 때와 배포로 워커가 바뀔 때도 다시 읽음
 - 형식이 잘못된 자막 파일이 가져오기를 중단시키지 않도록 거부하고, 사람이 만든 자막 트랙을 구조로 고르도록 수정
 - 연도 태그가 없는 What's New 공지를 수집하고, 같은 분에 올라온 공지가 빠지지 않도록 목록을 두 번 훑도록 수정
 - 대문자가 섞인 피드 ID의 공지를 소문자 ID로 공개하도록 수정
