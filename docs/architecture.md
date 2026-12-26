@@ -13,7 +13,7 @@
 
 my-reinvent is an unofficial guide to AWS re:Invent 2025 and 2026. A visitor finds sessions without signing in, watches the videos of 2025, reads what a session covers in Korean and English, follows the What's New announcements of the same period, plans a week with the venue map, and asks an assistant. Session titles are shown in their original wording in both languages.
 
-Everything a page shows is made ahead of time and stored as JSON in one S3 bucket. A Python pipeline collects the session catalog, the video list and the What's New announcements, writes the Korean and English texts with Sonnet 5.5, and publishes the files. A Next.js application on EKS serves the screens behind CloudFront, and the browser reads the JSON files straight from the bucket through CloudFront. The only model call made at request time is the assistant, which runs on Haiku 5.5 inside the web pods.
+Everything a page shows is made ahead of time and stored as JSON in one S3 bucket. A Python pipeline collects the session catalog, the video list and the What's New announcements, writes the Korean and English texts with Sonnet 5.6, and publishes the files. A Next.js application on EKS serves the screens behind CloudFront, and the browser reads the JSON files straight from the bucket through CloudFront. The only model call made at request time is the assistant, which runs on Haiku 5.5 inside the web pods.
 
 ## Components
 
@@ -43,7 +43,7 @@ Everything a page shows is made ahead of time and stored as JSON in one S3 bucke
 - **src/reinvent/cli.py**: The `reinvent` command with one subcommand per collection, generation and build step, for work done by hand on a work machine.
 
 ### AI/ML Layer
-- **src/reinvent/generate/**: Every text made ahead of time, on Sonnet 5.5 through Bedrock with JSON output that follows a schema: Korean one-liners and summaries from abstracts, Korean titles and summaries of announcements, write-ups of sessions from their captions (facts first, then the text, then a verification pass), and two-language insights for announcements. Each answer is validated before it is stored.
+- **src/reinvent/generate/**: Every text made ahead of time, on Sonnet 5.6 through Bedrock with JSON output that follows a schema: Korean one-liners and summaries from abstracts, Korean titles and summaries of announcements, write-ups of sessions from their captions (facts first, then the text, then a verification pass), and two-language insights for announcements. Each answer is validated before it is stored.
 - **web/lib/chat/**: The assistant. An agent loop on Haiku 5.5 with four tools, the limits and the cache in front of it, and the prompt that keeps answers to what the tools returned.
 
 ### Query Layer
@@ -88,7 +88,7 @@ flowchart TB
 
   subgraph Models["AI and ML"]
     Haiku["Bedrock: Haiku 5.5"]
-    Sonnet["Bedrock: Sonnet 5.5"]
+    Sonnet["Bedrock: Sonnet 5.6"]
     Knowledge(["AWS Knowledge MCP Server"])
   end
 
@@ -169,7 +169,7 @@ The scheduled refresh of the event year:
 flowchart LR
   Cron["CronJob refresh"] --> Pull["Pull from the bucket"] --> Collect["Collect: What's New, catalog, videos"]
   Collect --> Guard{"Count guard"}
-  Guard -->|"passes"| Generate["Generate with Sonnet 5.5"] --> Build["Build public files"] --> Push["Push work, raw, public"] --> Status["Write status.json last"]
+  Guard -->|"passes"| Generate["Generate with Sonnet 5.6"] --> Build["Build public files"] --> Push["Push work, raw, public"] --> Status["Write status.json last"]
   Guard -->|"fails"| Status
 ```
 
@@ -212,7 +212,7 @@ Four Terraform stacks under `infra/terraform/`, each with local state. `edge`, `
 | `chat` | `random_password.hash` | The secret mixed into the hash of a visitor's address |
 | `pipeline` | `aws_ecr_repository.pipeline` | Repository of the refresh image: immutable tags, the newest ten images are kept |
 | `pipeline` | `aws_secretsmanager_secret.pipeline` | The YouTube key and the catalog access values. Created without a value so that the value never enters the Terraform state |
-| `pipeline` | `aws_iam_role.pipeline` | Role of the refresh job: invoke Sonnet 5.5, read the private prefixes, and write or delete only the listed objects of the event year |
+| `pipeline` | `aws_iam_role.pipeline` | Role of the refresh job: invoke Sonnet 5.6, read the private prefixes, and write or delete only the listed objects of the event year |
 | `pipeline` | `aws_eks_pod_identity_association.pipeline` | Binds the role to the service account `pipeline` of the namespace `reinvent` |
 
 Cache behaviors of the distribution:
@@ -241,7 +241,7 @@ Kubernetes objects, all in the namespace `reinvent` except the two node objects:
 ## Key Design Decisions
 
 - Content is generated ahead of time and stored in S3, and pages read only those files: a page view makes no model call and does not depend on YouTube or the catalog answering at that moment. The assistant is the one feature that calls a model at request time.
-- The assistant uses Haiku 5.5 and every other generation uses Sonnet 5.5. The rule is the owner's, and the roles enforce it: the role of the web pods can invoke only Haiku 5.5 and the role of the refresh job only Sonnet 5.5. The assistant also refuses another model id, because its spend is computed with Haiku 5.5 prices.
+- The assistant uses Haiku 5.5 and every other generation uses Sonnet 5.6. The rule is the owner's, and the roles enforce it: the role of the web pods can invoke only Haiku 5.5 and the role of the refresh job only Sonnet 5.6. The assistant also refuses another model id, because its spend is computed with Haiku 5.5 prices.
 - The only way in is CloudFront, through a VPC origin, to an internal ALB, to pods in private subnets. The security group of the ALB accepts only the security group CloudFront made for its VPC origins, so nothing reaches the pods around the firewall and the headers.
 - Captions are collected on a PC. YouTube answers per-video requests from the server's address with a bot check, and that check is not worked around; lists and metadata still come through the YouTube Data API.
 - The refresh job guards what it publishes. A source that returns fewer than 90% of the items of the last good run fails its step before anything is written, public files go up only when three quarters of the items carry Korean text, the number of generations per run is capped, the generation of insights starts no new item after ten failures in a row, and the status file is written last. The reason is that a sync with deletion from a partial collection would take content off the site.
@@ -274,7 +274,7 @@ Kubernetes objects, all in the namespace `reinvent` except the two node objects:
 
 my-reinvent는 AWS re:Invent 2025와 2026의 비공식 안내 사이트입니다. 방문자는 로그인 없이 세션을 찾아 2025년 영상을 보고 세션 내용을 한국어와 영어로 읽습니다. 같은 시기의 What's New 공지를 따라가고 행사장 지도로 한 주의 동선을 짭니다. 궁금한 것은 AI 도우미에게 묻습니다. 세션 제목은 두 언어 모두 원문 그대로 보여 줍니다.
 
-화면에 보이는 내용은 모두 미리 만들어 S3 버킷 하나에 JSON으로 저장합니다. Python 파이프라인이 세션 카탈로그, 영상 목록, What's New 공지를 수집하고 Sonnet 5.5로 한국어와 영어 글을 써서 파일을 게시합니다. EKS의 Next.js 애플리케이션이 CloudFront 뒤에서 화면을 제공하고 브라우저는 JSON 파일을 CloudFront로 버킷에서 바로 읽습니다. 요청 시점에 모델을 부르는 기능은 AI 도우미 하나이며 웹 Pod 안에서 Haiku 5.5로 동작합니다.
+화면에 보이는 내용은 모두 미리 만들어 S3 버킷 하나에 JSON으로 저장합니다. Python 파이프라인이 세션 카탈로그, 영상 목록, What's New 공지를 수집하고 Sonnet 5.6으로 한국어와 영어 글을 써서 파일을 게시합니다. EKS의 Next.js 애플리케이션이 CloudFront 뒤에서 화면을 제공하고 브라우저는 JSON 파일을 CloudFront로 버킷에서 바로 읽습니다. 요청 시점에 모델을 부르는 기능은 AI 도우미 하나이며 웹 Pod 안에서 Haiku 5.5로 동작합니다.
 
 ## 구성 요소
 
@@ -304,7 +304,7 @@ my-reinvent는 AWS re:Invent 2025와 2026의 비공식 안내 사이트입니다
 - **src/reinvent/cli.py**: `reinvent` 명령입니다. 수집, 생성, 빌드 단계마다 하위 명령이 하나씩 있고 작업용 장비에서 손으로 하는 일에 씁니다.
 
 ### AI/ML Layer
-- **src/reinvent/generate/**: 미리 만드는 글 전부입니다. Bedrock의 Sonnet 5.5를 스키마를 따르는 JSON 출력으로 부릅니다. 초록으로 만드는 한국어 한 줄 소개와 요약, 공지의 한국어 제목과 요약, 자막으로 만드는 세션 정리(사실 추출, 본문, 검증 순서), 공지의 두 언어 정리가 있습니다. 답은 저장하기 전에 검사합니다.
+- **src/reinvent/generate/**: 미리 만드는 글 전부입니다. Bedrock의 Sonnet 5.6을 스키마를 따르는 JSON 출력으로 부릅니다. 초록으로 만드는 한국어 한 줄 소개와 요약, 공지의 한국어 제목과 요약, 자막으로 만드는 세션 정리(사실 추출, 본문, 검증 순서), 공지의 두 언어 정리가 있습니다. 답은 저장하기 전에 검사합니다.
 - **web/lib/chat/**: AI 도우미입니다. 도구 넷을 쓰는 Haiku 5.5 agent 루프, 그 앞의 한도와 캐시, 도구가 돌려준 내용만으로 답하게 하는 프롬프트가 들어 있습니다.
 
 ### Query Layer
@@ -349,7 +349,7 @@ flowchart TB
 
   subgraph Models["AI and ML"]
     Haiku["Bedrock: Haiku 5.5"]
-    Sonnet["Bedrock: Sonnet 5.5"]
+    Sonnet["Bedrock: Sonnet 5.6"]
     Knowledge(["AWS Knowledge MCP Server"])
   end
 
@@ -430,7 +430,7 @@ Pod는 본문 검사, 방문자 시간 창의 요청 수 확인, 캐시한 답 �
 flowchart LR
   Cron["CronJob refresh"] --> Pull["Pull from the bucket"] --> Collect["Collect: What's New, catalog, videos"]
   Collect --> Guard{"Count guard"}
-  Guard -->|"passes"| Generate["Generate with Sonnet 5.5"] --> Build["Build public files"] --> Push["Push work, raw, public"] --> Status["Write status.json last"]
+  Guard -->|"passes"| Generate["Generate with Sonnet 5.6"] --> Build["Build public files"] --> Push["Push work, raw, public"] --> Status["Write status.json last"]
   Guard -->|"fails"| Status
 ```
 
@@ -473,7 +473,7 @@ flowchart LR
 | `chat` | `random_password.hash` | 방문자 주소의 해시에 섞는 비밀 값 |
 | `pipeline` | `aws_ecr_repository.pipeline` | 갱신 이미지 저장소. 태그를 바꿀 수 없고 최신 이미지 열 개를 남깁니다 |
 | `pipeline` | `aws_secretsmanager_secret.pipeline` | YouTube 키와 카탈로그 접근 값. 값이 Terraform 상태에 들어가지 않도록 값 없이 만듭니다 |
-| `pipeline` | `aws_iam_role.pipeline` | 갱신 작업의 역할. Sonnet 5.5 호출, 비공개 경로 읽기, 행사 연도의 정해진 객체만 쓰기와 지우기를 허용합니다 |
+| `pipeline` | `aws_iam_role.pipeline` | 갱신 작업의 역할. Sonnet 5.6 호출, 비공개 경로 읽기, 행사 연도의 정해진 객체만 쓰기와 지우기를 허용합니다 |
 | `pipeline` | `aws_eks_pod_identity_association.pipeline` | 역할을 네임스페이스 `reinvent`의 서비스 계정 `pipeline`에 연결합니다 |
 
 배포의 캐시 동작입니다.
@@ -502,7 +502,7 @@ flowchart LR
 ## 주요 설계 결정
 
 - 콘텐츠를 미리 만들어 S3에 저장하고 페이지는 그 파일만 읽습니다. 페이지 조회에는 모델 호출이 없고 그 순간 YouTube나 카탈로그가 답하지 않아도 화면이 열립니다. 요청 시점에 모델을 부르는 기능은 AI 도우미 하나입니다.
-- AI 도우미는 Haiku 5.5를, 그 밖의 생성은 모두 Sonnet 5.5를 씁니다. 소유자가 정한 규칙이고 역할이 이를 강제합니다. 웹 Pod의 역할은 Haiku 5.5만, 갱신 작업의 역할은 Sonnet 5.5만 부를 수 있습니다. AI 도우미는 사용액을 Haiku 5.5 가격으로 계산하므로 다른 모델 id도 받지 않습니다.
+- AI 도우미는 Haiku 5.5를, 그 밖의 생성은 모두 Sonnet 5.6을 씁니다. 소유자가 정한 규칙이고 역할이 이를 강제합니다. 웹 Pod의 역할은 Haiku 5.5만, 갱신 작업의 역할은 Sonnet 5.6만 부를 수 있습니다. AI 도우미는 사용액을 Haiku 5.5 가격으로 계산하므로 다른 모델 id도 받지 않습니다.
 - 들어오는 길은 CloudFront에서 VPC origin, 내부 ALB, 사설 서브넷의 Pod로 이어지는 하나뿐입니다. ALB의 보안 그룹은 CloudFront가 VPC origin용으로 만든 보안 그룹만 받으므로 방화벽과 헤더를 돌아서 Pod에 닿는 길이 없습니다.
 - 자막은 PC에서 받습니다. YouTube가 서버 주소에서 보내는 영상 단위 요청에 봇 확인으로 답하기 때문입니다. 이 확인은 우회하지 않습니다. 목록과 메타데이터는 YouTube Data API로 계속 받습니다.
 - 갱신 작업은 게시할 내용을 스스로 지킵니다. 원본이 지난 정상 실행의 90%보다 적게 돌려주면 아무것도 쓰기 전에 그 단계를 실패로 처리합니다. 공개 파일은 항목의 4분의 3 이상에 한국어 글이 있을 때만 올립니다. 한 번에 만드는 수에는 상한이 있습니다. 공지 정리가 연속 열 번 실패하면 새 항목을 시작하지 않습니다. 상태 파일은 마지막에 씁니다. 일부만 수집한 상태에서 삭제를 포함해 동기화하면 사이트에서 콘텐츠가 사라지기 때문입니다.

@@ -112,9 +112,9 @@ resource "aws_iam_role_policy" "pipeline" {
         Effect = "Allow"
         Action = ["bedrock:InvokeModel", "bedrock:InvokeModelWithResponseStream"]
         Resource = [
-          "arn:${local.partition}:bedrock:::foundation-model/anthropic.claude-sonnet-5-5*",
-          "arn:${local.partition}:bedrock:${var.region}::foundation-model/anthropic.claude-sonnet-5-5*",
-          "arn:${local.partition}:bedrock:${var.region}:${local.account_id}:inference-profile/global.anthropic.claude-sonnet-5-5",
+          "arn:${local.partition}:bedrock:::foundation-model/anthropic.claude-sonnet-5-6*",
+          "arn:${local.partition}:bedrock:${var.region}::foundation-model/anthropic.claude-sonnet-5-6*",
+          "arn:${local.partition}:bedrock:${var.region}:${local.account_id}:inference-profile/global.anthropic.claude-sonnet-5-6",
         ]
       },
       {

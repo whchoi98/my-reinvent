@@ -41,6 +41,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Move every generation job from Sonnet 5.5 to Sonnet 5.6, in the code and in the role of the refresh job; texts already written are kept
 - Publish What's New as an index, month files and one file per announcement instead of one file per year
 - Collect What's New for all of 2025 and for October to December 2026 instead of November 1 to the end of the event
 - Link announcements in the list and in chat answers to the site's own page instead of the original post
@@ -116,6 +117,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- 모든 글 생성을 Sonnet 5.5에서 Sonnet 5.6으로 바꾸고 갱신 작업의 역할도 같이 변경. 이미 만든 글은 유지
 - What's New를 연도별 파일 하나 대신 목록, 월별 파일, 공지별 파일로 공개하도록 변경
 - What's New 수집 기간을 11월 1일부터 행사 종료일까지에서 2025년 전체와 2026년 10월부터 12월까지로 변경
 - 목록과 대화 답변의 공지 링크를 원문 대신 사이트 안의 화면으로 변경

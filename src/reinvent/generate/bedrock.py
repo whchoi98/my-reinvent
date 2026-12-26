@@ -28,7 +28,7 @@ class JsonModel(Protocol):
 class BedrockJson:
     """Sonnet on Bedrock, answering with JSON that follows a schema.
 
-    Sonnet 5.5 thinks before it answers and thinking counts toward `max_tokens`. Content
+    Sonnet 5.6 thinks before it answers and thinking counts toward `max_tokens`. Content
     generation runs at low effort, where the model keeps thinking short or skips it.
     """
 

@@ -70,7 +70,7 @@ assert_contains "check-doc-sync: screen text names the rules of Korean text" "$H
 assert_contains "check-doc-sync: screen text names the rule of session titles" "$HK_OUT" "never translated"
 
 HK_OUT=$(bash .claude/hooks/check-doc-sync.sh "src/reinvent/generate/insights.py" 2>&1 || true)
-assert_contains "check-doc-sync: generation code names the model" "$HK_OUT" "Sonnet 5.5"
+assert_contains "check-doc-sync: generation code names the model" "$HK_OUT" "Sonnet 5.6"
 assert_contains "check-doc-sync: generation code names the version constant" "$HK_OUT" "version constant"
 assert_contains "check-doc-sync: generation code names the approval" "$HK_OUT" "approval"
 assert_not_contains "check-doc-sync: finds src/CLAUDE.md" "$HK_OUT" "CLAUDE.md is missing"

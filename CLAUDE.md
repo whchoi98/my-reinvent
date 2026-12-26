@@ -69,7 +69,7 @@ docs/design/prototype/  화면 시안
 
 ### 내용의 규칙
 
-- AI Chatbot은 Haiku 5.5만 쓴다. 그 밖의 모든 글 생성은 Sonnet 5.5다
+- AI Chatbot은 Haiku 5.5만 쓴다. 그 밖의 모든 글 생성은 Sonnet 5.6이다
 - 세션 제목은 번역하지 않는다. What's New의 제목은 한국어로 옮기고 원문을 함께 둔다
 - 사이트가 보여 주는 글은 미리 만들어 S3에 둔다. 화면을 열 때 모델을 부르지 않는다
 - YouTube의 봇 확인을 우회하지 않는다. 자막은 사용자의 PC에서 받아 `tools/pc-captions/`의 도구로 올린다

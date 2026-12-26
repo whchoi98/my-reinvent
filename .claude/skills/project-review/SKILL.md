@@ -15,7 +15,7 @@ description: 이 저장소의 변경을 CLAUDE.md의 규칙에 비춰 검토하�
 
 ### 프로젝트 규칙 (CLAUDE.md "Conventions")
 - 키, 계정 ID, ARN, 버킷 이름, 배포 주소가 코드, 테스트, 문서, 로그 문구에 들어가지 않았는지
-- 글 생성이 `src/reinvent/config.py`의 Sonnet 5.5만 쓰는지, AI Chatbot이 Haiku 5.5만 쓰는지
+- 글 생성이 `src/reinvent/config.py`의 Sonnet 5.6만 쓰는지, AI Chatbot이 Haiku 5.5만 쓰는지
 - 세션 제목을 번역하지 않는지. 생성한 글의 검증을 느슨하게 하지 않았는지
 - 화면을 열 때 모델을 부르는 코드가 생기지 않았는지
 - YouTube의 봇 확인을 우회하는 코드가 없는지

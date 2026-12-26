@@ -8,7 +8,7 @@
 ## English
 
 ### 1. Overview
-Models are used in two places with two different jobs. The pipeline writes every text of the site ahead of time with Sonnet 5.5: Korean one-liners and summaries, Korean titles of announcements, write-ups of sessions from their captions, and two-language insights for announcements. The web pods run one agent at request time, the assistant, on Haiku 5.5 with four tools. Both call Amazon Bedrock in ap-northeast-2 through the `global.` inference profiles, and both treat what they read as data that must be checked.
+Models are used in two places with two different jobs. The pipeline writes every text of the site ahead of time with Sonnet 5.6: Korean one-liners and summaries, Korean titles of announcements, write-ups of sessions from their captions, and two-language insights for announcements. The web pods run one agent at request time, the assistant, on Haiku 5.5 with four tools. Both call Amazon Bedrock in ap-northeast-2 through the `global.` inference profiles, and both treat what they read as data that must be checked.
 
 ### 2. Components
 | Component | Path | Purpose |
@@ -31,7 +31,7 @@ Models are used in two places with two different jobs. The pipeline writes every
 | Limits and spend | `web/lib/chat/service.ts`, `web/lib/chat/store.ts` | The per-visitor window, the budget of the day, the cache of answers and the price constants that turn tokens into spend |
 
 ### 3. Key Decisions
-- Sonnet 5.5 writes, Haiku 5.5 answers. The split is the owner's rule; the IAM roles enforce it, and `chatModelFromEnv` ignores any model id that is not Haiku 5.5 because the spend is computed with its prices.
+- Sonnet 5.6 writes, Haiku 5.5 answers. The split is the owner's rule; the IAM roles enforce it, and `chatModelFromEnv` ignores any model id that is not Haiku 5.5 because the spend is computed with its prices.
 - Every generation asks for JSON that follows a schema, so the answer can be validated field by field. Thinking counts toward the token limit, so the calls run at low effort and the limits leave room for it. Calls are streamed, because a long answer would otherwise run into the request timeout.
 - A session write-up is made in separate calls: facts with their times first, then the text in both languages, then a verification that removes what the transcript does not support. A write-up that loses more than 30% in verification is not used, and the calls share one system prompt so that the rules never differ between them.
 - An insight is validated in code before it is stored. Lengths are bounded, a number must appear in the source (digits, spelled-out numbers and month names count), web addresses and a few marks are refused, and the Korean text must contain Hangul. A bad answer gets one more call that names the problems, and the last rejected answer is kept under `work/` for inspection.
@@ -64,7 +64,7 @@ Models are used in two places with two different jobs. The pipeline writes every
 ## 한국어
 
 ### 1. 개요
-모델은 두 곳에서 서로 다른 일을 합니다. 파이프라인은 Sonnet 5.5로 사이트의 글을 모두 미리 씁니다. 한국어 한 줄 소개와 요약, 공지의 한국어 제목, 자막으로 만드는 세션 정리, 공지의 두 언어 정리입니다. 웹 Pod는 요청 시점에 agent 하나, 곧 AI 도우미를 Haiku 5.5와 도구 넷으로 돌립니다. 둘 다 ap-northeast-2의 Amazon Bedrock을 `global.` 추론 프로필로 부르고 읽은 내용을 검사해야 하는 데이터로 다룹니다.
+모델은 두 곳에서 서로 다른 일을 합니다. 파이프라인은 Sonnet 5.6으로 사이트의 글을 모두 미리 씁니다. 한국어 한 줄 소개와 요약, 공지의 한국어 제목, 자막으로 만드는 세션 정리, 공지의 두 언어 정리입니다. 웹 Pod는 요청 시점에 agent 하나, 곧 AI 도우미를 Haiku 5.5와 도구 넷으로 돌립니다. 둘 다 ap-northeast-2의 Amazon Bedrock을 `global.` 추론 프로필로 부르고 읽은 내용을 검사해야 하는 데이터로 다룹니다.
 
 ### 2. 구성요소
 | 구성요소 | 경로 | 목적 |
@@ -87,7 +87,7 @@ Models are used in two places with two different jobs. The pipeline writes every
 | 한도와 사용액 | `web/lib/chat/service.ts`, `web/lib/chat/store.ts` | 방문자별 시간 창, 하루 예산, 답 캐시, 토큰을 사용액으로 바꾸는 가격 상수입니다 |
 
 ### 3. 주요 결정
-- Sonnet 5.5가 쓰고 Haiku 5.5가 답합니다. 소유자가 정한 규칙이고 IAM 역할이 강제하며 `chatModelFromEnv`는 사용액을 Haiku 5.5 가격으로 계산하므로 Haiku 5.5가 아닌 모델 id를 무시합니다.
+- Sonnet 5.6이 쓰고 Haiku 5.5가 답합니다. 소유자가 정한 규칙이고 IAM 역할이 강제하며 `chatModelFromEnv`는 사용액을 Haiku 5.5 가격으로 계산하므로 Haiku 5.5가 아닌 모델 id를 무시합니다.
 - 모든 생성은 스키마를 따르는 JSON을 요청하므로 답을 필드별로 검사할 수 있습니다. thinking이 토큰 한도에 포함되므로 호출은 낮은 effort로 돌리고 한도에 그 몫을 남깁니다. 긴 답이 요청 시간 제한에 걸리지 않도록 호출은 스트림으로 받습니다.
 - 세션 정리는 호출을 나누어 만듭니다. 먼저 시각이 붙은 사실을 뽑고 다음에 두 언어의 본문을 쓰고 마지막에 대본이 뒷받침하지 않는 내용을 빼는 검증을 합니다. 검증에서 30% 넘게 깎인 정리는 쓰지 않으며 호출들은 시스템 프롬프트 하나를 함께 써서 규칙이 서로 달라지지 않습니다.
 - 공지 정리는 저장하기 전에 코드로 검사합니다. 길이에 한도가 있고 숫자는 원문에 있어야 합니다(숫자, 글로 쓴 숫자, 달 이름을 인정합니다). 웹 주소와 몇몇 기호는 받지 않으며 한국어 글에는 한글이 있어야 합니다. 나쁜 답은 문제를 알려 주며 한 번 더 부르고 마지막으로 거절된 답은 확인할 수 있도록 `work/` 아래에 남깁니다.

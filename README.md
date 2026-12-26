@@ -17,14 +17,14 @@ A site and its content pipeline for finding and reading the sessions, videos and
 
 my-reinvent builds a public site, "re:Invent Session Guide", where a visitor finds re:Invent sessions without logging in, watches their videos, reads what a session covered in Korean and English, and sees the What's New announcements of the same period next to them. It covers the 2026 session catalog (schedule, titles, abstracts, venues, speakers), the 2025 session videos, and What's New for all of 2025 and for October to December 2026.
 
-The repository has two halves. A Python command, `reinvent`, collects the sources, normalizes them into one session model, writes the Korean and English text with Sonnet 5.5 on Amazon Bedrock, and publishes everything as JSON files to an S3 bucket. A Next.js app in `web/` reads those files and adds search, filters, personal picks, an agenda, a venue map and a chat window. The site is served by CloudFront in front of an internal ALB and pods on Amazon EKS, and the content bucket is served by the same distribution.
+The repository has two halves. A Python command, `reinvent`, collects the sources, normalizes them into one session model, writes the Korean and English text with Sonnet 5.6 on Amazon Bedrock, and publishes everything as JSON files to an S3 bucket. A Next.js app in `web/` reads those files and adds search, filters, personal picks, an agenda, a venue map and a chat window. The site is served by CloudFront in front of an internal ALB and pods on Amazon EKS, and the content bucket is served by the same distribution.
 
 The design is recorded in the [design spec](docs/superpowers/specs/2026-11-18-my-reinvent-design.md). The [architecture document](docs/architecture.md), the [implementation references](docs/reference/INDEX.md), the [onboarding guide](docs/onboarding.md) and the [deploy runbook](docs/runbooks/deploy.md) describe how it is built and operated.
 
 ## Features
 
 - **Sessions and videos in one model** — The 2026 catalog and the 2025 videos become one list with search, filters, sorting and a table view. A session page shows the video, summary tabs, chapters with time links and related items. Session titles stay in their original language.
-- **Text written ahead of time** — Sonnet 5.5 writes Korean one-liners and summaries from the abstracts, and a summary and a write-up of a session from its captions. A write-up is checked against the transcript before it is stored, and nothing is generated while a visitor waits.
+- **Text written ahead of time** — Sonnet 5.6 writes Korean one-liners and summaries from the abstracts, and a summary and a write-up of a session from its captions. A write-up is checked against the transcript before it is stored, and nothing is generated while a visitor waits.
 - **What's New with a write-up per announcement** — Announcements are grouped by category, searched, and filtered by period, loaded month by month. Each announcement has its own page with a Korean and an English write-up and the link to the original at the end.
 - **Personal picks, agenda and calendar export** — A visitor's position, role, industry, topics and interests stay in the browser and rank the sessions. Pinned and recommended sessions form an agenda that exports to a calendar file.
 - **Venue map and day route** — A schematic map shows the venues and the travel times between them. The route of one agenda day is drawn on it, and a leg that leaves too little time is marked.
@@ -39,7 +39,7 @@ The design is recorded in the [design spec](docs/superpowers/specs/2026-11-18-my
 - Node.js 24 or newer with npm
 - `jq`, `git` and Bash 4 or newer
 - To collect: a YouTube Data API key in `~/.config/my-reinvent/youtube_api_key` and the catalog access values in `~/.config/my-reinvent/catalog.json`. When the values are missing or have changed, follow `docs/runbooks/catalog-access-values.md`.
-- To generate text: AWS credentials that may call Sonnet 5.5 (`global.anthropic.claude-sonnet-5-5`) through Amazon Bedrock
+- To generate text: AWS credentials that may call Sonnet 5.6 (`global.anthropic.claude-sonnet-5-6`) through Amazon Bedrock
 - To deploy: Terraform 1.14 or newer, the AWS CLI, Docker, `kubectl` and an EKS cluster. See `docs/runbooks/deploy.md`.
 
 Keys and access values never go into the repository.
@@ -84,7 +84,7 @@ uv run reinvent generate-insights --year 2026   # a Korean and an English write-
 uv run reinvent generate-sessions --year 2025   # summary and write-up of a session from its captions
 ```
 
-Every command calls Sonnet 5.5 and is billed. `--limit` caps how many items one run writes, and a run continues where the last one stopped. Run `build` and `build-whatsnew` again afterwards to merge the text into the public files.
+Every command calls Sonnet 5.6 and is billed. `--limit` caps how many items one run writes, and a run continues where the last one stopped. Run `build` and `build-whatsnew` again afterwards to merge the text into the public files.
 
 ### Bring captions from a PC
 
@@ -168,7 +168,7 @@ my-reinvent/
   src/reinvent/            # Python package behind the reinvent command
     collectors/            # YouTube metadata, session catalog, What's New, thumbnails
     normalize/             # raw data to the session model and the public JSON
-    generate/              # Sonnet 5.5 text: abstracts, session write-ups, What's New titles and write-ups
+    generate/              # Sonnet 5.6 text: abstracts, session write-ups, What's New titles and write-ups
     captions.py            # import of caption bundles collected on a PC
     refresh.py             # the steps of one refresh run and the status file
     mirror.py              # sync between the local mirror and the bucket
@@ -255,14 +255,14 @@ The two mono fonts in `web/app/fonts/` are a subset of D2Coding (SIL Open Font L
 
 my-reinvent는 공개 사이트 "re:Invent 세션 안내"를 만듭니다. 방문자는 로그인 없이 re:Invent 세션을 찾고, 영상을 보고, 세션 내용을 한국어와 영어로 읽고, 같은 시기의 What's New 공지를 함께 봅니다. 2026년 세션 카탈로그(일정, 제목, 초록, 장소, 발표자), 2025년 세션 영상, 2025년 전체와 2026년 10월부터 12월까지의 What's New를 다룹니다.
 
-저장소는 두 부분으로 이루어집니다. Python 명령 `reinvent`가 원본을 수집하고, 하나의 세션 모델로 정규화하고, Amazon Bedrock의 Sonnet 5.5로 한국어와 영어 글을 쓰고, 전부를 JSON 파일로 S3 버킷에 올립니다. `web/`의 Next.js 앱은 그 파일을 읽어 검색, 필터, 맞춤 추천, 일정, 행사장 지도, 대화 창을 더합니다. 사이트는 CloudFront 뒤의 내부 ALB와 Amazon EKS의 Pod가 제공하고, 콘텐츠 버킷도 같은 배포가 제공합니다.
+저장소는 두 부분으로 이루어집니다. Python 명령 `reinvent`가 원본을 수집하고, 하나의 세션 모델로 정규화하고, Amazon Bedrock의 Sonnet 5.6으로 한국어와 영어 글을 쓰고, 전부를 JSON 파일로 S3 버킷에 올립니다. `web/`의 Next.js 앱은 그 파일을 읽어 검색, 필터, 맞춤 추천, 일정, 행사장 지도, 대화 창을 더합니다. 사이트는 CloudFront 뒤의 내부 ALB와 Amazon EKS의 Pod가 제공하고, 콘텐츠 버킷도 같은 배포가 제공합니다.
 
 설계는 [설계 문서](docs/superpowers/specs/2026-11-18-my-reinvent-design.md)에 있습니다. 만들고 운영하는 방법은 [아키텍처 문서](docs/architecture.md), [구현 참조 문서](docs/reference/INDEX.md), [온보딩 안내](docs/onboarding.md), [배포 절차](docs/runbooks/deploy.md)에 있습니다.
 
 ## 주요 기능
 
 - **세션과 영상을 하나의 모델로** — 2026년 카탈로그와 2025년 영상이 하나의 목록이 되고, 검색, 필터, 정렬, 표 보기를 제공합니다. 세션 화면은 영상, 요약 탭, 시간 링크가 있는 챕터, 관련 항목을 보여 줍니다. 세션 제목은 원문 그대로 둡니다.
-- **미리 써 두는 글** — Sonnet 5.5가 초록으로 한국어 한 줄 소개와 요약을 쓰고, 자막으로 세션 요약과 정리를 씁니다. 정리는 대본과 대조해 확인한 뒤 저장하고, 방문자가 기다리는 동안 생성하는 글은 없습니다.
+- **미리 써 두는 글** — Sonnet 5.6이 초록으로 한국어 한 줄 소개와 요약을 쓰고, 자막으로 세션 요약과 정리를 씁니다. 정리는 대본과 대조해 확인한 뒤 저장하고, 방문자가 기다리는 동안 생성하는 글은 없습니다.
 - **공지마다 정리가 있는 What's New** — 공지를 카테고리로 묶고, 검색하고, 기간으로 걸러 월 단위로 불러옵니다. 공지마다 화면이 있고, 한국어와 영어 정리와 함께 원문 링크를 끝에 둡니다.
 - **맞춤 추천, 일정, 캘린더 내보내기** — 방문자의 직책, 직군, 산업, 주제, 관심사는 브라우저에만 남고 세션 순위를 정합니다. 저장한 세션과 추천 세션으로 일정을 만들고 캘린더 파일로 내보냅니다.
 - **행사장 지도와 하루 동선** — 약도에 행사장과 행사장 사이 이동 시간을 표시합니다. 일정 하루의 동선을 지도에 그리고, 시간이 빠듯한 구간을 표시합니다.
@@ -277,7 +277,7 @@ my-reinvent는 공개 사이트 "re:Invent 세션 안내"를 만듭니다. 방�
 - Node.js 24 이상과 npm
 - `jq`, `git`, Bash 4 이상
 - 수집할 때: `~/.config/my-reinvent/youtube_api_key`의 YouTube Data API 키와 `~/.config/my-reinvent/catalog.json`의 카탈로그 접근 값. 값이 없거나 바뀌었으면 `docs/runbooks/catalog-access-values.md`를 따릅니다.
-- 글을 생성할 때: Amazon Bedrock으로 Sonnet 5.5(`global.anthropic.claude-sonnet-5-5`)를 호출할 수 있는 AWS 자격 증명
+- 글을 생성할 때: Amazon Bedrock으로 Sonnet 5.6(`global.anthropic.claude-sonnet-5-6`)을 호출할 수 있는 AWS 자격 증명
 - 배포할 때: Terraform 1.14 이상, AWS CLI, Docker, `kubectl`, EKS 클러스터. `docs/runbooks/deploy.md`를 참고합니다.
 
 키와 접근 값은 저장소에 넣지 않습니다.
@@ -322,7 +322,7 @@ uv run reinvent generate-insights --year 2026   # 공지마다 한국어와 영�
 uv run reinvent generate-sessions --year 2025   # 자막으로 쓰는 세션 요약과 정리
 ```
 
-모든 명령이 Sonnet 5.5를 호출하고 비용이 듭니다. `--limit`는 한 번에 쓰는 건수를 제한하고, 다시 실행하면 지난번에 멈춘 곳부터 이어집니다. 끝난 뒤 `build`와 `build-whatsnew`를 다시 실행해 글을 공개 파일에 합칩니다.
+모든 명령이 Sonnet 5.6을 호출하고 비용이 듭니다. `--limit`는 한 번에 쓰는 건수를 제한하고, 다시 실행하면 지난번에 멈춘 곳부터 이어집니다. 끝난 뒤 `build`와 `build-whatsnew`를 다시 실행해 글을 공개 파일에 합칩니다.
 
 ### PC에서 자막 가져오기
 
@@ -406,7 +406,7 @@ my-reinvent/
   src/reinvent/            # reinvent 명령의 Python 패키지
     collectors/            # YouTube 메타데이터, 세션 카탈로그, What's New, 썸네일
     normalize/             # 원본을 세션 모델과 공개 JSON으로 바꾼다
-    generate/              # Sonnet 5.5 글: 초록 요약, 세션 정리, What's New 제목과 정리
+    generate/              # Sonnet 5.6 글: 초록 요약, 세션 정리, What's New 제목과 정리
     captions.py            # PC에서 받은 자막 묶음 가져오기
     refresh.py             # 갱신 한 번의 단계와 상태 파일
     mirror.py              # 로컬 폴더와 버킷 사이의 동기화

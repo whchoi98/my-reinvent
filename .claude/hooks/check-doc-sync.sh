@@ -53,7 +53,7 @@ case "$FILE_PATH" in
     tests/*) ;;
     web/*.test.ts|web/*.test.tsx) ;;
     src/reinvent/generate/*.py)
-        MESSAGES+=("[doc-sync] Generation code changed. Every generation job uses Sonnet 5.5 (src/reinvent/config.py) and session titles are never translated. A changed prompt takes effect on stored records only when the version constant of its generator changes, and a regeneration is paid: only with the owner's approval. Bring docs/reference/agent-llm.md in line.")
+        MESSAGES+=("[doc-sync] Generation code changed. Every generation job uses Sonnet 5.6 (src/reinvent/config.py) and session titles are never translated. A changed prompt takes effect on stored records only when the version constant of its generator changes, and a regeneration is paid: only with the owner's approval. Bring docs/reference/agent-llm.md in line.")
         ;;
     src/reinvent/collectors/*.py)
         MESSAGES+=("[doc-sync] A collector changed. It reads only the sources the design names, and the bot check of YouTube is not worked around (captions come from a PC). The What's New walk stays unfiltered and is done twice with two page sizes. The refresh job uses the change only after a new image, which needs the owner's approval. Bring docs/reference/data.md in line.")

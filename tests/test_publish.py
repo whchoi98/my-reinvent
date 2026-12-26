@@ -210,7 +210,7 @@ def test_publish_refuses_an_empty_session_list(tmp_path):
 
 def generated_for(session):
     return {"key": session.key, "inputHash": input_hash(session), "promptVersion": "abstract-ko-1",
-            "model": "global.anthropic.claude-sonnet-5-5", "at": "2026-11-18T09:00:00+00:00",
+            "model": "global.anthropic.claude-sonnet-5-6", "at": "2026-11-18T09:00:00+00:00",
             "oneLine": {"ko": "Apache Iceberg 질의를 빠르게 하는 요령"},
             "summary": {"ko": {"text": "요약 문장입니다.", "points": ["하나", "둘", "셋"]}}}
 
@@ -228,7 +228,7 @@ def test_session_detail_carries_generated_text_and_thumbnail():
     detail = session_detail(session, False, generated_for(session), "/img/2025/2025-CMP307.jpg")
     assert detail["oneLine"] == {"ko": "Apache Iceberg 질의를 빠르게 하는 요령", "en": "The abstract."}
     assert detail["summary"] == {"ko": {"text": "요약 문장입니다.", "points": ["하나", "둘", "셋"]}, "en": None}
-    assert detail["generated"] == {"model": "global.anthropic.claude-sonnet-5-5",
+    assert detail["generated"] == {"model": "global.anthropic.claude-sonnet-5-6",
                                    "at": "2026-11-18T09:00:00+00:00", "promptVersion": "abstract-ko-1"}
     assert detail["video"]["thumb"] == "/img/2025/2025-CMP307.jpg"
 

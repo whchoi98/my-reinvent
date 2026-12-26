@@ -231,7 +231,7 @@ curl -N -X POST "https://<site-domain>/api/chat" \
 | `build-whatsnew` | 한 해의 What's New 파일을 씁니다 | 없음 |
 | `refresh` | 갱신 작업이 하는 일 전체를 돌립니다. 받기, 수집, 생성, 빌드, 올리기 순서입니다 | `--steps`, `--no-push` |
 
-- `generate-*` 명령은 Bedrock의 Sonnet 5.5를 부르므로 비용이 듭니다. 이미 만든 기록은 건너뛰고 원문이 바뀐 항목만 다시 만듭니다.
+- `generate-*` 명령은 Bedrock의 Sonnet 5.6을 부르므로 비용이 듭니다. 이미 만든 기록은 건너뛰고 원문이 바뀐 항목만 다시 만듭니다.
 - `refresh`의 `--steps`는 `whatsnew`, `catalog`, `videos`를 쉼표로 이어 적습니다. `--no-push`는 받고 빌드만 하고 올리지 않습니다. 단계가 실패했거나 생성이 멈췄으면 1로 끝납니다.
 - `refresh`에는 환경 변수 `CONTENT_BUCKET`이 필요하고 한 번에 만드는 수는 `REFRESH_MAX_TITLES`, `REFRESH_MAX_INSIGHTS`, `REFRESH_MAX_ABSTRACTS`로 바꿉니다.
 - YouTube 키는 환경 변수 `YOUTUBE_API_KEY`나 `~/.config/my-reinvent/youtube_api_key`에서, 카탈로그 접근 값은 `CATALOG_API_PROFILE_ID`와 `CATALOG_WIDGET_ID`나 `~/.config/my-reinvent/catalog.json`에서 읽습니다. 설정 폴더는 `REINVENT_CONFIG_DIR`로 바꿉니다. 이 값들은 저장소에 넣지 않습니다.

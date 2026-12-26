@@ -83,7 +83,7 @@ AWS re:Invent 2025와 2026의 세션, 영상, What's New를 한곳에서 찾고 
 - 코드, 주석, 커밋 메시지는 영어로, 문서는 한국어로 씁니다. 커밋 제목은 `feat:`, `fix:`, `test:`, `docs:`, `chore:` 접두어로 시작합니다.
 - 테스트를 먼저 쓰고 구현합니다. Python 테스트는 `tests/`에, 웹 테스트는 대상 파일 옆의 `*.test.ts`와 `*.test.tsx`에 둡니다.
 - 세션 제목은 번역하지 않습니다. 어느 언어에서나 원제목을 보여 주고 한국어로 만드는 글은 한 줄 소개, 요약, 정리입니다.
-- 모델은 정해져 있습니다. AI 도우미는 Haiku 5.5만, 그 밖의 생성은 Sonnet 5.5만 씁니다.
+- 모델은 정해져 있습니다. AI 도우미는 Haiku 5.5만, 그 밖의 생성은 Sonnet 5.6만 씁니다.
 - 화면을 수정했으면 아래의 로컬 미리보기에서 먼저 확인합니다.
 - 커밋하기 전에 위의 확인 명령 넷을 돌립니다. 훅이 비밀 값이나 환경 식별자를 찾으면 커밋을 막으며 무엇을 찾았는지는 출력하지 않고 검사 이름만 알려 줍니다.
 
@@ -123,7 +123,7 @@ scripts/preview-web.sh
 |---|---|---|
 | 수집 | `collect-youtube`, `collect-catalog`, `collect-whatsnew`, `collect-thumbnails` | YouTube 키, 카탈로그 접근 값 |
 | 자막 | `pending-captions`, `import-captions` | PC에서 받은 자막 묶음 |
-| 생성 | `generate-abstracts`, `generate-whatsnew`, `generate-sessions`, `generate-insights` | Bedrock의 Sonnet 5.5를 부를 자격 증명. 비용이 듭니다 |
+| 생성 | `generate-abstracts`, `generate-whatsnew`, `generate-sessions`, `generate-insights` | Bedrock의 Sonnet 5.6을 부를 자격 증명. 비용이 듭니다 |
 | 빌드 | `build`, `build-whatsnew` | 없음 |
 
 - YouTube 키는 `~/.config/my-reinvent/youtube_api_key`에, 카탈로그 접근 값은 `~/.config/my-reinvent/catalog.json`에 둡니다. 환경 변수로도 줄 수 있습니다. 접근 값이 없거나 바뀌었으면 `docs/runbooks/catalog-access-values.md`를 따릅니다.

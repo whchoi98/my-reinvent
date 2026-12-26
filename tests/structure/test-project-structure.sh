@@ -30,7 +30,7 @@ done
 # The rules a session must not lose, looked for in the Conventions section only: the same words elsewhere
 # (the model names in Tech Stack) must not stand in for a rule that was taken out.
 ST_RULES=$(sed -n '/^## Conventions/,/^## Key Commands/p' CLAUDE.md)
-for ST_WORD in "명시적인 승인" "--no-verify" "ap-northeast-2" "123456789012" "pkill -f" "Haiku 5.5만 쓴다" "글 생성은 Sonnet 5.5다" \
+for ST_WORD in "명시적인 승인" "--no-verify" "ap-northeast-2" "123456789012" "pkill -f" "Haiku 5.5만 쓴다" "글 생성은 Sonnet 5.6이다" \
                "번역하지 않는다" "scripts/pull-data.sh --cluster" "reinvent\` 네임스페이스" "공개 저장소" "강제 푸시는 하지 않는다" \
                "봇 확인을 우회하지 않는다"; do
     printf '%s\n' "$ST_RULES" | grep -qF -- "$ST_WORD" && pass "CLAUDE.md: the rule about '$ST_WORD' is there" \

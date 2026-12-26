@@ -69,7 +69,7 @@ def catalog_ids(year: int) -> tuple[str, str]:
     )
 
 
-SONNET_MODEL = "global.anthropic.claude-sonnet-5-5"  # every generation job uses Sonnet 5.5
+SONNET_MODEL = "global.anthropic.claude-sonnet-5-6"  # every generation job uses Sonnet 5.6
 TAG_VOCABULARY_YEAR = 2026  # sessions of every year are tagged with this catalog's identifiers
 
 

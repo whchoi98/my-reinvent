@@ -1,7 +1,7 @@
 arn:aws:iam::123456789012:role/example
 arn:aws:sts::123456789012:assumed-role/pipeline-role/session-1
 arn:aws:eks:xx:000000000000:cluster/other
-arn:aws:bedrock:ap-northeast-2::foundation-model/anthropic.claude-sonnet-5-5
+arn:aws:bedrock:ap-northeast-2::foundation-model/anthropic.claude-sonnet-5-6
 123456789012.dkr.ecr.ap-northeast-2.amazonaws.com/example
 BASE = "https://d111111abcdef8.cloudfront.net"
 YOUTUBE_API_KEY=
